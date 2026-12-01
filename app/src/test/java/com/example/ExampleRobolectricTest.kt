@@ -104,14 +104,14 @@ class ExampleRobolectricTest {
   @Test
   fun `launcher shortcuts xml targets active application package`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
-    assertEquals("app.cadence.idkvarg.foesfy", context.packageName)
+    assertEquals("app.cadence.idkvarg.zhnwuz", context.packageName)
     val parser = context.resources.getXml(R.xml.shortcuts)
     var event = parser.eventType
     var intentCount = 0
     while (event != org.xmlpull.v1.XmlPullParser.END_DOCUMENT) {
       if (event == org.xmlpull.v1.XmlPullParser.START_TAG && parser.name == "intent") {
         val targetPkg = parser.getAttributeValue("http://schemas.android.com/apk/res/android", "targetPackage")
-        assertEquals("app.cadence.idkvarg.foesfy", targetPkg)
+        assertEquals("app.cadence.idkvarg.zhnwuz", targetPkg)
         assertEquals(context.packageName, targetPkg)
         intentCount++
       }
