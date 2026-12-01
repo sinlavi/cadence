@@ -84,18 +84,66 @@ jobs:
       - name: Prepare release assets
         run: |
           set -euo pipefail
-          mkdir -p release-assets
-          apk_dir=app/build/outputs/apk/release
-          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
-            source="$apk_dir/app-$abi-release.apk"
-            target="release-assets/Cadence-$abi.apk"
-            if [[ ! -f "$source" ]]; then
-              echo "::error::Expected APK not found: $source"
-              exit 1
-            fi
-            cp "$source" "$target"
-            sha256sum "$target" > "$target.sha256"
-          done
+          python3 - <<'PY'
+          import hashlib
+          import shutil
+          from pathlib import Path
+          from zipfile import BadZipFile, ZipFile
+
+          apk_dir = Path("app/build/outputs/apk/release")
+          release_dir = Path("release-assets")
+          expected_abis = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
+          apk_files = sorted(apk_dir.rglob("*.apk"))
+          if not apk_files:
+              raise SystemExit(f"No release APKs found under {apk_dir}")
+
+          split_apks = {}
+          universal_apk = None
+          for apk in apk_files:
+              try:
+                  with ZipFile(apk) as archive:
+                      abis = {
+                          entry.split("/")[1]
+                          for entry in archive.namelist()
+                          if entry.startswith("lib/") and len(entry.split("/")) > 2
+                      }
+              except BadZipFile as error:
+                  raise SystemExit(f"Invalid APK archive: {apk}") from error
+
+              if len(abis) == 1:
+                  abi = abis.pop()
+                  if abi not in expected_abis or abi in split_apks:
+                      raise SystemExit(f"Unexpected or duplicate ABI APK: {apk} ({abi})")
+                  split_apks[abi] = apk
+              elif expected_abis.issubset(abis):
+                  if universal_apk is not None:
+                      raise SystemExit(f"Multiple universal APKs found: {universal_apk}, {apk}")
+                  universal_apk = apk
+              else:
+                  raise SystemExit(f"Cannot identify APK architecture(s): {apk} ({sorted(abis)})")
+
+          missing_abis = expected_abis - split_apks.keys()
+          if missing_abis:
+              raise SystemExit(f"Missing ABI APKs: {', '.join(sorted(missing_abis))}")
+          if universal_apk is None:
+              raise SystemExit("Universal APK containing all supported ABIs was not produced")
+
+          release_dir.mkdir(parents=True, exist_ok=True)
+          assets = {
+              **{f"Cadence-{abi}.apk": apk for abi, apk in split_apks.items()},
+              "Cadence-universal.apk": universal_apk,
+          }
+          for name, source in assets.items():
+              target = release_dir / name
+              shutil.copy2(source, target)
+              hasher = hashlib.sha256()
+              with target.open("rb") as apk_file:
+                  for chunk in iter(lambda: apk_file.read(1024 * 1024), b""):
+                      hasher.update(chunk)
+              digest = hasher.hexdigest()
+              (release_dir / f"{name}.sha256").write_text(f"{digest}  {name}\n")
+              print(f"Prepared {target} from {source}")
+          PY
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
