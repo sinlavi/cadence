@@ -62,7 +62,7 @@ Before creating the first release, add these repository **Actions secrets**:
 
 | Secret | Value |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded upload keystore (`base64 -w 0 my-upload-key.jks` on Linux) |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `my-upload-key.jks` |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_PASSWORD` | Password for the `upload` key |
 
