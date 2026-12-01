@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing semantic-version tag to build (for example v1.2.0)
+        description: Existing semantic-version tag to publish (for example v1.2.0)
         required: true
         type: string
 
@@ -23,10 +23,10 @@ jobs:
     name: Build signed APK and publish release
     runs-on: ubuntu-latest
     steps:
-      - name: Check out release tag
+      - name: Check out release source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Validate release tag
         id: release
@@ -80,14 +80,14 @@ jobs:
           set -euo pipefail
           mkdir -p release-assets
           for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            ./gradlew --no-daemon :app:assembleRelease \
+            ./gradlew --no-daemon :app:clean :app:assembleRelease \
               -PversionName="$VERSION_NAME" \
               -PversionCode="$GITHUB_RUN_NUMBER" \
               -PreleaseAbi="$abi"
             cp app/build/outputs/apk/release/app-release.apk \
               "release-assets/Cadence-$abi.apk"
           done
-          ./gradlew --no-daemon :app:assembleRelease \
+          ./gradlew --no-daemon :app:clean :app:assembleRelease \
             -PversionName="$VERSION_NAME" \
             -PversionCode="$GITHUB_RUN_NUMBER"
           cp app/build/outputs/apk/release/app-release.apk \

@@ -29,7 +29,7 @@ android {
       releaseAbi?.let { abi ->
         excludes += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
           .filterNot { it == abi }
-          .map { "lib/$it/**" }
+          .map { "**/lib/$it/**" }
       }
     }
   }

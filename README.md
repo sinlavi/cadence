@@ -66,7 +66,7 @@ Before creating the first release, add these repository **Actions secrets**:
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_PASSWORD` | Password for the `upload` key |
 
-Keep the same keystore and passwords for every release: Android will reject updates signed with a different key. Never commit the keystore or put its passwords in the workflow. You can also start a release manually from **Actions → Build and publish APK release**, providing an existing `vX.Y.Z` tag.
+Keep the same keystore and passwords for every release: Android will reject updates signed with a different key. Never commit the keystore or put its passwords in the workflow. You can also start a release manually from **Actions → Build and publish APK release**. Select the branch containing the code to build, then provide an existing `vX.Y.Z` tag to publish under.
 
 The workflow attaches ABI-specific APKs, a universal APK, and a SHA-256 checksum for each file to the same GitHub release. The version name comes from the tag and the version code increases with each release workflow run.
 
