@@ -13,15 +13,7 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
-  splits {
-    abi {
-      isEnable = true
-      reset()
-      include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-      isUniversalApk = true
-    }
-  }
-
+  val releaseAbi = providers.gradleProperty("releaseAbi").orNull
   defaultConfig {
     applicationId = "app.cadence.idkvarg.zhnwuz"
     minSdk = 24
@@ -30,6 +22,10 @@ android {
     versionName = providers.gradleProperty("versionName").getOrElse("1.0.0")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    releaseAbi?.let { abi ->
+      ndk { abiFilters += abi }
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

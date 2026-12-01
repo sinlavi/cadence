@@ -77,29 +77,40 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.release.outputs.version }}
         run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            ./gradlew --no-daemon :app:assembleRelease \
+              -PversionName="$VERSION_NAME" \
+              -PversionCode="$GITHUB_RUN_NUMBER" \
+              -PreleaseAbi="$abi"
+            cp app/build/outputs/apk/release/app-release.apk \
+              "release-assets/Cadence-$abi.apk"
+          done
           ./gradlew --no-daemon :app:assembleRelease \
             -PversionName="$VERSION_NAME" \
             -PversionCode="$GITHUB_RUN_NUMBER"
+          cp app/build/outputs/apk/release/app-release.apk \
+            release-assets/Cadence-universal.apk
 
       - name: Prepare release assets
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import hashlib
-          import shutil
           from pathlib import Path
           from zipfile import BadZipFile, ZipFile
 
-          apk_dir = Path("app/build/outputs/apk/release")
           release_dir = Path("release-assets")
           expected_abis = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
-          apk_files = sorted(apk_dir.rglob("*.apk"))
-          if not apk_files:
-              raise SystemExit(f"No release APKs found under {apk_dir}")
-
-          split_apks = {}
-          universal_apk = None
-          for apk in apk_files:
+          assets = {
+              **{f"Cadence-{abi}.apk": abi for abi in expected_abis},
+              "Cadence-universal.apk": None,
+          }
+          for name, expected_abi in assets.items():
+              apk = release_dir / name
+              if not apk.is_file():
+                  raise SystemExit(f"Expected APK not found: {apk}")
               try:
                   with ZipFile(apk) as archive:
                       abis = {
@@ -110,39 +121,21 @@ jobs:
               except BadZipFile as error:
                   raise SystemExit(f"Invalid APK archive: {apk}") from error
 
-              if len(abis) == 1:
-                  abi = abis.pop()
-                  if abi not in expected_abis or abi in split_apks:
-                      raise SystemExit(f"Unexpected or duplicate ABI APK: {apk} ({abi})")
-                  split_apks[abi] = apk
-              elif expected_abis.issubset(abis):
-                  if universal_apk is not None:
-                      raise SystemExit(f"Multiple universal APKs found: {universal_apk}, {apk}")
-                  universal_apk = apk
-              else:
-                  raise SystemExit(f"Cannot identify APK architecture(s): {apk} ({sorted(abis)})")
+              if expected_abi is None:
+                  if not expected_abis.issubset(abis):
+                      raise SystemExit(
+                          f"Universal APK is missing ABIs: {', '.join(sorted(expected_abis - abis))}"
+                      )
+              elif abis != {expected_abi}:
+                  raise SystemExit(f"{apk} contains {sorted(abis)}, expected only {expected_abi}")
 
-          missing_abis = expected_abis - split_apks.keys()
-          if missing_abis:
-              raise SystemExit(f"Missing ABI APKs: {', '.join(sorted(missing_abis))}")
-          if universal_apk is None:
-              raise SystemExit("Universal APK containing all supported ABIs was not produced")
-
-          release_dir.mkdir(parents=True, exist_ok=True)
-          assets = {
-              **{f"Cadence-{abi}.apk": apk for abi, apk in split_apks.items()},
-              "Cadence-universal.apk": universal_apk,
-          }
-          for name, source in assets.items():
-              target = release_dir / name
-              shutil.copy2(source, target)
               hasher = hashlib.sha256()
-              with target.open("rb") as apk_file:
+              with apk.open("rb") as apk_file:
                   for chunk in iter(lambda: apk_file.read(1024 * 1024), b""):
                       hasher.update(chunk)
               digest = hasher.hexdigest()
               (release_dir / f"{name}.sha256").write_text(f"{digest}  {name}\n")
-              print(f"Prepared {target} from {source}")
+              print(f"Validated {apk}")
           PY
 
       - name: Publish GitHub release
