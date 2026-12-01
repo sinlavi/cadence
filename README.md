@@ -2,11 +2,14 @@
 
 [![Android CI](https://github.com/sinlavi/cadence/actions/workflows/ci.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/ci.yml)
 [![Release](https://github.com/sinlavi/cadence/actions/workflows/release.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/release.yml)
-[![GitHub Pages](https://github.com/sinlavi/cadence/actions/workflows/pages.yml/badge.svg)](https://sinlavi.github.io/cadence/)
+[![GitHub Pages](https://github.com/sinlavi/cadence/actions/workflows/pages.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/pages.yml)
 
 Cadence is an offline-first music player for Android. It brings local playback, lyrics, playlists, audio tools, and playback controls together in a fast, customizable app.
 
-[Download](https://github.com/sinlavi/cadence/releases/latest) · [Project website](https://sinlavi.github.io/cadence/) · [Report a bug](https://github.com/sinlavi/cadence/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/sinlavi/cadence/issues/new?template=feature_request.yml)
+[![Download universal APK](https://img.shields.io/badge/Download-Universal%20APK-2ea44f?logo=android&logoColor=white)](https://github.com/sinlavi/cadence/releases/latest/download/Cadence-universal.apk)
+[![Download ARM64 APK](https://img.shields.io/badge/Download-ARM64%20APK-2ea44f?logo=android&logoColor=white)](https://github.com/sinlavi/cadence/releases/latest/download/Cadence-arm64-v8a.apk)
+
+[All releases](https://github.com/sinlavi/cadence/releases) · [Project website](https://sinlavi.github.io/cadence/) · [Report a bug](https://github.com/sinlavi/cadence/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/sinlavi/cadence/issues/new?template=feature_request.yml)
 
 ## Highlights
 
