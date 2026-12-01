@@ -20,9 +20,11 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -96,6 +98,7 @@ class LyricsOverlayService : Service() {
     private lateinit var controlsRow: LinearLayout
     private lateinit var prevButton: ImageButton
     private lateinit var playPauseButton: ImageButton
+    private lateinit var playLoadingSpinner: ProgressBar
     private lateinit var nextButton: ImageButton
 
     private var isExpandedMode = false
@@ -119,6 +122,7 @@ class LyricsOverlayService : Service() {
     private var lastAppliedFontSp: Float = -1f
     private var lastAppliedTrackMeta: String? = null
     private var lastAppliedIsPlaying: Boolean? = null
+    private var lastAppliedIsBuffering: Boolean? = null
     private var lastAppliedProgressPct: Int = -1
     private var lastAppliedActiveText: String? = null
     private var lastAppliedNextText: String? = null
@@ -441,27 +445,44 @@ class LyricsOverlayService : Service() {
         prevButton = secondaryIconControl(R.drawable.ic_widget_prev, "Previous track") {
             container.playerConnection.previous()
         }
-        playPauseButton = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_widget_play)
-            contentDescription = "Play or pause"
-            setColorFilter(Color.WHITE)
+        val playContainer = FrameLayout(this).apply {
             background = playButtonDrawable
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
             val size = dp(44f)
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
                 marginStart = dp(12f)
                 marginEnd = dp(12f)
             }
-            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
             elevation = dp(2f).toFloat()
             setOnClickListener { container.playerConnection.togglePlayPause() }
         }
+        playPauseButton = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_widget_play)
+            contentDescription = "Play or pause"
+            setColorFilter(Color.WHITE)
+            background = null
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            setOnClickListener { container.playerConnection.togglePlayPause() }
+        }
+        playLoadingSpinner = ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(dp(22f), dp(22f), Gravity.CENTER)
+            setOnClickListener { container.playerConnection.togglePlayPause() }
+        }
+        playContainer.addView(playPauseButton)
+        playContainer.addView(playLoadingSpinner)
         nextButton = secondaryIconControl(R.drawable.ic_widget_next, "Next track") {
             container.playerConnection.next()
         }
 
         controlsRow.addView(prevButton)
-        controlsRow.addView(playPauseButton)
+        controlsRow.addView(playContainer)
         controlsRow.addView(nextButton)
         root.addView(controlsRow)
 
@@ -626,7 +647,7 @@ class LyricsOverlayService : Service() {
 
         // Hide overlay whenever user is actively viewing the Full-Page Player
         val shouldShow = !snap.inFullPlayer &&
-            (!settings.lyricsOverlayOnlyWhenPlaying || snap.ui.isPlaying)
+            (!settings.lyricsOverlayOnlyWhenPlaying || snap.ui.isPlaying || snap.ui.isBuffering)
         if (lastAppliedShouldShow != shouldShow) {
             lastAppliedShouldShow = shouldShow
             root.visibility = if (shouldShow) View.VISIBLE else View.GONE
@@ -782,12 +803,20 @@ class LyricsOverlayService : Service() {
             seekBar.visibility = if (showControls && hasTrack) View.VISIBLE else View.GONE
         }
 
-        // Diff play/pause icon
-        if (lastAppliedIsPlaying != snap.ui.isPlaying) {
+        // Diff play/pause/loading state
+        if (lastAppliedIsPlaying != snap.ui.isPlaying || lastAppliedIsBuffering != snap.ui.isBuffering) {
             lastAppliedIsPlaying = snap.ui.isPlaying
-            playPauseButton.setImageResource(
-                if (snap.ui.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
-            )
+            lastAppliedIsBuffering = snap.ui.isBuffering
+            if (snap.ui.isBuffering) {
+                playPauseButton.visibility = View.GONE
+                playLoadingSpinner.visibility = View.VISIBLE
+            } else {
+                playLoadingSpinner.visibility = View.GONE
+                playPauseButton.visibility = View.VISIBLE
+                playPauseButton.setImageResource(
+                    if (snap.ui.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play
+                )
+            }
         }
 
         // Diff progress bar

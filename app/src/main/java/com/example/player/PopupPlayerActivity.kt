@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.FloatingActionButton
 import androidx.compose.material.FloatingActionButtonDefaults
@@ -162,6 +163,7 @@ class PopupPlayerActivity : ComponentActivity() {
                     track = currentTrack,
                     externalUri = activeUri,
                     isPlaying = playback.isPlaying,
+                    isBuffering = playback.isBuffering,
                     repeatMode = playback.repeatMode,
                     progressFlow = container.playerConnection.progressState,
                     fallbackDurationMs = currentTrack?.durationMs ?: 0L,
@@ -181,7 +183,7 @@ class PopupPlayerActivity : ComponentActivity() {
                         finish()
                     },
                     onStopAndClose = {
-                        if (playback.isPlaying) {
+                        if (playback.isPlaying || playback.isBuffering) {
                             container.playerConnection.togglePlayPause()
                         }
                         finish()
@@ -222,6 +224,7 @@ private fun PopupPlayerContent(
     track: com.example.data.db.TrackEntity?,
     externalUri: Uri?,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     repeatMode: RepeatModeOption,
     progressFlow: StateFlow<PlaybackProgressState>,
     fallbackDurationMs: Long,
@@ -428,11 +431,21 @@ private fun PopupPlayerContent(
                             .cadencePressScale()
                             .testTag("popup_player_play_pause")
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            modifier = Modifier.size(28.dp)
-                        )
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colors.onPrimary,
+                                strokeWidth = 2.4.dp,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .testTag("popup_player_play_buffering_spinner")
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
                     IconButton(
                         onClick = { onSeekRelative(10_000L) },

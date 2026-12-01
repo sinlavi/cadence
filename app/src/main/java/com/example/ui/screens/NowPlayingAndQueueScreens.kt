@@ -292,9 +292,9 @@ fun NowPlayingScreen(
     val isFetchingKaraokeLyrics by viewModel.isFetchingKaraokeLyrics.collectAsStateWithLifecycle()
     val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
     val vocalRemoverSupported = remember { isVocalRemoverSupportedDevice(context) }
-    val isKaraokeBuffering = vocalRemoverSupported && settings.karaokeEnabled &&
+    val isKaraokeBuffering = playback.isBuffering || (vocalRemoverSupported && settings.karaokeEnabled &&
         vocalStemStatus.isBufferingForSegment &&
-        vocalStemStatus.trackId == track?.id
+        vocalStemStatus.trackId == track?.id)
     val isKaraokeSpectralFallback = vocalRemoverSupported && settings.karaokeEnabled &&
         vocalStemStatus.isUsingSpectralFallback &&
         vocalStemStatus.trackId == track?.id &&
@@ -1738,7 +1738,7 @@ fun NowPlayingScreen(
                     val fabAnimEnabled = !(ext.isLiteSpeed || ext.config.reducedMotion)
                     val fabScale = if (fabAnimEnabled) {
                         animateFloatAsState(
-                            targetValue = if (playback.isPlaying) 1.04f else 1f,
+                            targetValue = if (playback.isPlaying || isKaraokeBuffering) 1.04f else 1f,
                             animationSpec = com.example.ui.theme.CadenceMotion.interactiveSpring(),
                             label = "np_play_fab_scale"
                         ).value

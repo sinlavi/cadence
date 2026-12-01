@@ -173,10 +173,11 @@ fun VocalRemoverScreen(
     }
 
     val hasSynced = curTrack != null && lyricsSync.trackId == curTrack.id && lyricsSync.isSynced
-    val isBufferingForSegment = isSupported &&
-        settings.karaokeEnabled &&
-        vocalStemStatus.isBufferingForSegment &&
-        vocalStemStatus.trackId == curTrack?.id
+    val isBufferingForSegment = (playback.isBuffering && playback.currentTrack?.id == curTrack?.id) ||
+        (isSupported &&
+            settings.karaokeEnabled &&
+            vocalStemStatus.isBufferingForSegment &&
+            vocalStemStatus.trackId == curTrack?.id)
     val isUsingSpectralFallback = isSupported &&
         settings.karaokeEnabled &&
         vocalStemStatus.isUsingSpectralFallback &&

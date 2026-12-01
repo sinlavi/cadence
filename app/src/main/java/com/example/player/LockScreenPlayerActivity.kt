@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.FloatingActionButton
 import androidx.compose.material.FloatingActionButtonDefaults
@@ -697,11 +698,21 @@ private fun LockScreenTransportControls(
                 elevation = cadenceFabElevation(defaultElevation = 2.dp, pressedElevation = 4.dp),
                 modifier = Modifier.size(62.dp).cadencePressScale().testTag("lock_screen_play_pause_btn")
             ) {
-                Icon(
-                    imageVector = if (playback.isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                    modifier = Modifier.size(32.dp)
-                )
+                if (playback.isBuffering) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colors.onPrimary,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier
+                            .size(26.dp)
+                            .testTag("lock_screen_play_buffering_spinner")
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (playback.isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
             IconButton(onClick = onNext, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(AppIcons.SkipNext, contentDescription = "Next", tint = MaterialTheme.colors.onBackground, modifier = Modifier.size(30.dp))

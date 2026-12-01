@@ -36,6 +36,8 @@ import kotlinx.coroutines.withContext
 data class PlaybackUiState(
     val currentTrack: TrackEntity? = null,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val playWhenReady: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
     val playbackSpeed: Float = 1.0f,
@@ -172,6 +174,14 @@ class PlayerConnection(
                 syncStateFromController(mc)
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                syncStateFromController(mc)
+            }
+
+            override fun onIsLoadingChanged(isLoading: Boolean) {
+                syncStateFromController(mc)
+            }
+
             override fun onRepeatModeChanged(repeatMode: Int) {
                 syncStateFromController(mc)
             }
@@ -194,8 +204,11 @@ class PlayerConnection(
             else -> RepeatModeOption.OFF
         }
         val playing = mc.isPlaying
+        val buffering = mc.playbackState == Player.STATE_BUFFERING && mc.playWhenReady && !playing
         val nextUiState = _uiState.value.copy(
             isPlaying = playing,
+            isBuffering = buffering,
+            playWhenReady = mc.playWhenReady,
             shuffleEnabled = mc.shuffleModeEnabled,
             repeatMode = repeat,
             playbackSpeed = mc.playbackParameters.speed,
@@ -452,7 +465,15 @@ class PlayerConnection(
 
     fun togglePlayPause() {
         withConnectedController { mc ->
-            if (mc.isPlaying) mc.pause() else {
+            if (mc.isPlaying) {
+                mc.pause()
+            } else if (mc.playWhenReady && mc.playbackState == Player.STATE_BUFFERING) {
+                mc.sendCustomCommand(
+                    SessionCommand(CadenceMediaService.CMD_CANCEL_AI_BUFFERING, Bundle.EMPTY),
+                    Bundle.EMPTY
+                )
+                mc.pause()
+            } else {
                 if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
                 mc.play()
             }

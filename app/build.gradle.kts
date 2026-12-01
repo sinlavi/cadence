@@ -22,15 +22,9 @@ android {
     versionName = providers.gradleProperty("versionName").getOrElse("1.0.0")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-  }
 
-  packaging {
-    jniLibs {
-      releaseAbi?.let { abi ->
-        excludes += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-          .filterNot { it == abi }
-          .map { "**/lib/$it/**" }
-      }
+    releaseAbi?.let { abi ->
+      ndk { abiFilters += abi }
     }
   }
 

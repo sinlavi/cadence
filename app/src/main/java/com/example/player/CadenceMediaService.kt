@@ -15,11 +15,20 @@ import android.provider.Settings
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
+import androidx.media3.common.FlagSet
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import android.os.Handler
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -78,6 +87,7 @@ class CadenceMediaService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
+    private var sessionPlayer: SessionPlayerWrapper? = null
     private var secondaryCrossfadePlayer: ExoPlayer? = null
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val karaokeAudioProcessor = KaraokeAudioProcessor()
@@ -105,6 +115,7 @@ class CadenceMediaService : MediaLibraryService() {
     private var internalPauseForAiBuffering: Boolean = false
     private var aiBufferingMonitorJob: Job? = null
     private var syncAiStemJob: Job? = null
+    private var syncAiStemKey: Pair<Long, String>? = null
     @Volatile
     private var lastUnreadyAudioFrame: Long = -1L
     @Volatile
@@ -120,6 +131,273 @@ class CadenceMediaService : MediaLibraryService() {
     private var screenStateReceiverRegistered = false
     private var notificationProvider: CadenceMediaNotificationProvider? = null
 
+    private fun isAiBufferingActive(): Boolean =
+        pausedWaitingForAiStem && waitingForAiTrackId == currentTrackId && currentTrackId > 0L
+
+    private inner class SessionPlayerWrapper(
+        private val wrappedPlayer: ExoPlayer
+    ) : ForwardingPlayer(wrappedPlayer) {
+
+        private val sessionListeners = java.util.concurrent.CopyOnWriteArraySet<Player.Listener>()
+        private var lastNotifiedPlaybackState: Int = playbackState
+        private var lastNotifiedPlayWhenReady: Boolean = playWhenReady
+        private var lastNotifiedIsPlaying: Boolean = isPlaying
+        private var lastNotifiedIsLoading: Boolean = isLoading
+
+        init {
+            wrappedPlayer.addListener(object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    sessionListeners.forEach { it.onTimelineChanged(timeline, reason) }
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    sessionListeners.forEach { it.onMediaItemTransition(mediaItem, reason) }
+                }
+
+                override fun onTracksChanged(tracks: Tracks) {
+                    sessionListeners.forEach { it.onTracksChanged(tracks) }
+                }
+
+                override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                    sessionListeners.forEach { it.onMediaMetadataChanged(mediaMetadata) }
+                }
+
+                override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) {
+                    sessionListeners.forEach { it.onPlaylistMetadataChanged(mediaMetadata) }
+                }
+
+                override fun onIsLoadingChanged(isLoading: Boolean) {
+                    val effective = this@SessionPlayerWrapper.isLoading
+                    if (effective != lastNotifiedIsLoading) {
+                        lastNotifiedIsLoading = effective
+                        sessionListeners.forEach { it.onIsLoadingChanged(effective) }
+                    }
+                }
+
+                override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                    sessionListeners.forEach { it.onAvailableCommandsChanged(availableCommands) }
+                }
+
+                override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
+                    sessionListeners.forEach { it.onTrackSelectionParametersChanged(parameters) }
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    val effective = this@SessionPlayerWrapper.playbackState
+                    if (effective != lastNotifiedPlaybackState) {
+                        lastNotifiedPlaybackState = effective
+                        sessionListeners.forEach { it.onPlaybackStateChanged(effective) }
+                    }
+                }
+
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    val effective = this@SessionPlayerWrapper.playWhenReady
+                    if (effective != lastNotifiedPlayWhenReady) {
+                        lastNotifiedPlayWhenReady = effective
+                        sessionListeners.forEach { it.onPlayWhenReadyChanged(effective, reason) }
+                    }
+                }
+
+                override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                    sessionListeners.forEach { it.onPlaybackSuppressionReasonChanged(playbackSuppressionReason) }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    val effective = this@SessionPlayerWrapper.isPlaying
+                    if (effective != lastNotifiedIsPlaying) {
+                        lastNotifiedIsPlaying = effective
+                        sessionListeners.forEach { it.onIsPlayingChanged(effective) }
+                    }
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    sessionListeners.forEach { it.onRepeatModeChanged(repeatMode) }
+                }
+
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    sessionListeners.forEach { it.onShuffleModeEnabledChanged(shuffleModeEnabled) }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    sessionListeners.forEach { it.onPlayerError(error) }
+                }
+
+                override fun onPlayerErrorChanged(error: PlaybackException?) {
+                    sessionListeners.forEach { it.onPlayerErrorChanged(error) }
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) {
+                    sessionListeners.forEach { it.onPositionDiscontinuity(oldPosition, newPosition, reason) }
+                }
+
+                override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                    sessionListeners.forEach { it.onPlaybackParametersChanged(playbackParameters) }
+                }
+
+                override fun onSeekBackIncrementChanged(seekBackIncrementMs: Long) {
+                    sessionListeners.forEach { it.onSeekBackIncrementChanged(seekBackIncrementMs) }
+                }
+
+                override fun onSeekForwardIncrementChanged(seekForwardIncrementMs: Long) {
+                    sessionListeners.forEach { it.onSeekForwardIncrementChanged(seekForwardIncrementMs) }
+                }
+
+                override fun onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs: Long) {
+                    sessionListeners.forEach { it.onMaxSeekToPreviousPositionChanged(maxSeekToPreviousPositionMs) }
+                }
+
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    sessionListeners.forEach { it.onAudioSessionIdChanged(audioSessionId) }
+                }
+
+                override fun onAudioAttributesChanged(audioAttributes: AudioAttributes) {
+                    sessionListeners.forEach { it.onAudioAttributesChanged(audioAttributes) }
+                }
+
+                override fun onVolumeChanged(volume: Float) {
+                    sessionListeners.forEach { it.onVolumeChanged(volume) }
+                }
+
+                override fun onSkipSilenceEnabledChanged(skipSilenceEnabled: Boolean) {
+                    sessionListeners.forEach { it.onSkipSilenceEnabledChanged(skipSilenceEnabled) }
+                }
+
+                override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
+                    sessionListeners.forEach { it.onDeviceInfoChanged(deviceInfo) }
+                }
+
+                override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
+                    sessionListeners.forEach { it.onDeviceVolumeChanged(volume, muted) }
+                }
+
+                override fun onVideoSizeChanged(videoSize: VideoSize) {
+                    sessionListeners.forEach { it.onVideoSizeChanged(videoSize) }
+                }
+
+                override fun onSurfaceSizeChanged(width: Int, height: Int) {
+                    sessionListeners.forEach { it.onSurfaceSizeChanged(width, height) }
+                }
+
+                override fun onRenderedFirstFrame() {
+                    sessionListeners.forEach { it.onRenderedFirstFrame() }
+                }
+
+                override fun onCues(cueGroup: CueGroup) {
+                    sessionListeners.forEach { it.onCues(cueGroup) }
+                }
+
+                override fun onMetadata(metadata: Metadata) {
+                    sessionListeners.forEach { it.onMetadata(metadata) }
+                }
+
+                override fun onEvents(player: Player, events: Player.Events) {
+                    sessionListeners.forEach { it.onEvents(this@SessionPlayerWrapper, events) }
+                }
+            })
+        }
+
+        override fun addListener(listener: Player.Listener) {
+            sessionListeners.add(listener)
+        }
+
+        override fun removeListener(listener: Player.Listener) {
+            sessionListeners.remove(listener)
+        }
+
+        override fun getPlaybackState(): Int =
+            if (isAiBufferingActive()) Player.STATE_BUFFERING else super.getPlaybackState()
+
+        override fun getPlayWhenReady(): Boolean =
+            if (isAiBufferingActive()) true else super.getPlayWhenReady()
+
+        override fun isPlaying(): Boolean =
+            if (isAiBufferingActive()) false else super.isPlaying()
+
+        override fun isLoading(): Boolean =
+            if (isAiBufferingActive()) true else super.isLoading()
+
+        override fun play() {
+            if (isAiBufferingActive()) {
+                evaluateAiStemPlaybackGate()
+                return
+            }
+            super.play()
+        }
+
+        override fun pause() {
+            if (isAiBufferingActive()) {
+                clearAiBufferingState()
+                super.pause()
+                notifyBufferingStateChanged()
+                pushWidgetSnapshot()
+                return
+            }
+            super.pause()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (!playWhenReady && isAiBufferingActive()) {
+                clearAiBufferingState()
+                super.setPlayWhenReady(false)
+                notifyBufferingStateChanged()
+                pushWidgetSnapshot()
+                return
+            }
+            if (playWhenReady && isAiBufferingActive()) {
+                evaluateAiStemPlaybackGate()
+                return
+            }
+            super.setPlayWhenReady(playWhenReady)
+        }
+
+        override fun stop() {
+            clearAiBufferingState()
+            super.stop()
+            notifyBufferingStateChanged()
+        }
+
+        fun notifyBufferingStateChanged(
+            playWhenReadyReason: Int = Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+        ) {
+            val curState = playbackState
+            val curPwr = playWhenReady
+            val curPlaying = isPlaying
+            val curLoading = isLoading
+            val changedFlags = mutableListOf<Int>()
+            if (curState != lastNotifiedPlaybackState) {
+                lastNotifiedPlaybackState = curState
+                changedFlags += Player.EVENT_PLAYBACK_STATE_CHANGED
+                sessionListeners.forEach { it.onPlaybackStateChanged(curState) }
+            }
+            if (curPwr != lastNotifiedPlayWhenReady) {
+                lastNotifiedPlayWhenReady = curPwr
+                changedFlags += Player.EVENT_PLAY_WHEN_READY_CHANGED
+                sessionListeners.forEach { it.onPlayWhenReadyChanged(curPwr, playWhenReadyReason) }
+            }
+            if (curPlaying != lastNotifiedIsPlaying) {
+                lastNotifiedIsPlaying = curPlaying
+                changedFlags += Player.EVENT_IS_PLAYING_CHANGED
+                sessionListeners.forEach { it.onIsPlayingChanged(curPlaying) }
+            }
+            if (curLoading != lastNotifiedIsLoading) {
+                lastNotifiedIsLoading = curLoading
+                changedFlags += Player.EVENT_IS_LOADING_CHANGED
+                sessionListeners.forEach { it.onIsLoadingChanged(curLoading) }
+            }
+            if (changedFlags.isNotEmpty()) {
+                val flags = FlagSet.Builder().apply {
+                    changedFlags.forEach { add(it) }
+                }.build()
+                val events = Player.Events(flags)
+                sessionListeners.forEach { it.onEvents(this, events) }
+            }
+        }
+    }
+
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val action = intent?.action ?: return
@@ -130,11 +408,13 @@ class CadenceMediaService : MediaLibraryService() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     isScreenInteractive = true
-                    if (::player.isInitialized && player.isPlaying) {
+                    if (::player.isInitialized && (player.isPlaying || isAiBufferingActive())) {
                         pushWidgetSnapshot()
-                        startWidgetTickerLoop()
+                        if (player.isPlaying) {
+                            startWidgetTickerLoop()
+                        }
                     }
-                    if (latestSettings.lockScreenPlayerEnabled && ::player.isInitialized && player.isPlaying) {
+                    if (latestSettings.lockScreenPlayerEnabled && ::player.isInitialized && (player.isPlaying || isAiBufferingActive())) {
                         val km = getSystemService(KeyguardManager::class.java)
                         if (km?.isKeyguardLocked == true) {
                             runCatching {
@@ -158,8 +438,11 @@ class CadenceMediaService : MediaLibraryService() {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 serviceScope.launch {
                     val settings = container.settingsRepository.currentSettings()
-                    if (settings.pauseOnHeadsetDisconnect && ::player.isInitialized && player.isPlaying) {
+                    if (settings.pauseOnHeadsetDisconnect && ::player.isInitialized && (player.isPlaying || isAiBufferingActive())) {
+                        clearAiBufferingState()
                         player.pause()
+                        sessionPlayer?.notifyBufferingStateChanged(Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
+                        pushWidgetSnapshot()
                     }
                 }
             }
@@ -365,8 +648,11 @@ class CadenceMediaService : MediaLibraryService() {
                 applyEffectiveVolume()
             },
             onTimerExpired = {
-                if (::player.isInitialized && player.isPlaying) {
+                if (::player.isInitialized && (player.isPlaying || isAiBufferingActive())) {
+                    clearAiBufferingState()
                     player.pause()
+                    sessionPlayer?.notifyBufferingStateChanged()
+                    pushWidgetSnapshot()
                 }
             }
         )
@@ -491,6 +777,7 @@ class CadenceMediaService : MediaLibraryService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val wasBufferingToPlay = pausedWaitingForAiStem
                 clearAiBufferingState()
                 if (currentTrackId > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     recordTrackFinish(skipped = false)
@@ -503,11 +790,16 @@ class CadenceMediaService : MediaLibraryService() {
                 }
                 val newId = mediaItem?.mediaId?.toLongOrNull() ?: -1L
                 onTrackActivated(newId)
+                if (wasBufferingToPlay && reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && newId > 0L) {
+                    player.play()
+                }
+                sessionPlayer?.notifyBufferingStateChanged()
                 pushWidgetSnapshot()
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 clearAiBufferingState()
+                sessionPlayer?.notifyBufferingStateChanged()
                 if (activeAiStemTrackId == currentTrackId && currentTrackId > 0L) {
                     val tid = currentTrackId
                     activeAiStemTrackId = -1L
@@ -544,7 +836,8 @@ class CadenceMediaService : MediaLibraryService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, CadenceLibraryCallback())
+        val wrappedSessionPlayer = SessionPlayerWrapper(player).also { sessionPlayer = it }
+        mediaLibrarySession = MediaLibrarySession.Builder(this, wrappedSessionPlayer, CadenceLibraryCallback())
             .setSessionActivity(sessionActivity)
             .build()
 
@@ -630,6 +923,7 @@ class CadenceMediaService : MediaLibraryService() {
     private fun pushWidgetSnapshot() {
         if (!::player.isInitialized) return
         if (!CadenceWidgetUpdater.hasActiveWidgets(this)) return
+        val effectivePlayer: Player = sessionPlayer ?: player
         val count = player.mediaItemCount
         val start = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
         val end = minOf(count, start + 3)
@@ -645,7 +939,7 @@ class CadenceMediaService : MediaLibraryService() {
         }
         CadenceWidgetUpdater.updateFromPlayer(
             context = this,
-            player = player,
+            player = effectivePlayer,
             trackId = currentTrackId,
             artworkUri = currentTrackArtworkUri,
             contentUri = currentTrackContentUri,
@@ -667,7 +961,7 @@ class CadenceMediaService : MediaLibraryService() {
                 delay(if (throttled) 10_000L else 5_000L)
                 if (!isScreenInteractive || !CadenceWidgetUpdater.hasActiveWidgets(this@CadenceMediaService)) break
                 if (::player.isInitialized && player.isPlaying) {
-                    CadenceWidgetUpdater.updateProgressFromPlayer(this@CadenceMediaService, player)
+                    CadenceWidgetUpdater.updateProgressFromPlayer(this@CadenceMediaService, sessionPlayer ?: player)
                 }
             }
         }
@@ -788,6 +1082,7 @@ class CadenceMediaService : MediaLibraryService() {
         aiBufferingMonitorJob?.cancel()
         aiBufferingMonitorJob = null
         container.neuralVocalSeparator.clearPlaybackStatus()
+        sessionPlayer?.notifyBufferingStateChanged()
     }
 
     private fun isPositionReadyInSession(
@@ -809,8 +1104,7 @@ class CadenceMediaService : MediaLibraryService() {
         }
         val recentUnready = lastUnreadyAudioFrame
         if (recentUnready >= posFrame &&
-            (System.currentTimeMillis() - lastUnreadyAudioFrameAtMs) < 350L &&
-            (recentUnready - posFrame) <= session.sampleRate.toLong() &&
+            (recentUnready - posFrame) <= (session.sampleRate.toLong() * 2L) &&
             !session.isFrameReady(recentUnready)
         ) {
             val eofAtRecent = session.decodeCompleted && session.totalFrames > 0L && recentUnready >= session.totalFrames
@@ -853,9 +1147,11 @@ class CadenceMediaService : MediaLibraryService() {
             val wasWaiting = pausedWaitingForAiStem
             clearAiBufferingState()
             karaokeAudioProcessor.setWaitingForAiStem(false)
-            if (wasWaiting && player.playbackState == Player.STATE_READY) {
+            if (wasWaiting && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
                 player.play()
             }
+            sessionPlayer?.notifyBufferingStateChanged()
+            if (wasWaiting) pushWidgetSnapshot()
             return
         }
 
@@ -865,7 +1161,7 @@ class CadenceMediaService : MediaLibraryService() {
             val wasWaiting = pausedWaitingForAiStem
             clearAiBufferingState()
             karaokeAudioProcessor.setWaitingForAiStem(false)
-            if (wasWaiting && player.playbackState == Player.STATE_READY) {
+            if (wasWaiting && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
                 player.play()
             }
             val useSpectral = unloadedMode == KaraokeUnloadedSegmentMode.SPECTRAL_FALLBACK
@@ -882,6 +1178,8 @@ class CadenceMediaService : MediaLibraryService() {
                     }
                 )
             )
+            sessionPlayer?.notifyBufferingStateChanged()
+            if (wasWaiting) pushWidgetSnapshot()
             return
         }
 
@@ -890,7 +1188,7 @@ class CadenceMediaService : MediaLibraryService() {
             val wasWaiting = pausedWaitingForAiStem
             clearAiBufferingState()
             karaokeAudioProcessor.setWaitingForAiStem(false)
-            if (wasWaiting && player.playbackState == Player.STATE_READY) {
+            if (wasWaiting && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
                 player.play()
             }
             container.neuralVocalSeparator.updatePlaybackStatus(
@@ -902,6 +1200,8 @@ class CadenceMediaService : MediaLibraryService() {
                     statusMessage = sepState.message
                 )
             )
+            sessionPlayer?.notifyBufferingStateChanged()
+            if (wasWaiting) pushWidgetSnapshot()
             return
         }
 
@@ -918,6 +1218,8 @@ class CadenceMediaService : MediaLibraryService() {
                 waitingForAiTrackId = -1L
                 aiBufferingMonitorJob?.cancel()
                 aiBufferingMonitorJob = null
+                lastUnreadyAudioFrame = -1L
+                lastUnreadyAudioFrameAtMs = 0L
                 if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) {
                     player.seekTo(posMs)
                     player.play()
@@ -925,6 +1227,7 @@ class CadenceMediaService : MediaLibraryService() {
                     player.prepare()
                     player.play()
                 }
+                sessionPlayer?.notifyBufferingStateChanged()
                 pushWidgetSnapshot()
             }
             return
@@ -944,8 +1247,9 @@ class CadenceMediaService : MediaLibraryService() {
             aiBufferingMonitorJob = null
             if (wasWaiting && (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)) {
                 player.play()
-                pushWidgetSnapshot()
             }
+            sessionPlayer?.notifyBufferingStateChanged()
+            if (wasWaiting) pushWidgetSnapshot()
             val pctText = if (sepState is NeuralSeparationState.Processing && sepState.trackId == tid) {
                 " (${(sepState.progress * 100f).roundToInt().coerceIn(0, 99)}%)"
             } else ""
@@ -962,7 +1266,7 @@ class CadenceMediaService : MediaLibraryService() {
             return
         }
 
-        // WAIT_LOADING mode: output clean silence in processor, pause into loading state until chunk finishes
+        // WAIT_LOADING mode: output clean silence in processor, hold playback in STATE_BUFFERING until chunk finishes
         if (player.playWhenReady || (pausedWaitingForAiStem && waitingForAiTrackId == tid)) {
             pausedWaitingForAiStem = true
             waitingForAiTrackId = tid
@@ -990,6 +1294,7 @@ class CadenceMediaService : MediaLibraryService() {
                     statusMessage = msg
                 )
             )
+            sessionPlayer?.notifyBufferingStateChanged()
             ensureAiBufferingMonitorRunning(tid, settings.karaokeAiModelId)
             pushWidgetSnapshot()
         }
@@ -1000,6 +1305,7 @@ class CadenceMediaService : MediaLibraryService() {
         if (tid <= 0L || !::player.isInitialized) return
         if (!settings.karaokeEnabled || !isVocalRemoverSupportedDevice(this)) {
             syncAiStemJob?.cancel()
+            syncAiStemKey = null
             karaokeAudioProcessor.setWaitingForAiStem(false)
             karaokeAudioProcessor.setLiveStemSession(null)
             container.neuralVocalSeparator.cancelSeparation()
@@ -1018,7 +1324,10 @@ class CadenceMediaService : MediaLibraryService() {
             return
         }
 
-        if (syncAiStemJob?.isActive == true) return
+        val requestKey = tid to settings.karaokeAiModelId
+        if (syncAiStemJob?.isActive == true && syncAiStemKey == requestKey) return
+        syncAiStemJob?.cancel()
+        syncAiStemKey = requestKey
         syncAiStemJob = serviceScope.launch {
             val stem = withContext(Dispatchers.IO) {
                 container.karaokeModelManager.findCachedStemFile(tid, settings.karaokeAiModelId)
@@ -1376,7 +1685,7 @@ class CadenceMediaService : MediaLibraryService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         persistCurrentPositionSync()
-        if (!::player.isInitialized || !player.playWhenReady || player.mediaItemCount == 0) {
+        if (!::player.isInitialized || (!player.playWhenReady && !isAiBufferingActive()) || player.mediaItemCount == 0) {
             stopSelf()
         }
     }
@@ -1582,6 +1891,7 @@ class CadenceMediaService : MediaLibraryService() {
                     if (::player.isInitialized && player.playWhenReady) {
                         player.pause()
                     }
+                    sessionPlayer?.notifyBufferingStateChanged()
                     pushWidgetSnapshot()
                 }
                 CMD_NOTIFY_SEEK_TARGET -> {
@@ -1598,12 +1908,14 @@ class CadenceMediaService : MediaLibraryService() {
                 }
                 CMD_NOTIF_CLOSE -> {
                     crossfadeJob?.cancel()
+                    clearAiBufferingState()
                     if (::player.isInitialized) {
                         if (player.isPlaying) {
                             player.pause()
                         }
                         player.playWhenReady = false
                         persistCurrentPosition()
+                        sessionPlayer?.notifyBufferingStateChanged()
                         pushWidgetSnapshot()
                     }
                     @Suppress("DEPRECATION")

@@ -39,10 +39,12 @@ import com.example.player.MdxNetStft
 import com.example.player.MixedRadixFft
 import com.example.player.ModelDownloadStatus
 import com.example.player.NeuralSeparationState
+import com.example.player.PlaybackProgressState
 import com.example.player.ResolvedMdxModelConfig
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.KaraokeControlsDialog
 import com.example.ui.components.KaraokeQuickStrip
+import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SmartKaraokeControlsBody
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.LyricCardShareDialog
@@ -52,6 +54,7 @@ import com.example.ui.screens.VocalRemoverPlayerCard
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -1572,5 +1575,38 @@ class SmartKaraokeTest {
         assertEquals("Late city cruise", createdDesc)
         assertEquals(listOf(10L), createdTrackIds)
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `persistent mini player shows loading spinner in place of play pause when buffering`() {
+        val sampleTrack = TrackEntity(
+            id = 55L,
+            contentUri = "content://media/external/audio/media/55",
+            title = "Stream Echo",
+            artist = "Cadence",
+            album = "Live",
+            durationMs = 200_000L
+        )
+        val progressFlow = MutableStateFlow(PlaybackProgressState(positionMs = 45_000L, durationMs = 200_000L))
+        var toggleClicks = 0
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                PersistentMiniPlayer(
+                    track = sampleTrack,
+                    isPlaying = false,
+                    isBuffering = true,
+                    progressFlow = progressFlow,
+                    onOpenNowPlaying = {},
+                    onTogglePlayPause = { toggleClicks++ },
+                    onNext = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("mini_play_pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("mini_play_buffering_spinner").assertIsDisplayed()
+        composeRule.onNodeWithTag("mini_play_pause").performClick()
+        assertEquals(1, toggleClicks)
     }
 }

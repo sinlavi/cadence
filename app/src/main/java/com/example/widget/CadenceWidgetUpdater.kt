@@ -265,6 +265,9 @@ object CadenceWidgetUpdater {
         val dur = player.duration.coerceAtLeast(0L)
         val (curLyric, nextLyric) = computeActiveLyrics(pos, trackId)
 
+        val isActivePlayback = player.isPlaying ||
+            (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+
         snapshot = WidgetSnapshot(
             trackId = trackId,
             title = title,
@@ -276,7 +279,7 @@ object CadenceWidgetUpdater {
             queuePositionText = queueText,
             positionMs = pos,
             durationMs = dur,
-            isPlaying = player.isPlaying,
+            isPlaying = isActivePlayback,
             isFavorite = isFavorite,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = repeat,
@@ -300,10 +303,12 @@ object CadenceWidgetUpdater {
             "${player.currentMediaItemIndex + 1}/${player.mediaItemCount}"
         } else snapshot.queuePositionText
         val (curLyric, nextLyric) = computeActiveLyrics(pos, snapshot.trackId)
+        val isActivePlayback = player.isPlaying ||
+            (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
         snapshot = snapshot.copy(
             positionMs = pos,
             durationMs = dur,
-            isPlaying = player.isPlaying,
+            isPlaying = isActivePlayback,
             queuePositionText = queueText,
             currentLyricLine = curLyric,
             nextLyricLine = nextLyric

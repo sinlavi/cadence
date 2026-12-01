@@ -249,6 +249,7 @@ fun LyricsScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
     val syncState by viewModel.lyricsSyncState.collectAsStateWithLifecycle()
     val neuralSeparationState by viewModel.neuralSeparationState.collectAsStateWithLifecycle()
     val karaokeDownloadedModels by viewModel.karaokeDownloadedModels.collectAsStateWithLifecycle()
@@ -760,6 +761,10 @@ fun LyricsScreen(
     val appBarHighlight = if (editorMode == 0 && readerColors != null) readerColors.accentColor else MaterialTheme.colors.primary
 
     val showLyricsMiniPlayer = editorMode == 0 && settings.lyricsShowMiniPlayer && playback.currentTrack != null && !shareSelectionMode
+    val isBufferingForActiveTrack = playback.isBuffering ||
+        (settings.karaokeEnabled &&
+            vocalStemStatus.isBufferingForSegment &&
+            vocalStemStatus.trackId == playback.currentTrack?.id)
 
     Box(
         modifier = Modifier
@@ -1418,11 +1423,21 @@ fun LyricsScreen(
                                                 },
                                                 modifier = Modifier.fillMaxSize()
                                             ) {
-                                                Icon(
-                                                    if (playback.isPlaying && isCurrentPlayingTrack) AppIcons.Pause else Icons.Default.PlayArrow,
-                                                    contentDescription = "Play or Pause",
-                                                    tint = MaterialTheme.colors.onPrimary
-                                                )
+                                                if (isBufferingForActiveTrack && isCurrentPlayingTrack) {
+                                                    CircularProgressIndicator(
+                                                        color = MaterialTheme.colors.onPrimary,
+                                                        strokeWidth = 2.2.dp,
+                                                        modifier = Modifier
+                                                            .size(20.dp)
+                                                            .testTag("lyrics_play_buffering_spinner")
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        if (playback.isPlaying && isCurrentPlayingTrack) AppIcons.Pause else Icons.Default.PlayArrow,
+                                                        contentDescription = "Play or Pause",
+                                                        tint = MaterialTheme.colors.onPrimary
+                                                    )
+                                                }
                                             }
                                         }
                                         IconButton(onClick = { viewModel.container.playerConnection.seekBy(5000L) }) {
@@ -1596,6 +1611,7 @@ fun LyricsScreen(
                     PersistentMiniPlayer(
                         track = activeTrack,
                         isPlaying = playback.isPlaying,
+                        isBuffering = isBufferingForActiveTrack,
                         progressFlow = viewModel.playbackProgress,
                         onOpenNowPlaying = onOpenNowPlaying,
                         onTogglePlayPause = { viewModel.container.playerConnection.togglePlayPause() },

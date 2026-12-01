@@ -296,6 +296,7 @@ fun CadenceApp(
     val settingsLoaded by viewModel.settingsLoaded.collectAsStateWithLifecycle()
     val statsLoaded by viewModel.statsLoaded.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
     val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val playbackBanner by viewModel.lastPlaybackBanner.collectAsStateWithLifecycle()
@@ -2129,6 +2130,10 @@ fun CadenceApp(
                                                     PersistentMiniPlayer(
                                                         track = activeTrack,
                                                         isPlaying = playback.isPlaying,
+                                                        isBuffering = playback.isBuffering ||
+                                                            (settings.karaokeEnabled &&
+                                                                vocalStemStatus.isBufferingForSegment &&
+                                                                vocalStemStatus.trackId == activeTrack.id),
                                                         progressFlow = viewModel.playbackProgress,
                                                         onOpenNowPlaying = { openNowPlaying() },
                                                         onTogglePlayPause = { viewModel.container.playerConnection.togglePlayPause() },

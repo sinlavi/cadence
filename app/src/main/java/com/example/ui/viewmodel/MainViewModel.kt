@@ -4201,7 +4201,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleVocalRemoverPlayPause() {
         val status = vocalStemPlaybackStatus.value
         val curId = playbackState.value.currentTrack?.id ?: -1L
-        if (status.isBufferingForSegment && status.trackId == curId) {
+        if (playbackState.value.isBuffering || (status.isBufferingForSegment && status.trackId == curId)) {
             container.playerConnection.cancelAiBufferingAndPause()
         } else {
             container.playerConnection.togglePlayPause()

@@ -145,7 +145,7 @@ enum class KaraokeUnloadedSegmentMode(val label: String, val description: String
     ),
     WAIT_LOADING(
         label = "Pause & Loading",
-        description = "Pause with a loading indicator until the AI model separates this segment"
+        description = "Show a loading state in place of Play/Pause while separating this segment, then continue playing automatically"
     )
 }
 

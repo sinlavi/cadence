@@ -104,6 +104,7 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.Checkbox
 import androidx.compose.material.ChipDefaults
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -1428,6 +1429,7 @@ fun CadenceInlineSearchBar(
 fun PersistentMiniPlayer(
     track: TrackEntity,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     progressFlow: StateFlow<PlaybackProgressState>,
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -2076,7 +2078,8 @@ fun PersistentMiniPlayer(
                             }
                         }
                         if (showPlayPause) {
-                            val targetPlayBg = if (isPlaying) MaterialTheme.colors.primary else ext.surfaceHigh
+                            val isActiveOrBuffering = isPlaying || isBuffering
+                            val targetPlayBg = if (isActiveOrBuffering) MaterialTheme.colors.primary else ext.surfaceHigh
                             val playBg = if (animationsEnabled) {
                                 animateColorAsState(
                                     targetValue = targetPlayBg,
@@ -2089,7 +2092,7 @@ fun PersistentMiniPlayer(
                             Surface(
                                 shape = CircleShape,
                                 color = playBg,
-                                elevation = if (isPlaying && !ext.isLiteSpeed) 2.dp else 0.dp,
+                                elevation = if (isActiveOrBuffering && !ext.isLiteSpeed) 2.dp else 0.dp,
                                 modifier = Modifier
                                     .padding(horizontal = 4.dp)
                                     .size(48.dp)
@@ -2100,12 +2103,22 @@ fun PersistentMiniPlayer(
                                         .fillMaxSize()
                                         .testTag("mini_play_pause")
                                 ) {
-                                    Icon(
-                                        imageVector = if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = "Play or Pause",
-                                        tint = if (isPlaying) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    if (isBuffering) {
+                                        CircularProgressIndicator(
+                                            color = MaterialTheme.colors.onPrimary,
+                                            strokeWidth = 2.2.dp,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .testTag("mini_play_buffering_spinner")
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = "Play or Pause",
+                                            tint = if (isPlaying) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2163,9 +2176,9 @@ fun PersistentMiniPlayer(
                 }
             }
             DropdownMenuItem(onClick = { miniMenuOpen = false; onTogglePlayPause() }) {
-                Icon(if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(if (isPlaying || isBuffering) AppIcons.Pause else Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
-                Text(if (isPlaying) "Pause" else "Play")
+                Text(if (isBuffering) "Cancel Loading" else if (isPlaying) "Pause" else "Play")
             }
             if (onOpenMiniPlayerSettings != null || onOpenGestureSettings != null) {
                 Divider(color = ext.dividerColor)
