@@ -1,41 +1,70 @@
 # Cadence
 
-Cadence is an offline-first music player for Android. It plays music from your device and brings your library, lyrics, playlists, audio tools, and playback controls together in one app.
+[![Android CI](https://github.com/sinlavi/cadence/actions/workflows/ci.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/ci.yml)
+[![Release](https://github.com/sinlavi/cadence/actions/workflows/release.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/release.yml)
+[![GitHub Pages](https://github.com/sinlavi/cadence/actions/workflows/pages.yml/badge.svg)](https://github.com/sinlavi/cadence/actions/workflows/pages.yml)
 
-[Get the latest APK](https://github.com/sinlavi/cadence/releases/latest) · [Project website](https://sinlavi.github.io/cadence/) · [Report a bug](https://github.com/sinlavi/cadence/issues)
+Cadence is an offline-first music player for Android. It brings local playback, lyrics, playlists, audio tools, and playback controls together in a fast, customizable app.
 
-## What it can do
+[![Download universal APK](https://img.shields.io/badge/Download-Universal%20APK-2ea44f?logo=android&logoColor=white)](https://github.com/sinlavi/cadence/releases/latest/download/Cadence-universal.apk)
+[![Download ARM64 APK](https://img.shields.io/badge/Download-ARM64%20APK-2ea44f?logo=android&logoColor=white)](https://github.com/sinlavi/cadence/releases/latest/download/Cadence-arm64-v8a.apk)
 
-- **Play your local library** with background playback, queue management, lock-screen controls, home-screen widgets, bookmarks, and playback speed controls.
-- **Make it yours** with themes, artwork-derived colors, customizable home shelves, navigation, and player gestures.
-- **Find and organize music** with playlists, rule-based smart playlists, mixes, search, listening insights, and duplicate-track tools.
-- **Work with lyrics** using an LRC studio, synchronized lyric playback, optional LRCLIB lookup, lyric export, and karaoke tools.
-- **Edit and transform audio** with embedded tag editing, batch metadata tools, audio trimming and merging, a 10-band equalizer, and optional vocal removal.
-- **Choose when to go online.** Local playback works offline. Optional metadata and lyrics lookups can be enabled or disabled in settings.
+[All releases](https://github.com/sinlavi/cadence/releases) · [Project website](https://sinlavi.github.io/cadence/) · [Report a bug](https://github.com/sinlavi/cadence/issues/new?template=bug_report.yml) · [Request a feature](https://github.com/sinlavi/cadence/issues/new?template=feature_request.yml)
 
-Cadence scans audio stored on your device to build its library. The library itself is not uploaded. If you enable online lookups, the relevant track metadata is sent to the selected providers to find lyrics, tags, or artwork.
+## Highlights
+
+- **Playback:** background listening, queue management, lock-screen controls, widgets, bookmarks, seek controls, and playback-speed adjustment.
+- **Library:** local device scan, search, playlists, smart playlists, mixes, listening insights, folders, favorites, and duplicate-track tools.
+- **Lyrics:** synchronized playback, LRC studio, LRCLIB lookup, lyric export, and karaoke display.
+- **Audio tools:** embedded tags, batch metadata, trimming, merging, a 10-band equalizer, and optional vocal removal.
+- **Personalization:** themes, artwork-derived colors, configurable home shelves and navigation, and player gestures.
+- **Privacy choice:** core playback works offline; online metadata providers are optional and controlled in settings.
+
+## Privacy and permissions
+
+Cadence scans audio stored on your device and keeps the library on the device. It does not upload your music library.
+
+The app requests permissions for features you use:
+
+| Permission | Purpose |
+| --- | --- |
+| Audio / media access | Discover and play local tracks |
+| Internet and network state | Optional lyrics, tags, artwork, and metadata lookups |
+| Notifications | Media playback controls |
+| Foreground service | Keep playback running in the background |
+| Overlay | Optional floating lyrics |
+
+If you enable online lookups, relevant track metadata may be sent to the provider you selected. Keyless providers include iTunes Search, LRCLIB, MusicBrainz, Cover Art Archive, and Deezer. Discogs, AcoustID, and Musixmatch can be enabled by supplying credentials in the app.
 
 ## Install
 
-Download the APK matching your device architecture from the [latest GitHub release](https://github.com/sinlavi/cadence/releases/latest): `Cadence-arm64-v8a.apk` for most newer phones, `Cadence-armeabi-v7a.apk` for older 32-bit ARM devices, or `Cadence-x86_64.apk` / `Cadence-x86.apk` for x86 devices. If you are unsure, use `Cadence-universal.apk` (larger, but supports all included architectures). Open the downloaded APK and allow installation from that source if Android asks. The app supports Android 7.0 (API 24) and newer.
+Download the APK matching your device architecture from the [latest GitHub release](https://github.com/sinlavi/cadence/releases/latest):
 
-To install a release over an existing installation, it must be signed with the same release key. Release APKs from this repository use the project’s configured signing key.
+- `Cadence-arm64-v8a.apk` for most phones
+- `Cadence-armeabi-v7a.apk` for older 32-bit ARM devices
+- `Cadence-x86_64.apk` or `Cadence-x86.apk` for x86 devices
+- `Cadence-universal.apk` when unsure (larger, but supports all included architectures)
+
+Open the downloaded APK and allow installation from that source if Android asks. Cadence supports Android 7.0 (API 24) and newer.
+
+To update an existing installation, the APK must be signed with the same release key. Verify downloads with the matching `.sha256` file:
+
+```shell
+sha256sum -c Cadence-arm64-v8a.apk.sha256
+```
 
 ## Build locally
 
 ### Requirements
 
 - JDK 17 or newer
-- Android SDK with the API 36 platform
-- The included Gradle wrapper downloads the pinned Gradle version
+- Android SDK Platform 36
+- Android SDK Build Tools supplied by your Android SDK installation
+- An internet connection for Gradle dependencies
 
-Build a debug APK:
+The included Gradle wrapper downloads the pinned Gradle version.
 
-```shell
-./gradlew :app:assembleDebug
-```
-
-The debug build expects a local `debug.keystore` in the repository root. Generate one before your first debug build:
+Generate a local debug signing key once:
 
 ```shell
 keytool -genkeypair -keystore debug.keystore -storepass android \
@@ -44,45 +73,56 @@ keytool -genkeypair -keystore debug.keystore -storepass android \
   -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-
-Run the local unit tests:
+Build and test:
 
 ```shell
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:assembleDebug
 ```
 
-Google Services configuration is optional; the project is configured to build without `google-services.json`. Optional provider API keys can be supplied through the app’s settings. Do not commit `.env` files, signing keys, or credentials.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Optional provider credentials can be placed in a local `.env`; use `.env.example` as the non-secret reference.
+
+Google Services configuration is optional. The project builds without `google-services.json`. Do not commit `.env`, signing keys, certificates, or credentials.
+
+## Troubleshooting
+
+- **Missing SDK Platform 36:** install it with Android Studio's SDK Manager or `sdkmanager "platforms;android-36"`.
+- **Missing debug keystore:** generate `debug.keystore` in the repository root using the command above.
+- **Stale Gradle state:** run `./gradlew --stop`, then retry; use `--refresh-dependencies` if dependencies are stale.
+- **Release APK refuses to install:** the APK may be signed with a different key; uninstalling the previous app may be necessary.
+- **No local audio appears:** grant audio/media access and allow the device media scan to complete.
 
 ## Create a release
 
-Push a semantic-version tag such as `v1.2.0`. The release workflow checks out that tag, builds and signs the release APK, generates a SHA-256 checksum, and publishes both files with GitHub-generated release notes.
+Push a semantic-version tag such as `v1.2.0` to build and publish a release. The release workflow checks out that tag, signs the APKs, generates SHA-256 checksums, and publishes them with GitHub-generated release notes.
 
-Before creating the first release, add these repository **Actions secrets**:
+Before creating a release, add these repository **Actions secrets**:
 
 | Secret | Value |
 | --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `my-upload-key.jks` |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded release keystore |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_PASSWORD` | Password for the `upload` key |
 
-Keep the same keystore and passwords for every release: Android will reject updates signed with a different key. Never commit the keystore or put its passwords in the workflow. You can also start a release manually from **Actions → Build and publish APK release**, providing an existing `vX.Y.Z` tag.
+Keep the same keystore and passwords for every release: Android will reject updates signed with a different key. Never commit the keystore or put its passwords in the workflow.
 
-The workflow attaches ABI-specific APKs, a universal APK, and a SHA-256 checksum for each file to the same GitHub release. The version name comes from the tag and the version code increases with each release workflow run.
+You can also run **Actions → Build and publish APK release** manually. Enter an existing semantic-version tag such as `v1.2.0`; the workflow validates and checks out that tag before building. The workflow attaches ABI-specific APKs, a universal APK, and a SHA-256 checksum for each file to the GitHub release.
 
 ## GitHub Pages
 
-The Pages workflow deploys the static landing page in [`site/`](site/) when changes are pushed to `main`. To enable it, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. The site’s download button points to the latest GitHub release.
+The Pages workflow deploys the static landing page in [`site/`](site/) when changes are pushed to `main`. Enable it in **Settings → Pages → Build and deployment → Source → GitHub Actions**. The site download link points to the latest GitHub release.
 
 ## Project layout
 
 ```text
-app/       Android application and tests
-gradle/    Gradle version catalog and wrapper
-site/      Static GitHub Pages landing page
-.github/   CI, APK release, and Pages workflows
+app/             Android application, resources, and tests
+gradle/          Gradle wrapper and dependency version catalog
+site/            Static GitHub Pages landing page
+.github/         CI, release, Pages, and repository automation
 ```
 
 ## Contributing
 
-Bug reports and focused improvements are welcome. Please include reproduction steps for bugs and run `./gradlew :app:testDebugUnitTest` before opening a pull request.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow and pull-request checklist. Report security issues privately according to [SECURITY.md](SECURITY.md).
+
+Cadence is built with Kotlin, Jetpack Compose, AndroidX Media3, Room, Retrofit/Moshi, and Gradle. Focused bug reports and well-scoped improvements are welcome.
