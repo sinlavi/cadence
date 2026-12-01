@@ -1,8 +1,6 @@
 {
-  "name": "Remix Remix Remix Remix Remix Remix Cadence",
-  "description": "Offline-first Material Design 2 Android music player with Media3 playback, smart playlists, TagLib metadata editing, visual LRC lyrics studio, equalizer, and custom Theme Generator.",
+  "name": "Cadence",
+  "description": "An offline-first Android music player with local playback, smart playlists, synchronized lyrics, audio tools, and optional online metadata lookups.",
   "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+  "majorCapabilities": []
 }
