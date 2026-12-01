@@ -1,0 +1,375 @@
+package com.example.data.lyrics
+
+import com.example.core.model.LrcLine
+import com.example.core.model.LrcWord
+import com.example.core.model.ParsedLrc
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+
+object LrcParser {
+    private val lineTimestampRegex = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+    private val wordTimestampRegex = Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>([^<]*)")
+    private val idSeq = AtomicLong(0L)
+
+    internal fun nextLineId(): String = "lrc_${idSeq.incrementAndGet()}"
+
+    fun parse(rawText: String?): ParsedLrc {
+        if (rawText.isNullOrBlank()) return ParsedLrc()
+        val normalizedInput = if (rawText.startsWith('\uFEFF')) rawText.substring(1) else rawText
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+        var offsetMs = 0L
+
+        val batchId = idSeq.incrementAndGet()
+        var lineSeq = 0
+        val parsedLines = ArrayList<LrcLine>(32)
+        var anySynced = false
+        var hasUnsyncedLine = false
+        var alreadySorted = true
+        var lastSyncedTimeMs = -1L
+
+        val len = normalizedInput.length
+        var lineStart = 0
+        while (lineStart <= len) {
+            var lineEnd = lineStart
+            while (lineEnd < len) {
+                val c = normalizedInput[lineEnd]
+                if (c == '\n' || c == '\r') break
+                lineEnd++
+            }
+            var tStart = lineStart
+            var tEnd = lineEnd
+            while (tStart < tEnd && normalizedInput[tStart].isWhitespace()) tStart++
+            while (tEnd > tStart && normalizedInput[tEnd - 1].isWhitespace()) tEnd--
+
+            val nextLineStart = if (lineEnd < len && normalizedInput[lineEnd] == '\r' && lineEnd + 1 < len && normalizedInput[lineEnd + 1] == '\n') {
+                lineEnd + 2
+            } else {
+                lineEnd + 1
+            }
+            lineStart = nextLineStart
+
+            if (tStart >= tEnd) {
+                if (parsedLines.isNotEmpty()) {
+                    hasUnsyncedLine = true
+                    parsedLines.add(LrcLine(id = "lrc_${batchId}_${lineSeq++}", timeMs = null, text = ""))
+                }
+                if (lineEnd == len) break
+                continue
+            }
+
+            val trimmed = normalizedInput.substring(tStart, tEnd)
+            val tLen = trimmed.length
+
+            // Fast metadata tag check without regex allocation
+            if (tLen >= 5 && trimmed[0] == '[' && trimmed[tLen - 1] == ']') {
+                val colonIdx = trimmed.indexOf(':')
+                if (colonIdx == 3) {
+                    if (trimmed.regionMatches(1, "ti", 0, 2, ignoreCase = true)) {
+                        title = trimSubstring(trimmed, 4, tLen - 1)
+                        if (lineEnd == len) break
+                        continue
+                    } else if (trimmed.regionMatches(1, "ar", 0, 2, ignoreCase = true)) {
+                        artist = trimSubstring(trimmed, 4, tLen - 1)
+                        if (lineEnd == len) break
+                        continue
+                    } else if (trimmed.regionMatches(1, "al", 0, 2, ignoreCase = true)) {
+                        album = trimSubstring(trimmed, 4, tLen - 1)
+                        if (lineEnd == len) break
+                        continue
+                    }
+                } else if (colonIdx == 7 && trimmed.regionMatches(1, "offset", 0, 6, ignoreCase = true)) {
+                    offsetMs = trimSubstring(trimmed, 8, tLen - 1).toLongOrNull() ?: 0L
+                    if (lineEnd == len) break
+                    continue
+                }
+            }
+
+            val firstBracket = trimmed.indexOf('[')
+            var match = if (firstBracket >= 0) lineTimestampRegex.find(trimmed, startIndex = firstBracket) else null
+            if (match == null) {
+                hasUnsyncedLine = true
+                parsedLines.add(
+                    LrcLine(
+                        id = "lrc_${batchId}_${lineSeq++}",
+                        timeMs = null,
+                        text = trimmed
+                    )
+                )
+            } else {
+                anySynced = true
+                var timesCount = 0
+                var time0 = 0L
+                var time1 = 0L
+                var extraTimes: ArrayList<Long>? = null
+
+                var contiguousPrefixEnd = 0
+                var allContiguousFromStart = true
+                var contentBuilder: StringBuilder? = null
+                var cursor = 0
+
+                while (match != null) {
+                    val g1 = match.groups[1]!!.range
+                    val g2 = match.groups[2]!!.range
+                    val g3 = match.groups[3]?.range
+                    val rawMs = parseTimestampRangeToMs(trimmed, g1, g2, g3)
+                    val ms = (rawMs + offsetMs).coerceAtLeast(0L)
+                    when (timesCount) {
+                        0 -> time0 = ms
+                        1 -> time1 = ms
+                        else -> {
+                            val list = extraTimes ?: ArrayList<Long>(4).also {
+                                it.add(time0)
+                                it.add(time1)
+                                extraTimes = it
+                            }
+                            list.add(ms)
+                        }
+                    }
+                    timesCount++
+
+                    val mStart = match.range.first
+                    val mEnd = match.range.last + 1
+                    if (allContiguousFromStart && mStart == contiguousPrefixEnd) {
+                        contiguousPrefixEnd = mEnd
+                    } else {
+                        if (allContiguousFromStart) {
+                            allContiguousFromStart = false
+                            contentBuilder = StringBuilder(tLen)
+                            cursor = contiguousPrefixEnd
+                        }
+                        contentBuilder!!.append(trimmed, cursor, mStart)
+                    }
+                    cursor = mEnd
+                    match = match.next()
+                }
+
+                val contentPart = if (allContiguousFromStart) {
+                    trimSubstring(trimmed, contiguousPrefixEnd, tLen)
+                } else {
+                    contentBuilder!!.append(trimmed, cursor, tLen)
+                    contentBuilder.toString().trim()
+                }
+
+                val words = parseEnhancedWords(contentPart, offsetMs)
+                val cleanText = if (words.isNotEmpty()) {
+                    words.joinToString("") { it.text }.trim()
+                } else {
+                    contentPart
+                }
+
+                if (timesCount == 1) {
+                    if (time0 < lastSyncedTimeMs) alreadySorted = false
+                    lastSyncedTimeMs = time0
+                    parsedLines.add(
+                        LrcLine(
+                            id = "lrc_${batchId}_${lineSeq++}",
+                            timeMs = time0,
+                            text = cleanText,
+                            words = words
+                        )
+                    )
+                } else if (timesCount == 2) {
+                    if (time0 < lastSyncedTimeMs) alreadySorted = false
+                    lastSyncedTimeMs = time0
+                    parsedLines.add(
+                        LrcLine(
+                            id = "lrc_${batchId}_${lineSeq++}",
+                            timeMs = time0,
+                            text = cleanText,
+                            words = words
+                        )
+                    )
+                    if (time1 < lastSyncedTimeMs) alreadySorted = false
+                    lastSyncedTimeMs = time1
+                    parsedLines.add(
+                        LrcLine(
+                            id = "lrc_${batchId}_${lineSeq++}",
+                            timeMs = time1,
+                            text = cleanText,
+                            words = words
+                        )
+                    )
+                } else {
+                    val list = extraTimes!!
+                    for (i in 0 until list.size) {
+                        val ms = list[i]
+                        if (ms < lastSyncedTimeMs) alreadySorted = false
+                        lastSyncedTimeMs = ms
+                        parsedLines.add(
+                            LrcLine(
+                                id = "lrc_${batchId}_${lineSeq++}",
+                                timeMs = ms,
+                                text = cleanText,
+                                words = words
+                            )
+                        )
+                    }
+                }
+            }
+            if (lineEnd == len) break
+        }
+
+        val finalLines = if (anySynced) {
+            if (!hasUnsyncedLine && alreadySorted) {
+                parsedLines
+            } else {
+                parsedLines.filter { it.timeMs != null }.sortedBy { it.timeMs ?: Long.MAX_VALUE }
+            }
+        } else {
+            parsedLines
+        }
+
+        return ParsedLrc(
+            title = title,
+            artist = artist,
+            album = album,
+            offsetMs = offsetMs,
+            lines = finalLines,
+            isSynced = anySynced && finalLines.isNotEmpty()
+        )
+    }
+
+    private fun trimSubstring(s: String, start: Int, end: Int): String {
+        var a = start
+        var b = end
+        while (a < b && s[a].isWhitespace()) a++
+        while (b > a && s[b - 1].isWhitespace()) b--
+        return if (a >= b) "" else s.substring(a, b)
+    }
+
+    private fun parseDigits(s: String, start: Int, endInclusive: Int): Long {
+        var acc = 0L
+        for (i in start..endInclusive) {
+            val d = s[i] - '0'
+            if (d in 0..9) {
+                acc = acc * 10L + d
+            }
+        }
+        return acc
+    }
+
+    private fun parseTimestampRangeToMs(
+        s: String,
+        minRange: IntRange,
+        secRange: IntRange,
+        fracRange: IntRange?
+    ): Long {
+        val mins = parseDigits(s, minRange.first, minRange.last)
+        val secs = parseDigits(s, secRange.first, secRange.last)
+        val fracMs = if (fracRange == null || fracRange.isEmpty()) {
+            0L
+        } else {
+            val fLen = fracRange.last - fracRange.first + 1
+            when (fLen) {
+                1 -> parseDigits(s, fracRange.first, fracRange.last) * 100L
+                2 -> parseDigits(s, fracRange.first, fracRange.last) * 10L
+                else -> parseDigits(s, fracRange.first, fracRange.first + 2)
+            }
+        }
+        return (mins * 60_000L) + (secs * 1_000L) + fracMs
+    }
+
+    private fun parseEnhancedWords(content: String, offsetMs: Long): List<LrcWord> {
+        if (!content.contains('<')) return emptyList()
+        var m = wordTimestampRegex.find(content) ?: return emptyList()
+        val list = ArrayList<LrcWord>(8)
+        while (true) {
+            val ms = parseTimestampRangeToMs(
+                content,
+                m.groups[1]!!.range,
+                m.groups[2]!!.range,
+                m.groups[3]?.range
+            ) + offsetMs
+            list.add(LrcWord(timeMs = ms.coerceAtLeast(0L), text = m.groupValues[4]))
+            m = m.next() ?: break
+        }
+        return list
+    }
+
+    fun formatTimestamp(ms: Long): String {
+        val safe = ms.coerceAtLeast(0L)
+        val mins = safe / 60_000L
+        val secs = (safe % 60_000L) / 1_000L
+        val centis = (safe % 1_000L) / 10L
+        return buildString(10) {
+            append('[')
+            if (mins < 10L) append('0')
+            append(mins).append(':')
+            if (secs < 10L) append('0')
+            append(secs).append('.')
+            if (centis < 10L) append('0')
+            append(centis).append(']')
+        }
+    }
+
+    fun serialize(lines: List<LrcLine>, title: String? = null, artist: String? = null, album: String? = null): String {
+        val sb = StringBuilder()
+        if (!title.isNullOrBlank()) sb.appendLine("[ti:$title]")
+        if (!artist.isNullOrBlank()) sb.appendLine("[ar:$artist]")
+        if (!album.isNullOrBlank()) sb.appendLine("[al:$album]")
+        val hasAnyTime = lines.any { it.timeMs != null }
+        val ordered = if (hasAnyTime) lines.sortedWith(compareBy(nullsLast()) { it.timeMs }) else lines
+        for (line in ordered) {
+            if (line.timeMs != null) {
+                sb.appendLine("${formatTimestamp(line.timeMs)}${line.text}")
+            } else {
+                sb.appendLine(line.text)
+            }
+        }
+        return sb.toString().trimEnd()
+    }
+
+    fun findActiveLineIndex(lines: List<LrcLine>, positionMs: Long): Int {
+        if (lines.isEmpty()) return -1
+        var low = 0
+        var high = lines.lastIndex
+        var result = -1
+        while (low <= high) {
+            val mid = (low + high) ushr 1
+            val t = lines[mid].timeMs
+            if (t == null) {
+                high = mid - 1
+            } else if (t <= positionMs) {
+                result = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return result
+    }
+
+    fun shiftAllTimestamps(lines: List<LrcLine>, deltaMs: Long): List<LrcLine> {
+        return lines.map { line ->
+            if (line.timeMs != null) {
+                line.copy(timeMs = (line.timeMs + deltaMs).coerceAtLeast(0L))
+            } else {
+                line
+            }
+        }
+    }
+
+    fun fromPlainLines(plainText: String): List<LrcLine> {
+        val result = ArrayList<LrcLine>()
+        val len = plainText.length
+        var lineStart = 0
+        while (lineStart <= len) {
+            var lineEnd = lineStart
+            while (lineEnd < len) {
+                val c = plainText[lineEnd]
+                if (c == '\n' || c == '\r') break
+                lineEnd++
+            }
+            result.add(LrcLine(id = nextLineId(), timeMs = null, text = plainText.substring(lineStart, lineEnd)))
+            if (lineEnd >= len) break
+            lineStart = if (plainText[lineEnd] == '\r' && lineEnd + 1 < len && plainText[lineEnd + 1] == '\n') {
+                lineEnd + 2
+            } else {
+                lineEnd + 1
+            }
+        }
+        return result
+    }
+}

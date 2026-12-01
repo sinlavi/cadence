@@ -1,0 +1,1352 @@
+package com.example.ui.screens
+
+import android.os.Environment
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Divider
+import androidx.compose.material.Icon
+import androidx.compose.material.IconButton
+import androidx.compose.material.LinearProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.Surface
+import androidx.compose.material.Switch
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.model.LyricsStorageMode
+import com.example.core.model.NavBarLayoutPresets
+import com.example.core.model.PerformanceMode
+import com.example.core.model.RatingSystemMode
+import com.example.core.model.ThemeBaseMode
+import com.example.core.model.UiDensity
+import com.example.core.util.BackgroundReliabilityHelper
+import com.example.core.util.StorageAccessHelper
+import com.example.ui.components.CadenceBrandLogo
+import com.example.ui.components.CadenceButtonDefaults
+import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.SingleLineButtonLabel
+import com.example.ui.components.UnifiedThemesSection
+import com.example.ui.components.navIconForDestination
+import com.example.ui.icons.AppIcons
+import com.example.ui.theme.CadenceRadius
+import com.example.ui.theme.CadenceSpacing
+import com.example.ui.theme.CuratedThemePresets
+import com.example.ui.theme.LocalCadenceTheme
+import com.example.ui.theme.LocalIsCompactWidth
+import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+
+@Composable
+fun CadenceStartupLandingScreen(
+    statusText: String = "Preparing audio engine & library...",
+    isLiteSpeed: Boolean = false
+) {
+    val ext = LocalCadenceTheme.current
+    val primary = MaterialTheme.colors.primary
+    val secondary = MaterialTheme.colors.secondary
+
+    val pulseProgress = if (isLiteSpeed) {
+        0.5f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "landing_pulse")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "landing_ring"
+        )
+        anim
+    }
+
+    Surface(
+        color = MaterialTheme.colors.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("startup_landing_screen")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height * 0.44f)
+                val baseRadius = minOf(size.width, size.height) * 0.22f
+                val ringDelta = 12f * pulseProgress
+                drawCircle(
+                    color = primary.copy(alpha = 0.08f),
+                    radius = baseRadius * 1.45f + ringDelta,
+                    center = center,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+                drawCircle(
+                    color = secondary.copy(alpha = 0.11f),
+                    radius = baseRadius * 1.15f + ringDelta * 0.6f,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
+                )
+                drawCircle(
+                    color = primary.copy(alpha = 0.06f),
+                    radius = baseRadius * 0.9f,
+                    center = center
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .padding(horizontal = CadenceSpacing.xl),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CadenceBrandLogo(
+                    size = 96.dp,
+                    shape = CircleShape,
+                    backgroundColor = primary,
+                    contentColor = MaterialTheme.colors.onPrimary,
+                    elevation = if (isLiteSpeed) 0.dp else 4.dp
+                )
+
+                Spacer(Modifier.height(CadenceSpacing.lg))
+
+                Text(
+                    text = "Cadence",
+                    style = MaterialTheme.typography.h4,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colors.onBackground
+                )
+
+                Spacer(Modifier.height(CadenceSpacing.xs))
+
+                Text(
+                    text = "Lossless Offline Player & Tag Studio",
+                    style = MaterialTheme.typography.subtitle1,
+                    color = ext.subtleText,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(CadenceSpacing.xl))
+
+                LinearProgressIndicator(
+                    color = primary,
+                    backgroundColor = ext.tonalSurface,
+                    modifier = Modifier
+                        .width(180.dp)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(CadenceRadius.pill))
+                )
+
+                Spacer(Modifier.height(CadenceSpacing.md))
+
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.caption,
+                    color = ext.subtleText,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FirstTimeSetupScreen(
+    viewModel: MainViewModel,
+    onFinishSetup: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val scanFolders by viewModel.scanFolders.collectAsStateWithLifecycle()
+    val customThemes by viewModel.customThemes.collectAsStateWithLifecycle()
+
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var scanOnlyUserFolders by rememberSaveable(settings.scanOnlyUserFolders) {
+        mutableStateOf(settings.scanOnlyUserFolders)
+    }
+    var storageRefreshTick by remember { mutableIntStateOf(0) }
+    var batteryRefreshTick by remember { mutableIntStateOf(0) }
+    var openedBatterySettingsOnce by rememberSaveable { mutableStateOf(false) }
+    var batteryConfirmedByUser by rememberSaveable { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(step) {
+        focusManager.clearFocus(force = true)
+        listState.scrollToItem(0)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                storageRefreshTick++
+                batteryRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val storageStatus = remember(storageRefreshTick) {
+        StorageAccessHelper.detect(context)
+    }
+    val batteryStatus = remember(batteryRefreshTick) {
+        BackgroundReliabilityHelper.inspect(context)
+    }
+    val batteryUnrestricted = batteryStatus.isIgnoringBatteryOptimizations && !batteryStatus.isBackgroundRestricted
+    val batteryStepSatisfied = batteryUnrestricted || batteryConfirmedByUser
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        storageRefreshTick++
+        if (results.values.any { it }) {
+            viewModel.showMessage("Audio storage permission granted.")
+        } else {
+            viewModel.showMessage("Permission denied. You can still pick folders manually or grant later.")
+        }
+    }
+
+    val pickMusicFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.addUserSafFolder(uri)
+            storageRefreshTick++
+        }
+    }
+
+    val batteryStepIndex = 2
+    val stepTitles = listOf(
+        "Welcome to Cadence",
+        "Music Locations & Storage",
+        "Battery Optimization",
+        "Layout & Appearance",
+        "Playback & Defaults"
+    )
+    val totalSteps = stepTitles.size
+    val includedFolders = remember(scanFolders) { scanFolders.filter { !it.isExcluded } }
+    val setupButtonShape = RoundedCornerShape(CadenceRadius.sm)
+
+    fun updateSettingsNow(transform: (com.example.data.preferences.AppSettingsSnapshot) -> com.example.data.preferences.AppSettingsSnapshot) {
+        scope.launch {
+            viewModel.container.settingsRepository.updateSettings(transform)
+            viewModel.container.playerConnection.notifyServiceSettingsChanged()
+        }
+    }
+
+    Surface(
+        color = MaterialTheme.colors.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("first_time_setup_screen")
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Header & Step Indicator
+            Surface(
+                color = ext.elevatedSurface,
+                elevation = if (ext.isLiteSpeed) 0.dp else 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Step ${step + 1} of $totalSteps",
+                                style = MaterialTheme.typography.overline,
+                                color = MaterialTheme.colors.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(CadenceSpacing.sm))
+                            Text(
+                                text = stepTitles[step],
+                                style = MaterialTheme.typography.subtitle1,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (step < totalSteps - 1 && batteryStepSatisfied) {
+                            TextButton(
+                                onClick = {
+                                    focusManager.clearFocus(force = true)
+                                    viewModel.completeFirstTimeSetup(
+                                        scanOnlyUserFolders = scanOnlyUserFolders,
+                                        startScanNow = storageStatus.canScanLibrary
+                                    )
+                                    onFinishSetup()
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("setup_skip_button")
+                            ) {
+                                SingleLineButtonLabel(
+                                    text = "SKIP",
+                                    color = ext.subtleText
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(CadenceSpacing.xs))
+                    LinearProgressIndicator(
+                        progress = (step + 1f) / totalSteps.toFloat(),
+                        color = MaterialTheme.colors.primary,
+                        backgroundColor = ext.tonalSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(CadenceRadius.pill))
+                    )
+                }
+            }
+            Divider(color = ext.dividerColor)
+
+            // Body Content
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
+            ) {
+                when (step) {
+                    0 -> {
+                        item {
+                            Surface(
+                                color = ext.elevatedSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.xl),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    CadenceBrandLogo(
+                                        size = 84.dp,
+                                        shape = CircleShape,
+                                        backgroundColor = MaterialTheme.colors.primary,
+                                        contentColor = MaterialTheme.colors.onPrimary,
+                                        elevation = if (ext.isLiteSpeed) 0.dp else 2.dp
+                                    )
+                                    Spacer(Modifier.height(CadenceSpacing.md))
+                                    Text(
+                                        text = "Your Music, Your Folders, Zero Clutter",
+                                        style = MaterialTheme.typography.h5,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(Modifier.height(CadenceSpacing.sm))
+                                    Text(
+                                        text = "Let's configure which folders Cadence should scan, match your visual theme, and set up playback defaults in under a minute.",
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                        item {
+                            SetupFeatureRow(
+                                icon = AppIcons.FolderOpen,
+                                title = "User-Controlled Music Scanning",
+                                subtitle = "Pick exact folders to index so ringtones, voice notes, and WhatsApp clips stay out of your library.",
+                                hPad = hPad
+                            )
+                            Divider(color = ext.dividerColor, modifier = Modifier.padding(start = 56.dp))
+                            SetupFeatureRow(
+                                icon = AppIcons.DriveFileRenameOutline,
+                                title = "Embedded Tag & Cover Art Studio",
+                                subtitle = "Edit ID3/Vorbis/MP4 metadata and album covers reliably across Android 7 through Android 15.",
+                                hPad = hPad
+                            )
+                            Divider(color = ext.dividerColor, modifier = Modifier.padding(start = 56.dp))
+                            SetupFeatureRow(
+                                icon = AppIcons.Lyrics,
+                                title = "Synced LRC Lyrics & Floating Overlay",
+                                subtitle = "Read embedded lyrics, manage .lrc sidecar files, and sync timestamps inside Lyrics Studio.",
+                                hPad = hPad
+                            )
+                            Divider(color = ext.dividerColor, modifier = Modifier.padding(start = 56.dp))
+                            SetupFeatureRow(
+                                icon = AppIcons.Equalizer,
+                                title = "Material You & LiteSpeed Performance",
+                                subtitle = "Dynamic cover-extracted palettes plus zero-lag LiteSpeed mode for older or low-RAM phones.",
+                                hPad = hPad
+                            )
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
+
+                    1 -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text(
+                                    text = "1. Device Audio Permission",
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (storageStatus.hasMediaReadPermission) {
+                                        "Audio permission is granted (${storageStatus.summaryLabel})."
+                                    } else {
+                                        "Grant audio storage permission so Cadence can play and tag tracks smoothly."
+                                    },
+                                    style = MaterialTheme.typography.body2,
+                                    color = if (storageStatus.hasMediaReadPermission) MaterialTheme.colors.primary else ext.subtleText
+                                )
+                                Button(
+                                    onClick = { audioPermissionLauncher.launch(storageStatus.requiredReadPermissions) },
+                                    shape = setupButtonShape,
+                                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                    elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("setup_grant_audio_permission")
+                                ) {
+                                    Icon(
+                                        imageVector = if (storageStatus.hasMediaReadPermission) Icons.Default.Check else AppIcons.VerifiedUser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(CadenceSpacing.sm))
+                                    SingleLineButtonLabel(
+                                        if (storageStatus.hasMediaReadPermission) "AUDIO PERMISSION GRANTED" else "GRANT AUDIO PERMISSION"
+                                    )
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { scanOnlyUserFolders = !scanOnlyUserFolders }
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Scan Only Selected Folders",
+                                        style = MaterialTheme.typography.subtitle1,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = if (scanOnlyUserFolders) {
+                                            "Enabled: Cadence will only index the music folders you add below."
+                                        } else {
+                                            "Disabled: Cadence scans all audio folders on your device."
+                                        },
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Spacer(Modifier.width(CadenceSpacing.sm))
+                                Switch(
+                                    checked = scanOnlyUserFolders,
+                                    onCheckedChange = { scanOnlyUserFolders = it },
+                                    modifier = Modifier.testTag("setup_scan_only_user_folders_switch")
+                                )
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text(
+                                    text = "2. Add Storage Locations to Scan",
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Adding a folder via Browse also grants persistent read & write access for editing tags and saving .lrc lyrics.",
+                                    style = MaterialTheme.typography.body2,
+                                    color = ext.subtleText
+                                )
+                                Button(
+                                    onClick = { pickMusicFolderLauncher.launch(null) },
+                                    shape = setupButtonShape,
+                                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                    elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("setup_add_folder_browse")
+                                ) {
+                                    Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(CadenceSpacing.sm))
+                                    SingleLineButtonLabel("+ ADD FOLDER (BROWSE)")
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+                                            viewModel.addUserPathFolder(musicDir.absolutePath, "Music")
+                                        },
+                                        shape = setupButtonShape,
+                                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                            .testTag("setup_quick_add_music")
+                                    ) {
+                                        Icon(AppIcons.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel("Music")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                                            viewModel.addUserPathFolder(dlDir.absolutePath, "Downloads")
+                                        },
+                                        shape = setupButtonShape,
+                                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                            .testTag("setup_quick_add_downloads")
+                                    ) {
+                                        Icon(AppIcons.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel("Downloads")
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        if (includedFolders.isEmpty()) {
+                            item {
+                                Surface(color = ext.tonalSurface, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = if (scanOnlyUserFolders) {
+                                            "No storage folders chosen yet — finishing setup will scan all music on your device automatically. Add folders above to restrict scanning."
+                                        } else {
+                                            "Full-device scan is active. You can still add specific folders for direct tag write access."
+                                        },
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText,
+                                        modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                                    )
+                                }
+                                Divider(color = ext.dividerColor)
+                            }
+                        } else {
+                            items(includedFolders, key = { it.id }) { sf ->
+                                val accessLabel = if (sf.isTreeUri) {
+                                    StorageAccessHelper.getSafPermissionLabel(context, sf.uriOrPath)
+                                } else {
+                                    "Folder Path"
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colors.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(Modifier.width(CadenceSpacing.md))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sf.displayName,
+                                            style = MaterialTheme.typography.subtitle2,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$accessLabel • ${sf.uriOrPath}",
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            viewModel.removeScanFolder(sf.id)
+                                            storageRefreshTick++
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Remove Folder")
+                                    }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            }
+                        }
+                    }
+
+                    2 -> {
+                        item(key = "setup_battery_required_card") {
+                            Surface(
+                                color = ext.elevatedSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("setup_battery_step_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Unrestricted Background Playback",
+                                                style = MaterialTheme.typography.h6,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "Device: ${batteryStatus.manufacturerName}",
+                                                style = MaterialTheme.typography.caption,
+                                                color = ext.subtleText
+                                            )
+                                        }
+                                        Spacer(Modifier.width(CadenceSpacing.sm))
+                                        Surface(
+                                            color = if (batteryStepSatisfied) ext.primaryContainer else ext.errorContainer,
+                                            shape = RoundedCornerShape(CadenceRadius.pill),
+                                            modifier = Modifier.testTag("setup_battery_status_badge")
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    batteryUnrestricted -> "UNRESTRICTED"
+                                                    batteryConfirmedByUser -> "CONFIRMED"
+                                                    else -> "REQUIRED"
+                                                },
+                                                style = MaterialTheme.typography.overline,
+                                                color = if (batteryStepSatisfied) ext.onPrimaryContainer else ext.onErrorContainer,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Text(
+                                        text = if (batteryUnrestricted) {
+                                            "Cadence is exempt from battery throttling and background restrictions. Playback, crossfade, widgets, and library scans can run reliably with the screen off."
+                                        } else {
+                                            "Android battery optimization can pause audio between tracks or kill background playback when the screen turns off. Set Cadence to Unrestricted before continuing."
+                                        },
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText
+                                    )
+
+                                    Surface(
+                                        color = ext.tonalSurface,
+                                        shape = RoundedCornerShape(CadenceRadius.sm),
+                                        border = BorderStroke(0.7.dp, ext.subtleBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(CadenceSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "HOW TO ALLOW UNRESTRICTED",
+                                                style = MaterialTheme.typography.overline,
+                                                color = MaterialTheme.colors.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = batteryStatus.oemGuidance,
+                                                style = MaterialTheme.typography.caption,
+                                                color = MaterialTheme.colors.onSurface
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                openedBatterySettingsOnce = true
+                                                if (!BackgroundReliabilityHelper.openBatteryOptimizationSettingsSafely(context)) {
+                                                    batteryConfirmedByUser = true
+                                                    viewModel.showMessage("Open Android Settings -> Apps -> Cadence -> Battery -> Unrestricted.")
+                                                }
+                                            },
+                                            shape = setupButtonShape,
+                                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                            elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                                            modifier = Modifier
+                                                .weight(1.3f)
+                                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                                .testTag("setup_battery_settings_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (batteryUnrestricted) Icons.Default.Check else AppIcons.VerifiedUser,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            SingleLineButtonLabel(
+                                                if (batteryUnrestricted) "BATTERY UNRESTRICTED" else "OPEN BATTERY SETTINGS"
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                openedBatterySettingsOnce = true
+                                                val launched = runCatching {
+                                                    context.startActivity(
+                                                        BackgroundReliabilityHelper.buildAppDetailsSettingsIntent(context.packageName)
+                                                    )
+                                                }.isSuccess
+                                                if (!launched) {
+                                                    batteryConfirmedByUser = true
+                                                }
+                                            },
+                                            shape = setupButtonShape,
+                                            border = BorderStroke(0.8.dp, ext.subtleBorder),
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier
+                                                .weight(0.9f)
+                                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                                .testTag("setup_battery_app_info_btn")
+                                        ) {
+                                            SingleLineButtonLabel("APP INFO")
+                                        }
+                                    }
+
+                                    if (!batteryStatus.notificationsEnabled) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        BackgroundReliabilityHelper.buildNotificationSettingsIntent(context.packageName)
+                                                    )
+                                                }
+                                            },
+                                            shape = setupButtonShape,
+                                            border = BorderStroke(0.8.dp, ext.subtleBorder),
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                                .testTag("setup_battery_notifications_btn")
+                                        ) {
+                                            SingleLineButtonLabel("ENABLE PLAYBACK NOTIFICATIONS")
+                                        }
+                                    }
+
+                                    if (!batteryUnrestricted) {
+                                        if (openedBatterySettingsOnce && !batteryConfirmedByUser) {
+                                            TextButton(
+                                                onClick = {
+                                                    batteryRefreshTick++
+                                                    batteryConfirmedByUser = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterHorizontally)
+                                                    .testTag("setup_battery_confirm_btn")
+                                            ) {
+                                                SingleLineButtonLabel("I set Unrestricted — Continue")
+                                            }
+                                        } else if (!batteryConfirmedByUser) {
+                                            Text(
+                                                text = "Required: Open Battery Settings above and select Unrestricted, then return here to continue.",
+                                                style = MaterialTheme.typography.caption,
+                                                color = MaterialTheme.colors.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
+
+                    3 -> {
+                        // Layout Settings brought right to the top of the setup page
+                        item(key = "setup_layout_top") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text("Home Page Layout", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                HomeLayoutVisualSelectorGrid(
+                                    selectedMode = settings.homeLayoutMode,
+                                    onSelectMode = { mode -> viewModel.updateHomeLayoutMode(mode) },
+                                    cardTestTagPrefix = "setup_home_layout_card_",
+                                    columns = if (isCompact) 2 else 3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("setup_home_layout_visual_selector")
+                                )
+
+                                Spacer(Modifier.height(CadenceSpacing.sm))
+                                Text("Navigation Bar Layout", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Pick which tabs sit on your main bottom bar. You can reorder or add more anytime.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
+                                NavBarLayoutVisualSelectorGrid(
+                                    navOrder = settings.navOrder,
+                                    hiddenNavItems = settings.hiddenNavItems,
+                                    iconForKey = ::navIconForDestination,
+                                    onSelectPreset = { preset ->
+                                        viewModel.applyNavTabPreset(preset.fullOrder, preset.hidden)
+                                    },
+                                    cardTestTagPrefix = "setup_nav_layout_card_",
+                                    columns = if (isCompact) 2 else 3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("setup_nav_layout_visual_selector")
+                                )
+
+                                Spacer(Modifier.height(CadenceSpacing.xs))
+                                Text("UI Density", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(UiDensity.entries) { density ->
+                                        CadenceFilterChip(
+                                            selected = settings.themeConfig.density == density,
+                                            onClick = { viewModel.updateThemeConfig { it.copy(density = density) } },
+                                            label = density.label
+                                        )
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item(key = "setup_theme_preview_strip") {
+                            Surface(
+                                color = ext.elevatedSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colors.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.MusicNote,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colors.onPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(CadenceSpacing.md))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Live Theme & Speed Preview",
+                                            style = MaterialTheme.typography.subtitle1,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "${settings.themeConfig.baseMode.name.replace('_', ' ')} • ${settings.themeConfig.density.label} • ${settings.performanceMode.label}",
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText
+                                        )
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item(key = "setup_theme_and_speed") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text("Theme Mode", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(ThemeBaseMode.entries) { mode ->
+                                        val label = when (mode) {
+                                            ThemeBaseMode.SYSTEM -> "System"
+                                            ThemeBaseMode.LIGHT -> "Light"
+                                            ThemeBaseMode.DARK -> "Dark"
+                                            ThemeBaseMode.AMOLED_BLACK -> "AMOLED"
+                                        }
+                                        CadenceFilterChip(
+                                            selected = settings.themeConfig.baseMode == mode,
+                                            onClick = { viewModel.updateThemeConfig { it.copy(baseMode = mode) } },
+                                            label = label
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(CadenceSpacing.xs))
+                                UnifiedThemesSection(
+                                    currentConfig = settings.themeConfig,
+                                    customThemes = customThemes,
+                                    horizontalPadding = 0.dp,
+                                    title = "Themes",
+                                    onSelectPreset = { preset ->
+                                        viewModel.updateThemeConfig {
+                                            it.copy(
+                                                presetId = preset.id,
+                                                baseMode = preset.baseMode,
+                                                primaryHex = preset.primaryHex,
+                                                secondaryHex = preset.secondaryHex,
+                                                tonalStyle = preset.tonalStyle,
+                                                customBackgroundHex = preset.backgroundHex,
+                                                customSurfaceHex = preset.surfaceHex
+                                            )
+                                        }
+                                    },
+                                    onSelectCustomTheme = { parsed, themeName ->
+                                        viewModel.updateThemeConfig { parsed }
+                                        viewModel.showMessage("Applied \"$themeName\".")
+                                    }
+                                )
+
+                                Spacer(Modifier.height(CadenceSpacing.xs))
+                                Text("Performance Mode", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(PerformanceMode.entries) { perf ->
+                                        CadenceFilterChip(
+                                            selected = settings.performanceMode == perf,
+                                            onClick = { updateSettingsNow { it.copy(performanceMode = perf) } },
+                                            label = perf.label
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = settings.performanceMode.description,
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item(key = "setup_artwork_theme_switch") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        viewModel.updateThemeConfig { it.copy(useArtworkColors = !it.useArtworkColors) }
+                                    }
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Dynamic Cover Art Colors", style = MaterialTheme.typography.subtitle1)
+                                    Text(
+                                        text = "Harmonize app accents from the playing track's album artwork",
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Spacer(Modifier.width(CadenceSpacing.sm))
+                                Switch(
+                                    checked = settings.themeConfig.useArtworkColors,
+                                    onCheckedChange = { checked ->
+                                        viewModel.updateThemeConfig { it.copy(useArtworkColors = checked) }
+                                    }
+                                )
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
+
+                    4 -> {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text("Track Rating Style", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(RatingSystemMode.entries) { mode ->
+                                        CadenceFilterChip(
+                                            selected = settings.ratingSystemMode == mode,
+                                            onClick = { updateSettingsNow { it.copy(ratingSystemMode = mode) } },
+                                            label = mode.label
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = settings.ratingSystemMode.description,
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
+
+                                Spacer(Modifier.height(CadenceSpacing.xs))
+                                Text("Lyrics Save Location", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(LyricsStorageMode.entries) { mode ->
+                                        CadenceFilterChip(
+                                            selected = settings.lyricsStorageMode == mode,
+                                            onClick = { updateSettingsNow { it.copy(lyricsStorageMode = mode) } },
+                                            label = mode.label
+                                        )
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item {
+                            SetupSwitchItem(
+                                title = "Auto-Scan Library on Launch",
+                                subtitle = "Automatically detect newly added audio files when opening Cadence",
+                                checked = settings.autoScanOnLaunch,
+                                hPad = hPad,
+                                onCheckedChange = { v -> updateSettingsNow { it.copy(autoScanOnLaunch = v) } }
+                            )
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            SetupSwitchItem(
+                                title = "Full Lock Screen Player",
+                                subtitle = "Show rich album artwork controls directly over the device lock screen",
+                                checked = settings.lockScreenPlayerEnabled,
+                                hPad = hPad,
+                                onCheckedChange = { v -> updateSettingsNow { it.copy(lockScreenPlayerEnabled = v) } }
+                            )
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            SetupSwitchItem(
+                                title = "Gapless Playback",
+                                subtitle = "Eliminate silence between consecutive tracks in albums and live sets",
+                                checked = settings.gaplessPlayback,
+                                hPad = hPad,
+                                onCheckedChange = { v -> updateSettingsNow { it.copy(gaplessPlayback = v) } }
+                            )
+                            Divider(color = ext.dividerColor)
+                        }
+
+                        item {
+                            Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = "Setup Summary",
+                                        style = MaterialTheme.typography.subtitle2,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("Folders: ")
+                                            if (scanOnlyUserFolders) {
+                                                append("${includedFolders.size} user-selected")
+                                            } else {
+                                                append("All device audio folders")
+                                            }
+                                            val navSummary = NavBarLayoutPresets.activeOrNull(
+                                                settings.navOrder,
+                                                settings.hiddenNavItems
+                                            )?.label ?: "${settings.navOrder.count { it !in settings.hiddenNavItems }.coerceAtMost(5)} tabs"
+                                            val batteryLabel = when {
+                                                batteryUnrestricted -> "Unrestricted"
+                                                batteryConfirmedByUser -> "Confirmed"
+                                                else -> "Action Needed"
+                                            }
+                                            append(" • Battery: $batteryLabel")
+                                            append(" • Theme: ${settings.themeConfig.baseMode.name.replace('_', ' ')}")
+                                            append(" • ${settings.performanceMode.label}")
+                                            append(" • Home: ${settings.homeLayoutMode.label}")
+                                            append(" • Navbar: $navSummary")
+                                        },
+                                        style = MaterialTheme.typography.body2,
+                                        color = ext.subtleText
+                                    )
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
+                }
+            }
+
+            // Bottom Navigation Bar
+            Divider(color = ext.dividerColor)
+            Surface(
+                color = ext.elevatedSurface,
+                elevation = if (ext.isLiteSpeed) 0.dp else 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                ) {
+                    val primaryEnabled = step != batteryStepIndex || batteryStepSatisfied
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (step > 0) {
+                            OutlinedButton(
+                                onClick = { step = (step - 1).coerceAtLeast(0) },
+                                shape = setupButtonShape,
+                                contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                modifier = Modifier
+                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                    .testTag("setup_back_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                SingleLineButtonLabel("BACK")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus(force = true)
+                                if (step < totalSteps - 1) {
+                                    step++
+                                } else {
+                                    viewModel.completeFirstTimeSetup(
+                                        scanOnlyUserFolders = scanOnlyUserFolders,
+                                        startScanNow = true
+                                    )
+                                    onFinishSetup()
+                                }
+                            },
+                            enabled = primaryEnabled,
+                            shape = setupButtonShape,
+                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                            elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                .testTag("setup_primary_button")
+                        ) {
+                            SingleLineButtonLabel(
+                                when {
+                                    step == 0 -> "GET STARTED"
+                                    step == batteryStepIndex && !primaryEnabled -> "ALLOW BATTERY TO CONTINUE"
+                                    step == totalSteps - 1 -> "FINISH & SCAN LIBRARY"
+                                    else -> "NEXT"
+                                }
+                            )
+                            if (step < totalSteps - 1 && primaryEnabled) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                    if (step == totalSteps - 1) {
+                        TextButton(
+                            onClick = {
+                                focusManager.clearFocus(force = true)
+                                viewModel.completeFirstTimeSetup(
+                                    scanOnlyUserFolders = scanOnlyUserFolders,
+                                    startScanNow = false
+                                )
+                                onFinishSetup()
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("setup_save_no_scan_button")
+                        ) {
+                            SingleLineButtonLabel("Save Without Scanning", color = ext.subtleText)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupFeatureRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    hPad: androidx.compose.ui.unit.Dp
+) {
+    val ext = LocalCadenceTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colors.primary,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(22.dp)
+        )
+        Spacer(Modifier.width(CadenceSpacing.md))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(text = subtitle, style = MaterialTheme.typography.body2, color = ext.subtleText)
+        }
+    }
+}
+
+@Composable
+private fun SetupSwitchItem(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    hPad: androidx.compose.ui.unit.Dp,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = hPad, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.subtitle1)
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(text = subtitle, style = MaterialTheme.typography.body2, color = ext.subtleText)
+            }
+        }
+        Spacer(Modifier.width(CadenceSpacing.sm))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

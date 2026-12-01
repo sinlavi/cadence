@@ -1,0 +1,2336 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Card
+import androidx.compose.material.Checkbox
+import androidx.compose.material.Divider
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.Icon
+import androidx.compose.material.IconButton
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.Surface
+import androidx.compose.material.Text
+import androidx.compose.material.TopAppBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.minimumInteractiveComponentSize
+import com.example.ui.icons.AppIcons
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.model.CollectionSortOption
+import com.example.core.model.HomeShortcutItem
+import com.example.core.model.LibraryTabKey
+import com.example.core.model.SmartViewCategory
+import com.example.core.util.TextNormalizer
+import com.example.data.db.AlbumSummary
+import com.example.data.db.ArtistSummary
+import com.example.data.db.FolderSummary
+import com.example.data.db.GenreSummary
+import com.example.data.db.PlaylistCoverTuple
+import com.example.data.db.PlaylistWithCount
+import com.example.data.db.SmartPlaylistEntity
+import com.example.data.db.TrackEntity
+import com.example.data.db.YearSummary
+import com.example.data.preferences.ScreenSortPreference
+import com.example.ui.components.ArtistCardGridItem
+import com.example.ui.components.ArtistRowItem
+import com.example.ui.components.ArtworkKind
+import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceAlbumCard
+import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CadenceTopTabStrip
+import com.example.ui.components.CollectionBatchActionBar
+import com.example.ui.components.CollectionListRow
+import com.example.ui.components.CollectionSheetTarget
+import com.example.ui.components.DragReorderHandle
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FastScrollLazyListOverlay
+import com.example.ui.components.LibraryTabBarEditorDialog
+import com.example.ui.components.LocalDisplayTextPrefs
+import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlaylistCollageArtwork
+import com.example.ui.components.ScreenFooterShortcutsSection
+import com.example.ui.components.SingleLineButtonLabel
+import com.example.ui.components.SortAndFilterDialog
+import com.example.ui.components.TrackArtwork
+import com.example.ui.components.TrackCardGridItem
+import com.example.ui.components.TrackListItem
+import com.example.ui.components.cadenceDoubleTapHeaderToTop
+import com.example.ui.components.cadencePinchGridColumns
+import com.example.ui.components.cleanUiTag
+import com.example.ui.components.dragReorderItem
+import com.example.ui.components.rememberDragReorderListState
+import com.example.ui.theme.CadenceSpacing
+import com.example.ui.theme.LocalCadenceTheme
+import com.example.ui.theme.LocalIsCompactWidth
+import com.example.ui.theme.tabular
+import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun LibraryScreen(
+    viewModel: MainViewModel,
+    selectedTab: LibraryTabKey = LibraryTabKey.SONGS,
+    initialSmartView: SmartViewCategory? = null,
+    onTabSelected: (LibraryTabKey) -> Unit = {},
+    onOpenAlbum: (AlbumSummary) -> Unit,
+    onOpenArtist: (String, Boolean) -> Unit,
+    onOpenGenre: (String) -> Unit,
+    onOpenFolder: (FolderSummary) -> Unit,
+    onOpenPlaylist: (Long) -> Unit,
+    onOpenSmartPlaylist: (Long) -> Unit,
+    onOpenSmartView: (SmartViewCategory) -> Unit,
+    onOpenYear: (Int) -> Unit,
+    onOpenBatchTagEditor: (List<Long>) -> Unit,
+    onManageBatchUserTags: (List<Long>) -> Unit,
+    onAddTracksToPlaylist: (List<Long>) -> Unit,
+    onTrackMore: (TrackEntity) -> Unit,
+    onCollectionMore: (CollectionSheetTarget) -> Unit,
+    onPlaylistMore: (PlaylistWithCount) -> Unit,
+    onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
+    onOpenSmartSearch: () -> Unit = {},
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
+    onOpenScanSettings: () -> Unit = {}
+) {
+    val scope = rememberCoroutineScope()
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
+    val noTracksIndexed = (libraryStats?.totalTracks ?: 0) == 0
+
+    val tabs = remember(settings.libraryTabOrder, settings.hiddenLibraryTabs) {
+        settings.libraryTabOrder
+            .filter { it !in settings.hiddenLibraryTabs }
+            .ifEmpty { listOf(LibraryTabKey.SONGS) }
+    }
+    LaunchedEffect(tabs, selectedTab) {
+        if (selectedTab !in tabs) {
+            onTabSelected(tabs.first())
+        }
+    }
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0).coerceAtMost((tabs.size - 1).coerceAtLeast(0))
+    val pagerState = rememberPagerState(initialPage = selectedIndex) { tabs.size }
+
+    var filterQuery by rememberSaveable(selectedTab) { mutableStateOf("") }
+    var showSortDialog by remember { mutableStateOf(false) }
+    var showTabEditor by remember { mutableStateOf(false) }
+    val albumsGridMode = settings.albumsGridMode
+    val artistsGridMode = settings.artistsGridMode
+    val albumArtistsGridMode = settings.albumArtistsGridMode
+    val composersGridMode = settings.composersGridMode
+    var activeSmartView by remember { mutableStateOf(initialSmartView) }
+
+    LaunchedEffect(initialSmartView) {
+        if (initialSmartView != null) {
+            activeSmartView = initialSmartView
+        }
+    }
+
+    var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val tgTabEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    suspend fun switchPagerTabSmooth(targetIdx: Int) {
+        if (targetIdx !in 0 until tabs.size) return
+        if (ext.config.reducedMotion || ext.isLiteSpeed) {
+            pagerState.scrollToPage(targetIdx)
+        } else {
+            val cur = pagerState.currentPage
+            if (abs(cur - targetIdx) > 1) {
+                val near = if (targetIdx > cur) targetIdx - 1 else targetIdx + 1
+                pagerState.scrollToPage(near)
+            }
+            pagerState.animateScrollToPage(
+                page = targetIdx,
+                animationSpec = tween(durationMillis = 175, easing = tgTabEasing)
+            )
+        }
+    }
+
+    LaunchedEffect(selectedIndex, tabs.size) {
+        if (selectedIndex in 0 until tabs.size && pagerState.currentPage != selectedIndex) {
+            selectedTrackIds = emptySet()
+            selectedCollectionKeys = emptySet()
+            if (tabs[selectedIndex] != LibraryTabKey.COLLECTIONS) {
+                activeSmartView = null
+            }
+            switchPagerTabSmooth(selectedIndex)
+        }
+    }
+
+    LaunchedEffect(pagerState, tabs) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                val pageTab = tabs.getOrNull(page) ?: return@collect
+                if (pageTab != selectedTab) {
+                    selectedTrackIds = emptySet()
+                    selectedCollectionKeys = emptySet()
+                    activeSmartView = null
+                    onTabSelected(pageTab)
+                }
+            }
+    }
+
+    val screenKey = "lib_${selectedTab.name}"
+    val sortPref = settings.screenSortPrefs[screenKey] ?: ScreenSortPreference()
+
+    fun isTabWarm(tab: LibraryTabKey): Boolean {
+        if (selectedTab == tab) return true
+        val idx = tabs.indexOf(tab)
+        if (idx < 0) return false
+        val range = if (ext.isLiteSpeed) 0 else 1
+        return abs(pagerState.currentPage - idx) <= range
+    }
+
+    val warmSongs = isTabWarm(LibraryTabKey.SONGS) || selectedTrackIds.isNotEmpty()
+    val warmAlbums = isTabWarm(LibraryTabKey.ALBUMS)
+    val warmArtists = isTabWarm(LibraryTabKey.ARTISTS)
+    val warmAlbumArtists = isTabWarm(LibraryTabKey.ALBUM_ARTISTS)
+    val warmGenres = isTabWarm(LibraryTabKey.GENRES)
+    val warmComposers = isTabWarm(LibraryTabKey.COMPOSERS)
+    val warmYears = isTabWarm(LibraryTabKey.YEARS)
+    val warmFolders = isTabWarm(LibraryTabKey.FOLDERS)
+    val warmCollections = isTabWarm(LibraryTabKey.COLLECTIONS)
+
+    val songs by remember(screenKey, warmSongs) {
+        if (warmSongs) viewModel.observeTracksForScreen(screenKey)
+        else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val smartViewResultsMap by remember(warmCollections) {
+        if (warmCollections) viewModel.smartViewResults
+        else kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val albums by remember(warmAlbums) {
+        if (warmAlbums) viewModel.albums else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val artists by remember(warmArtists) {
+        if (warmArtists) viewModel.artists else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val albumArtists by remember(warmAlbumArtists) {
+        if (warmAlbumArtists) viewModel.albumArtists else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val genres by remember(warmGenres) {
+        if (warmGenres) viewModel.genres else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val composers by remember(warmComposers) {
+        if (warmComposers) viewModel.composers else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val years by remember(warmYears) {
+        if (warmYears) viewModel.years else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val folders by remember(warmFolders) {
+        if (warmFolders) viewModel.folders else kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val smartViewTracks by remember(activeSmartView) {
+        activeSmartView?.let { viewModel.observeSmartViewCategory(it) }
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val normFilter = remember(filterQuery) { TextNormalizer.normalizeForSearch(filterQuery.trim()) }
+    val albumsSort = settings.collectionSortModes["lib_ALBUMS"] ?: CollectionSortOption.NAME_ASC
+    val artistsSort = settings.collectionSortModes["lib_ARTISTS"] ?: CollectionSortOption.NAME_ASC
+    val albumArtistsSort = settings.collectionSortModes["lib_ALBUM_ARTISTS"] ?: CollectionSortOption.NAME_ASC
+    val composersSort = settings.collectionSortModes["lib_COMPOSERS"] ?: CollectionSortOption.NAME_ASC
+    val foldersSort = settings.collectionSortModes["lib_FOLDERS"] ?: CollectionSortOption.NAME_ASC
+    val genresSort = settings.collectionSortModes["lib_GENRES"] ?: CollectionSortOption.NAME_ASC
+    val yearsSort = settings.collectionSortModes["lib_YEARS"] ?: CollectionSortOption.YEAR_DESC
+
+    val filteredSongs = remember(songs, normFilter) {
+        if (normFilter.isBlank()) {
+            songs
+        } else {
+            songs.filter {
+                val hay = it.normalizedSearch.ifBlank {
+                    TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
+                }
+                hay.contains(normFilter)
+            }
+        }
+    }
+    val filteredAlbums = remember(albums, normFilter, albumsSort) {
+        val base = if (normFilter.isBlank()) {
+            albums
+        } else {
+            albums.filter { TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}").contains(normFilter) }
+        }
+        when (albumsSort) {
+            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.album })
+            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+            CollectionSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+            CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.year }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+        }
+    }
+    val filteredArtists = remember(artists, normFilter, artistsSort) {
+        val base = if (normFilter.isBlank()) artists else artists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+        sortArtists(base, artistsSort)
+    }
+    val filteredAlbumArtists = remember(albumArtists, normFilter, albumArtistsSort) {
+        val base = if (normFilter.isBlank()) albumArtists else albumArtists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+        sortArtists(base, albumArtistsSort)
+    }
+    val filteredGenres = remember(genres, normFilter, genresSort) {
+        val base = if (normFilter.isBlank()) genres else genres.filter { TextNormalizer.normalizeForSearch(it.genre).contains(normFilter) }
+        when (genresSort) {
+            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
+            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.genre })
+            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<GenreSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
+            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<GenreSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
+        }
+    }
+    val filteredComposers = remember(composers, normFilter, composersSort) {
+        val base = if (normFilter.isBlank()) composers else composers.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+        sortArtists(base, composersSort)
+    }
+    val filteredYears = remember(years, normFilter, yearsSort) {
+        val base = if (normFilter.isBlank()) years else years.filter { it.year.toString().contains(normFilter) }
+        when (yearsSort) {
+            CollectionSortOption.NAME_ASC -> base.sortedBy { it.year }
+            CollectionSortOption.NAME_DESC, CollectionSortOption.YEAR_DESC -> base.sortedByDescending { it.year }
+            CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<YearSummary> { it.trackCount }.thenByDescending { it.year })
+        }
+    }
+    val filteredFolders = remember(folders, normFilter, foldersSort) {
+        val base = if (normFilter.isBlank()) {
+            folders
+        } else {
+            folders.filter { TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}").contains(normFilter) }
+        }
+        when (foldersSort) {
+            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
+            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.folderName })
+            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<FolderSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
+            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<FolderSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
+        }
+    }
+    val filteredSmartViews = remember(normFilter) {
+        if (normFilter.isBlank()) {
+            SmartViewCategory.entries
+        } else {
+            SmartViewCategory.entries.filter {
+                TextNormalizer.normalizeForSearch("${it.label} ${it.description}").contains(normFilter)
+            }
+        }
+    }
+    val filteredSmartViewTracks = remember(smartViewTracks, normFilter) {
+        if (normFilter.isBlank()) smartViewTracks else smartViewTracks.filter {
+            val hay = it.normalizedSearch.ifBlank {
+                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
+            }
+            hay.contains(normFilter)
+        }
+    }
+
+    BackHandler(enabled = selectedTrackIds.isNotEmpty() || selectedCollectionKeys.isNotEmpty() || activeSmartView != null) {
+        when {
+            selectedTrackIds.isNotEmpty() -> selectedTrackIds = emptySet()
+            selectedCollectionKeys.isNotEmpty() -> selectedCollectionKeys = emptySet()
+            activeSmartView != null -> activeSmartView = null
+        }
+    }
+
+    if (showSortDialog) {
+        SortAndFilterDialog(
+            current = sortPref,
+            onApply = { viewModel.updateScreenSort(screenKey, it) },
+            onDismiss = { showSortDialog = false }
+        )
+    }
+
+    if (showTabEditor) {
+        LibraryTabBarEditorDialog(
+            tabOrder = settings.libraryTabOrder,
+            hiddenTabs = settings.hiddenLibraryTabs,
+            onMoveUp = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = false) },
+            onMoveDown = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = false) },
+            onToggleVisibility = { tab, show -> viewModel.toggleLibraryTabVisibility(tab, show) },
+            onResetDefaults = { viewModel.resetDefaultLibraryTabs() },
+            onDismiss = { showTabEditor = false }
+        )
+    }
+
+    suspend fun resolveSelectedCollectionTracks(): List<TrackEntity> {
+        val list = mutableListOf<TrackEntity>()
+        when (selectedTab) {
+            LibraryTabKey.ALBUMS -> filteredAlbums.filter { "${it.album}::${it.albumArtist}" in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForAlbum(it.album, it.albumArtist)) }
+            LibraryTabKey.ARTISTS -> filteredArtists.filter { it.artist in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForArtist(it.artist, false)) }
+            LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.filter { it.artist in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForArtist(it.artist, true)) }
+            LibraryTabKey.COMPOSERS -> filteredComposers.filter { it.artist in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForArtist(it.artist, false)) }
+            LibraryTabKey.GENRES -> filteredGenres.filter { it.genre in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForGenre(it.genre)) }
+            LibraryTabKey.YEARS -> filteredYears.filter { it.year.toString() in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForYear(it.year)) }
+            LibraryTabKey.FOLDERS -> filteredFolders.filter { it.folderPath in selectedCollectionKeys }
+                .forEach { list.addAll(viewModel.getTracksForFolder(it.folderPath)) }
+            else -> Unit
+        }
+        return list.distinctBy { it.id }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("library_screen")
+    ) {
+        if (selectedTrackIds.isNotEmpty()) {
+            val activeTrackList = if (selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null) {
+                filteredSmartViewTracks
+            } else {
+                filteredSongs
+            }
+            CollectionBatchActionBar(
+                selectedCount = selectedTrackIds.size,
+                onCancel = { selectedTrackIds = emptySet() },
+                onSelectAll = { selectedTrackIds = activeTrackList.map { it.id }.toSet() },
+                onPlayNext = {
+                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
+                    viewModel.container.playerConnection.addPlayNext(chosen)
+                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
+                    selectedTrackIds = emptySet()
+                },
+                onAddToQueue = {
+                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
+                    viewModel.container.playerConnection.addToEnd(chosen)
+                    viewModel.showMessage("Added ${chosen.size} track(s) to queue.")
+                    selectedTrackIds = emptySet()
+                },
+                onAddToPlaylist = {
+                    onAddTracksToPlaylist(selectedTrackIds.toList())
+                    selectedTrackIds = emptySet()
+                },
+                onBatchTagEdit = {
+                    onOpenBatchTagEditor(selectedTrackIds.toList())
+                    selectedTrackIds = emptySet()
+                },
+                onManageUserTags = {
+                    onManageBatchUserTags(selectedTrackIds.toList())
+                    selectedTrackIds = emptySet()
+                },
+                onShare = {
+                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
+                    viewModel.shareTracks(chosen)
+                    selectedTrackIds = emptySet()
+                }
+            )
+        } else if (selectedCollectionKeys.isNotEmpty()) {
+            CollectionBatchActionBar(
+                selectedCount = selectedCollectionKeys.size,
+                onCancel = { selectedCollectionKeys = emptySet() },
+                onSelectAll = {
+                    selectedCollectionKeys = when (selectedTab) {
+                        LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }.toSet()
+                        LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }.toSet()
+                        LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }.toSet()
+                        LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }.toSet()
+                        LibraryTabKey.GENRES -> filteredGenres.map { it.genre }.toSet()
+                        LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }.toSet()
+                        LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }.toSet()
+                        else -> emptySet()
+                    }
+                },
+                onPlayNext = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) {
+                            viewModel.container.playerConnection.addPlayNext(tracks)
+                            viewModel.showMessage("Queued ${tracks.size} track(s) next.")
+                        }
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onAddToQueue = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) {
+                            viewModel.container.playerConnection.addToEnd(tracks)
+                            viewModel.showMessage("Added ${tracks.size} track(s) to queue.")
+                        }
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onAddToPlaylist = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) onAddTracksToPlaylist(tracks.map { it.id })
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onBatchTagEdit = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) onOpenBatchTagEditor(tracks.map { it.id })
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onManageUserTags = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) onManageBatchUserTags(tracks.map { it.id })
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onShare = {
+                    scope.launch {
+                        val tracks = resolveSelectedCollectionTracks()
+                        if (tracks.isNotEmpty()) viewModel.shareTracks(tracks)
+                        selectedCollectionKeys = emptySet()
+                    }
+                }
+            )
+        }
+
+        CadenceTopTabStrip(
+            tabs = tabs,
+            selectedTab = selectedTab,
+            pagerState = pagerState,
+            tagPrefix = "lib_tab_",
+            onSelectTab = { tab ->
+                val idx = tabs.indexOf(tab)
+                selectedTrackIds = emptySet()
+                selectedCollectionKeys = emptySet()
+                activeSmartView = null
+                onTabSelected(tab)
+                if (idx >= 0) {
+                    scope.launch {
+                        switchPagerTabSmooth(idx)
+                    }
+                }
+            },
+            onMoveLeft = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = true) },
+            onMoveRight = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = true) },
+            onHideTab = { tab ->
+                val wasSelected = tab == selectedTab
+                viewModel.toggleLibraryTabVisibility(tab, false)
+                if (wasSelected) {
+                    tabs.firstOrNull { it != tab }?.let(onTabSelected)
+                }
+            },
+            onOpenTabEditor = { showTabEditor = true },
+            onResetTabs = { viewModel.resetDefaultLibraryTabs() }
+        )
+
+        val searchPlaceholder = when (selectedTab) {
+            LibraryTabKey.SONGS -> "Filter songs, artists, albums..."
+            LibraryTabKey.ALBUMS -> "Filter albums or album artists..."
+            LibraryTabKey.ARTISTS -> "Filter artists..."
+            LibraryTabKey.PLAYLISTS -> "Filter playlists or smart rules..."
+            LibraryTabKey.FOLDERS -> "Filter music folders..."
+            LibraryTabKey.ALBUM_ARTISTS -> "Filter album artists..."
+            LibraryTabKey.GENRES -> "Filter genres..."
+            LibraryTabKey.COMPOSERS -> "Filter composers..."
+            LibraryTabKey.YEARS -> "Filter release years..."
+            LibraryTabKey.COLLECTIONS -> if (activeSmartView != null) "Filter ${activeSmartView!!.label}..." else "Filter smart views..."
+        }
+        CadenceInlineSearchBar(
+            query = filterQuery,
+            onQueryChange = { filterQuery = it },
+            placeholder = searchPlaceholder
+        )
+
+        val gesturePrefs = LocalGesturePrefs.current
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = if (ext.isLiteSpeed) 0 else 1,
+            userScrollEnabled = gesturePrefs.swipeLibraryTabs,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) { page ->
+            when (tabs[page]) {
+                LibraryTabKey.SONGS -> {
+                    val songsListState = rememberLazyListState()
+                    val songsGridState = rememberLazyGridState()
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceDoubleTapHeaderToTop(
+                                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                                    hapticFeedback = gesturePrefs.hapticFeedback,
+                                    onDoubleTapToTop = {
+                                        scope.launch {
+                                            val snap = ext.isLiteSpeed || ext.config.reducedMotion
+                                            if (settings.songsGridMode) {
+                                                if (snap) songsGridState.scrollToItem(0) else songsGridState.animateScrollToItem(0)
+                                            } else {
+                                                if (snap) songsListState.scrollToItem(0) else songsListState.animateScrollToItem(0)
+                                            }
+                                        }
+                                    }
+                                )
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filteredSongs.size} tracks",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (sortPref.filter.isActive) {
+                                Surface(color = ext.primaryContainer, shape = MaterialTheme.shapes.small) {
+                                    Text(
+                                        "Filtered",
+                                        style = MaterialTheme.typography.overline,
+                                        color = ext.onPrimaryContainer,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            IconButton(
+                                onClick = { showSortDialog = true },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("songs_sort_button")
+                            ) {
+                                Icon(AppIcons.Sort, contentDescription = "Sort and Filter")
+                            }
+                            IconButton(
+                                onClick = { viewModel.updateSettings { it.copy(songsGridMode = !it.songsGridMode) } },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("songs_view_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (settings.songsGridMode) AppIcons.ViewList else AppIcons.GridView,
+                                    contentDescription = if (settings.songsGridMode) "Switch to List View" else "Switch to Grid View"
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (filteredSongs.isNotEmpty()) {
+                                        viewModel.container.playerConnection.playTracks(filteredSongs.shuffled(), 0, shuffle = true)
+                                    }
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(AppIcons.Shuffle, contentDescription = "Shuffle Songs")
+                            }
+                        }
+                        Divider(color = ext.dividerColor)
+                        if (filteredSongs.isEmpty()) {
+                            val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
+                            EmptyStateView(
+                                title = if (showScanSettingsAction) "No Tracks Indexed Yet" else "No Songs Found",
+                                subtitle = when {
+                                    filterQuery.isNotBlank() -> "No tracks match \"$filterQuery\"."
+                                    showScanSettingsAction -> "Open Library & Scanner settings to choose folders or scan all device music."
+                                    else -> "Scan your audio folders or clear active filters."
+                                },
+                                actionLabel = when {
+                                    filterQuery.isNotBlank() -> "Clear Filter"
+                                    showScanSettingsAction -> "Scan Device Music"
+                                    else -> "Rescan"
+                                },
+                                onAction = {
+                                    when {
+                                        filterQuery.isNotBlank() -> filterQuery = ""
+                                        showScanSettingsAction -> onOpenScanSettings()
+                                        else -> viewModel.triggerLibraryScan()
+                                    }
+                                },
+                                icon = AppIcons.MusicNote,
+                                scrollable = true,
+                                minHeight = 220.dp,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else if (settings.songsGridMode) {
+                            val songGridCols = if (settings.gridColumnCount > 0) {
+                                GridCells.Fixed(settings.gridColumnCount)
+                            } else {
+                                GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+                            }
+                            LazyVerticalGrid(
+                                state = songsGridState,
+                                columns = songGridCols,
+                                contentPadding = PaddingValues(hPad),
+                                verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .cadencePinchGridColumns(
+                                        enabled = gesturePrefs.pinchGridColumns,
+                                        hapticEnabled = gesturePrefs.hapticFeedback,
+                                        onStepColumns = { delta ->
+                                            viewModel.updateSettings { s ->
+                                                val base = if (s.gridColumnCount == 0) 2 else s.gridColumnCount
+                                                s.copy(gridColumnCount = (base + delta).coerceIn(2, 4))
+                                            }
+                                        }
+                                    )
+                            ) {
+                                itemsIndexed(filteredSongs, key = { _, t -> "lib_songg_${t.id}" }, contentType = { _, _ -> "track_grid" }) { idx, track ->
+                                    val isSelected = track.id in selectedTrackIds
+                                    TrackCardGridItem(
+                                        track = track,
+                                        isPlayingCurrent = playback.currentTrack?.id == track.id,
+                                        isSelected = isSelected,
+                                        selectionMode = selectedTrackIds.isNotEmpty(),
+                                        onClick = {
+                                            if (selectedTrackIds.isNotEmpty()) {
+                                                selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                            } else {
+                                                viewModel.container.playerConnection.playTracks(filteredSongs, idx)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                        },
+                                        onMoreClick = { onTrackMore(track) }
+                                    )
+                                }
+                                if (onOpenShortcut != null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "songs_grid_shortcuts", contentType = "footer_shortcuts") {
+                                        ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                                    }
+                                }
+                            }
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                LazyColumn(state = songsListState, modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(filteredSongs, key = { _, t -> "lib_song_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
+                                        val isSelected = track.id in selectedTrackIds
+                                        TrackListItem(
+                                            track = track,
+                                            isPlayingCurrent = playback.currentTrack?.id == track.id,
+                                            isSelected = isSelected,
+                                            selectionMode = selectedTrackIds.isNotEmpty(),
+                                            onClick = {
+                                                if (selectedTrackIds.isNotEmpty()) {
+                                                    selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                } else {
+                                                    viewModel.container.playerConnection.playTracks(filteredSongs, idx)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                            },
+                                            onMoreClick = { onTrackMore(track) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(track) },
+                                            onSwipePlayNext = {
+                                                viewModel.container.playerConnection.addPlayNext(listOf(track))
+                                                viewModel.showMessage("Playing next: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
+                                            },
+                                            onSwipeAddToQueue = {
+                                                viewModel.container.playerConnection.addToEnd(listOf(track))
+                                                viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
+                                            }
+                                        )
+                                    }
+                                    if (onOpenShortcut != null) {
+                                        item(key = "songs_list_shortcuts", contentType = "footer_shortcuts") {
+                                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                                        }
+                                    }
+                                }
+                                FastScrollLazyListOverlay(
+                                    listState = songsListState,
+                                    itemCount = filteredSongs.size,
+                                    labelForIndex = { idx ->
+                                        filteredSongs.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LibraryTabKey.ALBUMS -> {
+                    val albumsListState = rememberLazyListState()
+                    val albumsGridState = rememberLazyGridState()
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceDoubleTapHeaderToTop(
+                                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                                    hapticFeedback = gesturePrefs.hapticFeedback,
+                                    onDoubleTapToTop = {
+                                        scope.launch {
+                                            val snap = ext.isLiteSpeed || ext.config.reducedMotion
+                                            if (albumsGridMode) {
+                                                if (snap) albumsGridState.scrollToItem(0) else albumsGridState.animateScrollToItem(0)
+                                            } else {
+                                                if (snap) albumsListState.scrollToItem(0) else albumsListState.animateScrollToItem(0)
+                                            }
+                                        }
+                                    }
+                                )
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filteredAlbums.size} albums",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CollectionSortButton(
+                                selected = albumsSort,
+                                options = CollectionSortOption.entries,
+                                contentDescription = "Sort Albums",
+                                onSelect = { viewModel.updateCollectionSort("lib_ALBUMS", it) }
+                            )
+                            IconButton(
+                                onClick = { viewModel.updateSettings { it.copy(albumsGridMode = !it.albumsGridMode) } },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("albums_view_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (albumsGridMode) AppIcons.ViewList else AppIcons.GridView,
+                                    contentDescription = if (albumsGridMode) "Switch to List View" else "Switch to Grid View"
+                                )
+                            }
+                        }
+                        Divider(color = ext.dividerColor)
+                        if (filteredAlbums.isEmpty()) {
+                            val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
+                            EmptyStateView(
+                                title = if (showScanSettingsAction) "No Tracks Indexed Yet" else "No Albums",
+                                subtitle = if (showScanSettingsAction) {
+                                    "Open Library & Scanner settings to choose folders or scan all device music."
+                                } else {
+                                    "No matching indexed albums found."
+                                },
+                                actionLabel = if (showScanSettingsAction) "Scan Device Music" else null,
+                                onAction = if (showScanSettingsAction) onOpenScanSettings else null,
+                                icon = AppIcons.Album,
+                                scrollable = true,
+                                minHeight = 220.dp,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else if (albumsGridMode) {
+                            val albumGridCols = if (settings.gridColumnCount > 0) {
+                                GridCells.Fixed(settings.gridColumnCount)
+                            } else {
+                                GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+                            }
+                            LazyVerticalGrid(
+                                state = albumsGridState,
+                                columns = albumGridCols,
+                                contentPadding = PaddingValues(hPad),
+                                verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .cadencePinchGridColumns(
+                                        enabled = gesturePrefs.pinchGridColumns,
+                                        hapticEnabled = gesturePrefs.hapticFeedback,
+                                        onStepColumns = { delta ->
+                                            viewModel.updateSettings { s ->
+                                                val base = if (s.gridColumnCount == 0) 2 else s.gridColumnCount
+                                                s.copy(gridColumnCount = (base + delta).coerceIn(2, 4))
+                                            }
+                                        }
+                                    )
+                            ) {
+                                items(filteredAlbums, key = { "alb_${it.album}_${it.albumArtist}" }, contentType = { "album_grid" }) { album ->
+                                    val key = "${album.album}::${album.albumArtist}"
+                                    val isSelected = key in selectedCollectionKeys
+                                    val selectionActive = selectedCollectionKeys.isNotEmpty()
+                                    CadenceAlbumCard(
+                                        album = album,
+                                        isSelected = isSelected,
+                                        selectionActive = selectionActive,
+                                        showArtistInSubtitle = true,
+                                        showYearInSubtitle = true,
+                                        onToggleCheck = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
+                                        },
+                                        onClick = {
+                                            if (selectionActive) {
+                                                selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
+                                            } else {
+                                                onOpenAlbum(album)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
+                                        },
+                                        onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(album)) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (onOpenShortcut != null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "albums_grid_shortcuts", contentType = "footer_shortcuts") {
+                                        ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(state = albumsListState, modifier = Modifier.fillMaxSize()) {
+                                items(filteredAlbums, key = { "albl_${it.album}_${it.albumArtist}" }, contentType = { "collection_album" }) { album ->
+                                    val key = "${album.album}::${album.albumArtist}"
+                                    val isSelected = key in selectedCollectionKeys
+                                    CollectionListRow(
+                                        title = album.album,
+                                        subtitle = "${album.albumArtist} • ${album.trackCount} tracks",
+                                        trailingMeta = if (album.year > 0) album.year.toString() else null,
+                                        artworkUri = album.artworkUri,
+                                        fallbackContentUri = album.fallbackContentUri,
+                                        placeholderKind = ArtworkKind.ALBUM,
+                                        leadingIcon = null,
+                                        isSelected = isSelected,
+                                        selectionMode = selectedCollectionKeys.isNotEmpty(),
+                                        onClick = {
+                                            if (selectedCollectionKeys.isNotEmpty()) {
+                                                selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
+                                            } else {
+                                                onOpenAlbum(album)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
+                                        },
+                                        onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(album)) },
+                                        onSwipePlayNext = {
+                                            viewModel.playFilteredTracks(
+                                                playNext = true,
+                                                successMessage = "Playing next: ${TextNormalizer.stripUrlsForDisplay(album.album, true)}"
+                                            ) {
+                                                it.album == album.album && (it.albumArtist.ifBlank { it.artist }) == album.albumArtist
+                                            }
+                                        },
+                                        onSwipeAddToQueue = {
+                                            viewModel.playFilteredTracks(
+                                                addToEnd = true,
+                                                successMessage = "Added album to queue: ${TextNormalizer.stripUrlsForDisplay(album.album, true)}"
+                                            ) {
+                                                it.album == album.album && (it.albumArtist.ifBlank { it.artist }) == album.albumArtist
+                                            }
+                                        }
+                                    )
+                                }
+                                if (onOpenShortcut != null) {
+                                    item(key = "albums_list_shortcuts", contentType = "footer_shortcuts") {
+                                        ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LibraryTabKey.ARTISTS -> ArtistListPane(
+                    viewModel = viewModel,
+                    items = filteredArtists,
+                    isAlbumArtist = false,
+                    gridMode = artistsGridMode,
+                    gridColumnCount = settings.gridColumnCount,
+                    sortOption = artistsSort,
+                    onSelectSort = { viewModel.updateCollectionSort("lib_ARTISTS", it) },
+                    onToggleGridMode = { viewModel.updateSettings { it.copy(artistsGridMode = !it.artistsGridMode) } },
+                    selectedKeys = selectedCollectionKeys,
+                    onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
+                    onOpen = { onOpenArtist(it.artist, false) },
+                    onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
+                    onOpenShortcut = onOpenShortcut,
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                )
+
+                LibraryTabKey.PLAYLISTS -> PlaylistsLibraryPane(
+                    viewModel = viewModel,
+                    externalQuery = filterQuery,
+                    onOpenPlaylist = onOpenPlaylist,
+                    onOpenSmartPlaylist = onOpenSmartPlaylist,
+                    onPlaylistMore = onPlaylistMore,
+                    onSmartPlaylistMore = onSmartPlaylistMore,
+                    onOpenShortcut = onOpenShortcut
+                )
+
+                LibraryTabKey.FOLDERS -> {
+                    val foldersListState = rememberLazyListState()
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceDoubleTapHeaderToTop(
+                                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                                    hapticFeedback = gesturePrefs.hapticFeedback,
+                                    onDoubleTapToTop = {
+                                        scope.launch {
+                                            if (ext.isLiteSpeed || ext.config.reducedMotion) foldersListState.scrollToItem(0)
+                                            else foldersListState.animateScrollToItem(0)
+                                        }
+                                    }
+                                )
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filteredFolders.size} folder(s) indexed",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CollectionSortButton(
+                                selected = foldersSort,
+                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
+                                contentDescription = "Sort Folders",
+                                onSelect = { viewModel.updateCollectionSort("lib_FOLDERS", it) }
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (noTracksIndexed) onOpenScanSettings() else viewModel.triggerLibraryScan()
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(end = hPad - CadenceSpacing.xs)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                SingleLineButtonLabel(if (noTracksIndexed) "SCAN SETTINGS" else "RESCAN")
+                            }
+                        }
+                        Divider(color = ext.dividerColor)
+                        if (filteredFolders.isEmpty()) {
+                            val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
+                            EmptyStateView(
+                                title = "No Folders Indexed",
+                                subtitle = if (showScanSettingsAction) {
+                                    "Open Library & Scanner settings to choose folders or scan all device music."
+                                } else {
+                                    "Tap Rescan to automatically discover device audio folders."
+                                },
+                                actionLabel = if (showScanSettingsAction) "Scan Device Music" else null,
+                                onAction = if (showScanSettingsAction) onOpenScanSettings else null,
+                                icon = AppIcons.Folder,
+                                scrollable = true,
+                                minHeight = 220.dp,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else {
+                            LazyColumn(state = foldersListState, modifier = Modifier.fillMaxSize()) {
+                                items(filteredFolders, key = { "fld_${it.folderPath}" }, contentType = { "collection_folder" }) { folder ->
+                                    val isSelected = folder.folderPath in selectedCollectionKeys
+                                    CollectionListRow(
+                                        title = folder.folderName,
+                                        subtitle = folder.folderPath,
+                                        trailingMeta = "${folder.trackCount} tracks",
+                                        leadingIcon = AppIcons.Folder,
+                                        isSelected = isSelected,
+                                        selectionMode = selectedCollectionKeys.isNotEmpty(),
+                                        onClick = {
+                                            if (selectedCollectionKeys.isNotEmpty()) {
+                                                selectedCollectionKeys = if (isSelected) selectedCollectionKeys - folder.folderPath else selectedCollectionKeys + folder.folderPath
+                                            } else {
+                                                onOpenFolder(folder)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - folder.folderPath else selectedCollectionKeys + folder.folderPath
+                                        },
+                                        onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(folder)) },
+                                        onSwipePlayNext = {
+                                            viewModel.playFilteredTracks(
+                                                playNext = true,
+                                                successMessage = "Playing next: ${folder.folderName}"
+                                            ) { it.folderPath == folder.folderPath }
+                                        },
+                                        onSwipeAddToQueue = {
+                                            viewModel.playFilteredTracks(
+                                                addToEnd = true,
+                                                successMessage = "Added folder to queue: ${folder.folderName}"
+                                            ) { it.folderPath == folder.folderPath }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LibraryTabKey.ALBUM_ARTISTS -> ArtistListPane(
+                    viewModel = viewModel,
+                    items = filteredAlbumArtists,
+                    isAlbumArtist = true,
+                    gridMode = albumArtistsGridMode,
+                    gridColumnCount = settings.gridColumnCount,
+                    sortOption = albumArtistsSort,
+                    onSelectSort = { viewModel.updateCollectionSort("lib_ALBUM_ARTISTS", it) },
+                    onToggleGridMode = { viewModel.updateSettings { it.copy(albumArtistsGridMode = !it.albumArtistsGridMode) } },
+                    selectedKeys = selectedCollectionKeys,
+                    onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
+                    onOpen = { onOpenArtist(it.artist, true) },
+                    onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, true)) },
+                    onOpenShortcut = onOpenShortcut,
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                )
+
+                LibraryTabKey.GENRES -> {
+                    val genresListState = rememberLazyListState()
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceDoubleTapHeaderToTop(
+                                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                                    hapticFeedback = gesturePrefs.hapticFeedback,
+                                    onDoubleTapToTop = {
+                                        scope.launch {
+                                            if (ext.isLiteSpeed || ext.config.reducedMotion) genresListState.scrollToItem(0)
+                                            else genresListState.animateScrollToItem(0)
+                                        }
+                                    }
+                                )
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filteredGenres.size} genres",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CollectionSortButton(
+                                selected = genresSort,
+                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
+                                contentDescription = "Sort Genres",
+                                onSelect = { viewModel.updateCollectionSort("lib_GENRES", it) }
+                            )
+                        }
+                        Divider(color = ext.dividerColor)
+                        if (filteredGenres.isEmpty()) {
+                            val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
+                            EmptyStateView(
+                                title = if (showScanSettingsAction) "No Tracks Indexed Yet" else "No Genres",
+                                subtitle = if (showScanSettingsAction) {
+                                    "Open Library & Scanner settings to choose folders or scan all device music."
+                                } else {
+                                    "No matching genres found."
+                                },
+                                actionLabel = if (showScanSettingsAction) "Scan Device Music" else null,
+                                onAction = if (showScanSettingsAction) onOpenScanSettings else null,
+                                icon = AppIcons.Category,
+                                scrollable = true,
+                                minHeight = 220.dp,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else {
+                            LazyColumn(state = genresListState, modifier = Modifier.fillMaxSize()) {
+                                items(filteredGenres, key = { "genre_${it.genre}" }, contentType = { "collection_genre" }) { g: GenreSummary ->
+                                    val isSelected = g.genre in selectedCollectionKeys
+                                    CollectionListRow(
+                                        title = g.genre,
+                                        subtitle = "${g.trackCount} tracks",
+                                        trailingMeta = TextNormalizer.formatDuration(g.totalDurationMs),
+                                        leadingIcon = AppIcons.Category,
+                                        isSelected = isSelected,
+                                        selectionMode = selectedCollectionKeys.isNotEmpty(),
+                                        onClick = {
+                                            if (selectedCollectionKeys.isNotEmpty()) {
+                                                selectedCollectionKeys = if (isSelected) selectedCollectionKeys - g.genre else selectedCollectionKeys + g.genre
+                                            } else {
+                                                onOpenGenre(g.genre)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - g.genre else selectedCollectionKeys + g.genre
+                                        },
+                                        onMoreClick = { onCollectionMore(CollectionSheetTarget.Genre(g)) },
+                                        onSwipePlayNext = {
+                                            viewModel.playFilteredTracks(
+                                                playNext = true,
+                                                successMessage = "Playing next: ${g.genre}"
+                                            ) { it.genre.equals(g.genre, ignoreCase = true) }
+                                        },
+                                        onSwipeAddToQueue = {
+                                            viewModel.playFilteredTracks(
+                                                addToEnd = true,
+                                                successMessage = "Added genre to queue: ${g.genre}"
+                                            ) { it.genre.equals(g.genre, ignoreCase = true) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LibraryTabKey.COMPOSERS -> ArtistListPane(
+                    viewModel = viewModel,
+                    items = filteredComposers,
+                    isAlbumArtist = false,
+                    gridMode = composersGridMode,
+                    gridColumnCount = settings.gridColumnCount,
+                    sortOption = composersSort,
+                    onSelectSort = { viewModel.updateCollectionSort("lib_COMPOSERS", it) },
+                    onToggleGridMode = { viewModel.updateSettings { it.copy(composersGridMode = !it.composersGridMode) } },
+                    selectedKeys = selectedCollectionKeys,
+                    onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
+                    onOpen = { onOpenArtist(it.artist, false) },
+                    onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
+                    onOpenShortcut = onOpenShortcut,
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                )
+
+                LibraryTabKey.YEARS -> {
+                    val yearsListState = rememberLazyListState()
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceDoubleTapHeaderToTop(
+                                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                                    hapticFeedback = gesturePrefs.hapticFeedback,
+                                    onDoubleTapToTop = {
+                                        scope.launch {
+                                            if (ext.isLiteSpeed || ext.config.reducedMotion) yearsListState.scrollToItem(0)
+                                            else yearsListState.animateScrollToItem(0)
+                                        }
+                                    }
+                                )
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${filteredYears.size} release years",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText,
+                                modifier = Modifier.weight(1f)
+                            )
+                            CollectionSortButton(
+                                selected = yearsSort,
+                                options = listOf(CollectionSortOption.YEAR_DESC, CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC),
+                                contentDescription = "Sort Years",
+                                onSelect = { viewModel.updateCollectionSort("lib_YEARS", it) }
+                            )
+                        }
+                        Divider(color = ext.dividerColor)
+                        if (filteredYears.isEmpty()) {
+                            val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
+                            EmptyStateView(
+                                title = if (showScanSettingsAction) "No Tracks Indexed Yet" else "No Release Years",
+                                subtitle = if (showScanSettingsAction) {
+                                    "Open Library & Scanner settings to choose folders or scan all device music."
+                                } else {
+                                    "No matching release years found."
+                                },
+                                actionLabel = if (showScanSettingsAction) "Scan Device Music" else null,
+                                onAction = if (showScanSettingsAction) onOpenScanSettings else null,
+                                icon = AppIcons.CalendarToday,
+                                scrollable = true,
+                                minHeight = 220.dp,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            )
+                        } else {
+                            LazyColumn(state = yearsListState, modifier = Modifier.fillMaxSize()) {
+                                items(filteredYears, key = { "yr_${it.year}" }, contentType = { "collection_year" }) { y ->
+                                    val k = y.year.toString()
+                                    val isSelected = k in selectedCollectionKeys
+                                    CollectionListRow(
+                                        title = k,
+                                        subtitle = "${y.trackCount} tracks",
+                                        leadingIcon = AppIcons.CalendarToday,
+                                        isSelected = isSelected,
+                                        selectionMode = selectedCollectionKeys.isNotEmpty(),
+                                        onClick = {
+                                            if (selectedCollectionKeys.isNotEmpty()) {
+                                                selectedCollectionKeys = if (isSelected) selectedCollectionKeys - k else selectedCollectionKeys + k
+                                            } else {
+                                                onOpenYear(y.year)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectedCollectionKeys = if (isSelected) selectedCollectionKeys - k else selectedCollectionKeys + k
+                                        },
+                                        onMoreClick = { onCollectionMore(CollectionSheetTarget.Year(y)) },
+                                        onSwipePlayNext = {
+                                            viewModel.playFilteredTracks(
+                                                playNext = true,
+                                                successMessage = "Playing next: $k"
+                                            ) { it.year == y.year }
+                                        },
+                                        onSwipeAddToQueue = {
+                                            viewModel.playFilteredTracks(
+                                                addToEnd = true,
+                                                successMessage = "Added $k tracks to queue"
+                                            ) { it.year == y.year }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                LibraryTabKey.COLLECTIONS -> {
+                    if (activeSmartView == null) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(ext.elevatedSurface)
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = onOpenSmartSearch,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("smart_views_open_smart_search")
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineButtonLabel("SMART RULE SEARCH")
+                                }
+                                OutlinedButton(
+                                    onClick = { onTabSelected(LibraryTabKey.PLAYLISTS) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.testTag("smart_views_open_rules")
+                                ) {
+                                    Icon(AppIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineButtonLabel("SMART RULES")
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                items(filteredSmartViews, key = { it.name }, contentType = { "smart_view_row" }) { cat ->
+                                    val haptic = LocalHapticFeedback.current
+                                    val icon = when (cat) {
+                                        SmartViewCategory.RECENTLY_ADDED -> AppIcons.LibraryAddCheck
+                                        SmartViewCategory.RECENTLY_PLAYED -> AppIcons.History
+                                        SmartViewCategory.MOST_PLAYED -> AppIcons.TrendingUp
+                                        SmartViewCategory.LEAST_PLAYED,
+                                        SmartViewCategory.FREQUENTLY_SKIPPED -> AppIcons.FilterList
+                                        SmartViewCategory.FAVORITES -> AppIcons.MusicNote
+                                        SmartViewCategory.UNRATED -> AppIcons.Label
+                                        SmartViewCategory.MISSING_ARTWORK -> AppIcons.Image
+                                        SmartViewCategory.MISSING_LYRICS -> AppIcons.Lyrics
+                                        SmartViewCategory.MISSING_METADATA -> AppIcons.AutoFixHigh
+                                        SmartViewCategory.DUPLICATES -> AppIcons.ContentCopy
+                                        SmartViewCategory.LONGEST,
+                                        SmartViewCategory.SHORTEST -> AppIcons.Timer
+                                        SmartViewCategory.HI_RES_LOSSLESS -> AppIcons.HighQuality
+                                        SmartViewCategory.SUSPICIOUS_DURATION -> AppIcons.Build
+                                    }
+                                    val catTracks = smartViewResultsMap[cat].orEmpty()
+                                    var smartMenuOpen by remember(cat.name) { mutableStateOf(false) }
+
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        CollectionListRow(
+                                            title = cat.label,
+                                            subtitle = cat.description,
+                                            trailingMeta = "${catTracks.size} tracks",
+                                            leadingIcon = icon,
+                                            onClick = {
+                                                activeSmartView = cat
+                                                filterQuery = ""
+                                                onOpenSmartView(cat)
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                smartMenuOpen = true
+                                            },
+                                            onMoreClick = {
+                                                smartMenuOpen = true
+                                            },
+                                            modifier = Modifier.testTag("smart_view_row_${cat.name.lowercase()}")
+                                        )
+                                        DropdownMenu(
+                                            expanded = smartMenuOpen,
+                                            onDismissRequest = { smartMenuOpen = false },
+                                            modifier = Modifier.testTag("smart_view_menu_${cat.name.lowercase()}")
+                                        ) {
+                                            DropdownMenuItem(onClick = {
+                                                smartMenuOpen = false
+                                                activeSmartView = cat
+                                                filterQuery = ""
+                                                onOpenSmartView(cat)
+                                            }) {
+                                                Icon(AppIcons.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Open Smart View")
+                                            }
+                                            DropdownMenuItem(
+                                                enabled = catTracks.isNotEmpty(),
+                                                onClick = {
+                                                    smartMenuOpen = false
+                                                    viewModel.container.playerConnection.playTracks(catTracks, 0)
+                                                }
+                                            ) {
+                                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Play (${catTracks.size})")
+                                            }
+                                            DropdownMenuItem(
+                                                enabled = catTracks.isNotEmpty(),
+                                                onClick = {
+                                                    smartMenuOpen = false
+                                                    viewModel.container.playerConnection.playTracks(catTracks.shuffled(), 0, shuffle = true)
+                                                }
+                                            ) {
+                                                Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Shuffle")
+                                            }
+                                            DropdownMenuItem(
+                                                enabled = catTracks.isNotEmpty(),
+                                                onClick = {
+                                                    smartMenuOpen = false
+                                                    viewModel.container.playerConnection.addPlayNext(catTracks)
+                                                    viewModel.showMessage("Queued ${catTracks.size} track(s) next.")
+                                                }
+                                            ) {
+                                                Icon(AppIcons.PlaylistPlay, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Play Next")
+                                            }
+                                            DropdownMenuItem(
+                                                enabled = catTracks.isNotEmpty(),
+                                                onClick = {
+                                                    smartMenuOpen = false
+                                                    viewModel.container.playerConnection.addToEnd(catTracks)
+                                                    viewModel.showMessage("Added ${catTracks.size} track(s) to queue.")
+                                                }
+                                            ) {
+                                                Icon(AppIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Add to Queue")
+                                            }
+                                            DropdownMenuItem(
+                                                enabled = catTracks.isNotEmpty(),
+                                                onClick = {
+                                                    smartMenuOpen = false
+                                                    onAddTracksToPlaylist(catTracks.map { it.id })
+                                                }
+                                            ) {
+                                                Icon(AppIcons.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text("Save Tracks to Playlist…")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = CadenceSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { activeSmartView = null; selectedTrackIds = emptySet() }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Smart Views")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(activeSmartView!!.label, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${filteredSmartViewTracks.size} tracks", style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText)
+                                }
+                                if (filteredSmartViewTracks.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.container.playerConnection.playTracks(filteredSmartViewTracks, 0) }) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = "Play All", tint = MaterialTheme.colors.primary)
+                                    }
+                                    IconButton(onClick = { viewModel.container.playerConnection.playTracks(filteredSmartViewTracks.shuffled(), 0, shuffle = true) }) {
+                                        Icon(AppIcons.Shuffle, contentDescription = "Shuffle")
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                            if (filteredSmartViewTracks.isEmpty()) {
+                                EmptyStateView(
+                                    title = "No Tracks",
+                                    subtitle = "No tracks currently belong to ${activeSmartView!!.label}.",
+                                    scrollable = true,
+                                    minHeight = 220.dp,
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                )
+                            } else {
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    itemsIndexed(filteredSmartViewTracks, key = { _, t -> "sv_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
+                                        val isSelected = track.id in selectedTrackIds
+                                        TrackListItem(
+                                            track = track,
+                                            isPlayingCurrent = playback.currentTrack?.id == track.id,
+                                            isSelected = isSelected,
+                                            selectionMode = selectedTrackIds.isNotEmpty(),
+                                            onClick = {
+                                                if (selectedTrackIds.isNotEmpty()) {
+                                                    selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                                } else {
+                                                    viewModel.container.playerConnection.playTracks(filteredSmartViewTracks, idx)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
+                                            },
+                                            onMoreClick = { onTrackMore(track) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(track) },
+                                            onSwipePlayNext = {
+                                                viewModel.container.playerConnection.addPlayNext(listOf(track))
+                                                viewModel.showMessage("Playing next: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
+                                            },
+                                            onSwipeAddToQueue = {
+                                                viewModel.container.playerConnection.addToEnd(listOf(track))
+                                                viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sortArtists(items: List<ArtistSummary>, option: CollectionSortOption): List<ArtistSummary> =
+    when (option) {
+        CollectionSortOption.NAME_ASC -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+        CollectionSortOption.NAME_DESC -> items.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.artist })
+        CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC ->
+            items.sortedWith(compareByDescending<ArtistSummary> { it.trackCount }.thenByDescending { it.albumCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+    }
+
+@Composable
+private fun CollectionSortButton(
+    selected: CollectionSortOption,
+    options: List<CollectionSortOption>,
+    contentDescription: String,
+    onSelect: (CollectionSortOption) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.minimumInteractiveComponentSize()
+        ) {
+            Icon(AppIcons.Sort, contentDescription = contentDescription)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { opt ->
+                DropdownMenuItem(onClick = {
+                    expanded = false
+                    onSelect(opt)
+                }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selected == opt) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(opt.label)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistListPane(
+    viewModel: MainViewModel,
+    items: List<ArtistSummary>,
+    isAlbumArtist: Boolean,
+    gridMode: Boolean,
+    gridColumnCount: Int = 0,
+    sortOption: CollectionSortOption = CollectionSortOption.NAME_ASC,
+    onSelectSort: (CollectionSortOption) -> Unit = {},
+    onToggleGridMode: () -> Unit,
+    selectedKeys: Set<String>,
+    onToggleSelect: (String) -> Unit,
+    onOpen: (ArtistSummary) -> Unit,
+    onMore: (ArtistSummary) -> Unit,
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
+    onOpenScanSettings: (() -> Unit)? = null
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val textPrefs = LocalDisplayTextPrefs.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val scope = rememberCoroutineScope()
+    val artistListState = rememberLazyListState()
+    val artistGridState = rememberLazyGridState()
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .cadenceDoubleTapHeaderToTop(
+                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                    hapticFeedback = gesturePrefs.hapticFeedback,
+                    onDoubleTapToTop = {
+                        scope.launch {
+                            val snap = ext.isLiteSpeed || ext.config.reducedMotion
+                            if (gridMode) {
+                                if (snap) artistGridState.scrollToItem(0) else artistGridState.animateScrollToItem(0)
+                            } else {
+                                if (snap) artistListState.scrollToItem(0) else artistListState.animateScrollToItem(0)
+                            }
+                        }
+                    }
+                )
+                .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.xs, bottom = CadenceSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${items.size} artists",
+                style = MaterialTheme.typography.caption.tabular(),
+                color = ext.subtleText,
+                modifier = Modifier.weight(1f)
+            )
+            CollectionSortButton(
+                selected = sortOption,
+                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC),
+                contentDescription = "Sort Artists",
+                onSelect = onSelectSort
+            )
+            IconButton(
+                onClick = onToggleGridMode,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("artists_view_toggle")
+            ) {
+                Icon(
+                    imageVector = if (gridMode) AppIcons.ViewList else AppIcons.GridView,
+                    contentDescription = if (gridMode) "Switch to List View" else "Switch to Grid View"
+                )
+            }
+        }
+        Divider(color = ext.dividerColor)
+        if (items.isEmpty()) {
+            EmptyStateView(
+                title = if (onOpenScanSettings != null) "No Tracks Indexed Yet" else "No Artists Found",
+                subtitle = if (onOpenScanSettings != null) {
+                    "Open Library & Scanner settings to choose folders or scan all device music."
+                } else {
+                    "Scan audio files or clear search filter."
+                },
+                actionLabel = if (onOpenScanSettings != null) "Scan Device Music" else null,
+                onAction = onOpenScanSettings,
+                icon = AppIcons.Person,
+                scrollable = true,
+                minHeight = 220.dp,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
+        } else if (gridMode) {
+            val selectionActive = selectedKeys.isNotEmpty()
+            val gridCols = if (gridColumnCount > 0) {
+                GridCells.Fixed(gridColumnCount)
+            } else {
+                GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+            }
+            LazyVerticalGrid(
+                state = artistGridState,
+                columns = gridCols,
+                contentPadding = PaddingValues(hPad),
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .cadencePinchGridColumns(
+                        enabled = gesturePrefs.pinchGridColumns,
+                        hapticEnabled = gesturePrefs.hapticFeedback,
+                        onStepColumns = { delta ->
+                            viewModel.updateSettings { s ->
+                                val base = if (s.gridColumnCount == 0) 2 else s.gridColumnCount
+                                s.copy(gridColumnCount = (base + delta).coerceIn(2, 4))
+                            }
+                        }
+                    )
+            ) {
+                items(items, key = { "artg_${isAlbumArtist}_${it.artist}" }, contentType = { "artist_grid" }) { artist ->
+                    val isSelected = artist.artist in selectedKeys
+                    ArtistCardGridItem(
+                        artist = artist,
+                        isSelected = isSelected,
+                        selectionActive = selectionActive,
+                        onClick = {
+                            if (selectionActive) onToggleSelect(artist.artist) else onOpen(artist)
+                        },
+                        onLongClick = { onToggleSelect(artist.artist) },
+                        onToggleCheck = { onToggleSelect(artist.artist) },
+                        onMoreClick = { onMore(artist) }
+                    )
+                }
+                if (onOpenShortcut != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "art_grid_shortcuts", contentType = "footer_shortcuts") {
+                        ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(state = artistListState, modifier = Modifier.fillMaxSize()) {
+                items(items, key = { "art_${isAlbumArtist}_${it.artist}" }, contentType = { "collection_artist" }) { artist ->
+                    val isSelected = artist.artist in selectedKeys
+                    ArtistRowItem(
+                        artist = artist,
+                        isSelected = isSelected,
+                        selectionMode = selectedKeys.isNotEmpty(),
+                        onClick = {
+                            if (selectedKeys.isNotEmpty()) onToggleSelect(artist.artist) else onOpen(artist)
+                        },
+                        onLongClick = { onToggleSelect(artist.artist) },
+                        onMoreClick = { onMore(artist) },
+                        onSwipePlayNext = {
+                            viewModel.playArtistTracks(
+                                artistName = artist.artist,
+                                isAlbumArtist = isAlbumArtist,
+                                splitEnabled = textPrefs.splitArtistNames,
+                                playNext = true,
+                                successMessage = "Playing next: ${TextNormalizer.stripUrlsForDisplay(artist.artist, textPrefs.stripUrlsFromTags)}"
+                            )
+                        },
+                        onSwipeAddToQueue = {
+                            viewModel.playArtistTracks(
+                                artistName = artist.artist,
+                                isAlbumArtist = isAlbumArtist,
+                                splitEnabled = textPrefs.splitArtistNames,
+                                playNext = false,
+                                successMessage = "Added artist to queue: ${TextNormalizer.stripUrlsForDisplay(artist.artist, textPrefs.stripUrlsFromTags)}"
+                            )
+                        }
+                    )
+                }
+                if (onOpenShortcut != null) {
+                    item(key = "art_list_shortcuts", contentType = "footer_shortcuts") {
+                        ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TrackCollectionDetailScreen(
+    title: String,
+    subtitle: String,
+    tracks: List<TrackEntity>,
+    currentTrackId: Long?,
+    onBack: () -> Unit,
+    onPlayAll: (Int, Boolean) -> Unit,
+    onPlayNext: (List<TrackEntity>) -> Unit,
+    onQueueTracks: (List<TrackEntity>) -> Unit,
+    onAddToPlaylist: (List<Long>) -> Unit,
+    onBatchTagEdit: (List<Long>) -> Unit,
+    onManageUserTags: (List<Long>) -> Unit,
+    onShareTracks: (List<TrackEntity>) -> Unit,
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onTrackMore: (TrackEntity) -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
+    onOpenAlbum: ((String, String) -> Unit)? = null,
+    onRemoveSelectedFromCollection: ((Set<Long>) -> Unit)? = null,
+    onEditSmartRules: (() -> Unit)? = null,
+    onSaveAsPlaylist: (() -> Unit)? = null,
+    playlistCoverItems: List<PlaylistCoverTuple>? = null,
+    onReorderTracks: ((List<Long>) -> Unit)? = null,
+    onDeduplicate: (() -> Unit)? = null,
+    onShareTracklist: ((String, List<TrackEntity>) -> Unit)? = null,
+    isBookmarked: Boolean = false,
+    onToggleBookmark: (() -> Unit)? = null,
+    viewModel: MainViewModel? = null,
+    sortScreenKey: String? = null,
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
+) {
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val vmSettings by (viewModel?.settings ?: remember { kotlinx.coroutines.flow.MutableStateFlow(com.example.data.preferences.AppSettingsSnapshot()) }).collectAsStateWithLifecycle()
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var reorderMode by remember { mutableStateOf(false) }
+    var showFilterBar by remember { mutableStateOf(false) }
+    var filterQuery by rememberSaveable(title) { mutableStateOf("") }
+    // 0=Default/Custom Order, 1=Title A-Z, 2=Artist A-Z, 3=Most Played, 4=Duration Desc, 5=Recently Added
+    var trackSortIdx by rememberSaveable(title) { mutableStateOf(0) }
+    var localGridMode by rememberSaveable(title) { mutableStateOf(false) }
+    val detailGridMode = if (viewModel != null) vmSettings.songsGridMode else localGridMode
+    val supportsReorder = onReorderTracks != null && tracks.size > 1 && filterQuery.isBlank() && trackSortIdx == 0 && !detailGridMode
+
+    data class IndexedDetailTrack(val uid: String, val track: TrackEntity)
+    fun buildIndexedRows(source: List<TrackEntity>): List<IndexedDetailTrack> {
+        val seen = HashMap<Long, Int>(source.size)
+        return source.map { tr ->
+            val occ = (seen[tr.id] ?: 0) + 1
+            seen[tr.id] = occ
+            IndexedDetailTrack(uid = "det_${tr.id}_$occ", track = tr)
+        }
+    }
+    var orderedRows by remember { mutableStateOf(buildIndexedRows(tracks)) }
+    val detailListState = rememberLazyListState()
+    val reorderState = rememberDragReorderListState(
+        listState = detailListState,
+        itemKeys = { orderedRows.map { it.uid } },
+        onMove = { from, to ->
+            if (from in orderedRows.indices && to in orderedRows.indices && from != to) {
+                val mutable = orderedRows.toMutableList()
+                val item = mutable.removeAt(from)
+                mutable.add(to, item)
+                orderedRows = mutable
+            }
+        },
+        onDragEnd = {
+            onReorderTracks?.invoke(orderedRows.map { it.track.id })
+        }
+    )
+    LaunchedEffect(tracks, reorderState.draggingKey) {
+        if (reorderState.draggingKey == null) {
+            orderedRows = buildIndexedRows(tracks)
+        }
+    }
+
+    val displayedRows = remember(orderedRows, filterQuery, showFilterBar, trackSortIdx) {
+        val q = if (showFilterBar) TextNormalizer.normalizeForSearch(filterQuery.trim()) else ""
+        val filtered = if (q.isBlank()) orderedRows else orderedRows.filter { (_, t) ->
+            val hay = t.normalizedSearch.ifBlank {
+                TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album}")
+            }
+            hay.contains(q)
+        }
+        when (trackSortIdx) {
+            1 -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
+            2 -> filtered.sortedWith(compareBy<IndexedDetailTrack, String>(String.CASE_INSENSITIVE_ORDER) { it.track.artist }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
+            3 -> filtered.sortedWith(compareByDescending<IndexedDetailTrack> { it.track.playCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
+            4 -> filtered.sortedWith(compareByDescending<IndexedDetailTrack> { it.track.durationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
+            5 -> filtered.sortedByDescending { it.track.dateAddedSec }
+            else -> filtered
+        }
+    }
+
+    BackHandler(enabled = selectedIds.isNotEmpty() || reorderMode || showFilterBar) {
+        when {
+            selectedIds.isNotEmpty() -> selectedIds = emptySet()
+            reorderMode -> reorderMode = false
+            showFilterBar -> {
+                showFilterBar = false
+                filterQuery = ""
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .statusBarsPadding()
+    ) {
+        if (selectedIds.isNotEmpty()) {
+            CollectionBatchActionBar(
+                selectedCount = selectedIds.size,
+                onCancel = { selectedIds = emptySet() },
+                onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
+                onPlayNext = {
+                    onPlayNext(tracks.filter { it.id in selectedIds })
+                    selectedIds = emptySet()
+                },
+                onAddToQueue = {
+                    onQueueTracks(tracks.filter { it.id in selectedIds })
+                    selectedIds = emptySet()
+                },
+                onAddToPlaylist = {
+                    onAddToPlaylist(selectedIds.toList())
+                    selectedIds = emptySet()
+                },
+                onBatchTagEdit = {
+                    onBatchTagEdit(selectedIds.toList())
+                    selectedIds = emptySet()
+                },
+                onManageUserTags = {
+                    onManageUserTags(selectedIds.toList())
+                    selectedIds = emptySet()
+                },
+                onShare = {
+                    onShareTracks(tracks.filter { it.id in selectedIds })
+                    selectedIds = emptySet()
+                },
+                onRemove = if (onRemoveSelectedFromCollection != null) {
+                    {
+                        onRemoveSelectedFromCollection(selectedIds)
+                        selectedIds = emptySet()
+                    }
+                } else null,
+                removeLabel = "Remove from Playlist"
+            )
+        } else {
+            val detailGesturePrefs = LocalGesturePrefs.current
+            val detailScope = rememberCoroutineScope()
+            CadenceAdaptiveTopBar(
+                elevation = 0.dp,
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.cadenceDoubleTapHeaderToTop(
+                            enabled = detailGesturePrefs.doubleTapHeaderScrollTop && !detailGridMode,
+                            hapticFeedback = detailGesturePrefs.hapticFeedback,
+                            onDoubleTapToTop = {
+                                detailScope.launch {
+                                    if (ext.isLiteSpeed || ext.config.reducedMotion) detailListState.scrollToItem(0)
+                                    else detailListState.animateScrollToItem(0)
+                                }
+                            }
+                        )
+                    ) {
+                        if (playlistCoverItems != null) {
+                            PlaylistCollageArtwork(
+                                items = playlistCoverItems,
+                                playlistName = title,
+                                modifier = Modifier.size(34.dp),
+                                cornerRadius = 8.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Column {
+                            Text(cleanUiTag(title), style = MaterialTheme.typography.h6, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cleanUiTag(subtitle), style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (onToggleBookmark != null) {
+                        IconButton(onClick = onToggleBookmark, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(
+                                imageVector = if (isBookmarked) AppIcons.Bookmark else AppIcons.BookmarkAdd,
+                                contentDescription = if (isBookmarked) "Remove from Home Shortcuts" else "Add to Home Shortcuts",
+                                tint = if (isBookmarked) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                            )
+                        }
+                    }
+                    if (tracks.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                showFilterBar = !showFilterBar
+                                if (!showFilterBar) filterQuery = ""
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = "Filter Tracks",
+                                tint = if (showFilterBar) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                            )
+                        }
+                    }
+                    if (supportsReorder) {
+                        IconButton(
+                            onClick = { reorderMode = !reorderMode },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("playlist_reorder_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (reorderMode) Icons.Default.Check else AppIcons.SwapVert,
+                                contentDescription = if (reorderMode) "Done Reordering" else "Reorder Tracks",
+                                tint = if (reorderMode) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                            )
+                        }
+                    }
+                    if (onSaveAsPlaylist != null && tracks.isNotEmpty()) {
+                        IconButton(onClick = onSaveAsPlaylist, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(AppIcons.PlaylistAdd, contentDescription = "Save Mix as Playlist")
+                        }
+                    }
+                    if (tracks.isNotEmpty()) {
+                        IconButton(onClick = { onQueueTracks(tracks) }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(AppIcons.QueueMusic, contentDescription = "Add All to Queue")
+                        }
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Collection actions")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            if (onToggleBookmark != null) {
+                                DropdownMenuItem(onClick = { menuOpen = false; onToggleBookmark() }) {
+                                    Text(if (isBookmarked) "Remove from Home Shortcuts" else "Add to Home Shortcuts")
+                                }
+                            }
+                            if (onSaveAsPlaylist != null && tracks.isNotEmpty()) {
+                                DropdownMenuItem(onClick = { menuOpen = false; onSaveAsPlaylist() }) {
+                                    Text("Save Mix as Playlist")
+                                }
+                            }
+                            if (onEditSmartRules != null) {
+                                DropdownMenuItem(onClick = { menuOpen = false; onEditSmartRules() }) {
+                                    Text("Edit Smart Rules")
+                                }
+                            }
+                            if (supportsReorder) {
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    reorderMode = !reorderMode
+                                }) {
+                                    Text(if (reorderMode) "Done Reordering" else "Reorder Tracks")
+                                }
+                            }
+                            if (onDeduplicate != null && tracks.size > 1) {
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onDeduplicate()
+                                }) {
+                                    Text("Remove Duplicates")
+                                }
+                            }
+                            if (tracks.isNotEmpty()) {
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    reorderMode = false
+                                    selectedIds = tracks.map { it.id }.toSet()
+                                }) {
+                                    Text("Select All Tracks")
+                                }
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onPlayNext(tracks)
+                                }) {
+                                    Text("Play All Next")
+                                }
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onAddToPlaylist(tracks.map { it.id })
+                                }) {
+                                    Text("Add All to Playlist")
+                                }
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onBatchTagEdit(tracks.map { it.id })
+                                }) {
+                                    Text("Batch Edit Tags")
+                                }
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onShareTracks(tracks)
+                                }) {
+                                    Text("Share Tracks")
+                                }
+                                if (onShareTracklist != null) {
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        onShareTracklist(title, tracks)
+                                    }) {
+                                        Text("Share Tracklist as Text")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+            Divider(color = ext.dividerColor)
+        }
+
+        if (showFilterBar && tracks.isNotEmpty()) {
+            CadenceInlineSearchBar(
+                query = filterQuery,
+                onQueryChange = { filterQuery = it },
+                placeholder = "Filter inside $title...",
+                resultCount = displayedRows.size
+            )
+        }
+
+        if (tracks.isEmpty()) {
+            EmptyStateView(
+                title = "No Tracks",
+                subtitle = "No matching audio files in this collection.",
+                actionLabel = if (onEditSmartRules != null) "Edit Rules" else null,
+                onAction = onEditSmartRules
+            )
+        } else {
+            if (playlistCoverItems != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ext.elevatedSurface)
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlaylistCollageArtwork(
+                        items = playlistCoverItems,
+                        playlistName = title,
+                        modifier = Modifier.size(68.dp),
+                        cornerRadius = 8.dp
+                    )
+                    Spacer(Modifier.width(CadenceSpacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.subtitle1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (reorderMode && supportsReorder) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Drag handles to reorder playlist tracks",
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.primary
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ext.elevatedSurface)
+                    .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.sm, bottom = CadenceSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = { onPlayAll(0, false) },
+                    elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    SingleLineButtonLabel("PLAY ALL")
+                }
+                OutlinedButton(
+                    onClick = { onPlayAll(0, true) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    SingleLineButtonLabel("SHUFFLE")
+                }
+                Box {
+                    IconButton(onClick = { sortMenuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(AppIcons.Sort, contentDescription = "Sort Tracks")
+                    }
+                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                        val sortLabels = listOf(
+                            0 to if (onReorderTracks != null) "Custom Order" else "Default Order",
+                            1 to "Title (A–Z)",
+                            2 to "Artist (A–Z)",
+                            3 to "Most Played",
+                            4 to "Longest Duration",
+                            5 to "Recently Added"
+                        )
+                        sortLabels.forEach { (idx, label) ->
+                            DropdownMenuItem(onClick = {
+                                sortMenuOpen = false
+                                trackSortIdx = idx
+                                if (idx != 0) reorderMode = false
+                            }) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (trackSortIdx == idx) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        reorderMode = false
+                        if (viewModel != null) {
+                            viewModel.updateSettings { it.copy(songsGridMode = !it.songsGridMode) }
+                        } else {
+                            localGridMode = !localGridMode
+                        }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("detail_view_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (detailGridMode) AppIcons.ViewList else AppIcons.GridView,
+                        contentDescription = if (detailGridMode) "Switch to List View" else "Switch to Grid View"
+                    )
+                }
+            }
+            Divider(color = ext.dividerColor)
+            if (detailGridMode) {
+                val gridCols = if (vmSettings.gridColumnCount > 0) {
+                    GridCells.Fixed(vmSettings.gridColumnCount)
+                } else {
+                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+                }
+                LazyVerticalGrid(
+                    columns = gridCols,
+                    contentPadding = PaddingValues(hPad),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(displayedRows, key = { _, row -> "${row.uid}_g" }, contentType = { _, _ -> "track_grid" }) { idx, row ->
+                        val track = row.track
+                        val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                        val isSelected = track.id in selectedIds
+                        TrackCardGridItem(
+                            track = track,
+                            isPlayingCurrent = currentTrackId == track.id,
+                            isSelected = isSelected,
+                            selectionMode = selectedIds.isNotEmpty(),
+                            onClick = {
+                                if (selectedIds.isNotEmpty()) {
+                                    selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                } else {
+                                    onPlayAll(originalIdx, false)
+                                }
+                            },
+                            onLongClick = {
+                                selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                            },
+                            onMoreClick = { onTrackMore(track) }
+                        )
+                    }
+                    if (viewModel != null && onOpenShortcut != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "detail_grid_shortcuts") {
+                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                        }
+                    }
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(displayedRows, key = { _, row -> row.uid }, contentType = { _, _ -> "track" }) { idx, row ->
+                            val track = row.track
+                            val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                            val isSelected = track.id in selectedIds
+                            if (reorderMode && supportsReorder) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .dragReorderItem(reorderState, row.uid),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    DragReorderHandle(
+                                        reorderState = reorderState,
+                                        itemKey = row.uid,
+                                        contentDescription = "Drag to reorder ${track.title}",
+                                        modifier = Modifier.padding(start = 4.dp).testTag("playlist_drag_handle_${idx}")
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        TrackListItem(
+                                            track = track,
+                                            isPlayingCurrent = currentTrackId == track.id,
+                                            onClick = { onPlayAll(originalIdx, false) },
+                                            onLongClick = {},
+                                            onMoreClick = { onTrackMore(track) },
+                                            onToggleFavorite = { onToggleFavorite(track) },
+                                            onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                            onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                        )
+                                    }
+                                }
+                            } else {
+                                TrackListItem(
+                                    track = track,
+                                    isPlayingCurrent = currentTrackId == track.id,
+                                    isSelected = isSelected,
+                                    selectionMode = selectedIds.isNotEmpty(),
+                                    onClick = {
+                                        if (selectedIds.isNotEmpty()) {
+                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                        } else {
+                                            onPlayAll(originalIdx, false)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                    },
+                                    onMoreClick = { onTrackMore(track) },
+                                    onToggleFavorite = { onToggleFavorite(track) },
+                                    onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                    onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                )
+                            }
+                        }
+                        if (viewModel != null && onOpenShortcut != null) {
+                            item(key = "detail_list_shortcuts") {
+                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                            }
+                        }
+                    }
+                    FastScrollLazyListOverlay(
+                        listState = detailListState,
+                        itemCount = displayedRows.size,
+                        labelForIndex = { idx -> "#${idx + 1}" }
+                    )
+                }
+            }
+        }
+    }
+}

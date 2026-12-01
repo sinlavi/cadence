@@ -1,0 +1,570 @@
+package com.example
+
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.model.EditableTrackTags
+import com.example.core.model.MetadataCandidate
+import com.example.core.model.ProviderId
+import com.example.core.model.ThemeConfig
+import com.example.core.util.TextNormalizer
+import com.example.data.preferences.SettingsRepository
+import com.example.ui.components.FailedArtworkUriCache
+import com.example.ui.screens.FirstTimeSetupScreen
+import com.example.ui.screens.LyricFetcherScreen
+import com.example.ui.screens.OnlineMetadataMatcherDialog
+import com.example.ui.screens.TagFixerScreen
+import androidx.compose.foundation.layout.padding
+import com.example.ui.theme.CadenceTheme
+import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class UxAndPerformanceTransformTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `tag fixer screen renders circled inline settings icon button and omits duplicate top bar icon`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        var requestedCategory: String? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                TagFixerScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = { requestedCategory = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tag_fixer_open_settings_inline_btn")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Tagging Settings")
+            .performClick()
+
+        composeRule.onNodeWithTag("tag_fixer_settings_btn").assertDoesNotExist()
+        assertEquals("LIBRARY", requestedCategory)
+    }
+
+    @Test
+    fun `lyric fetcher screen renders circled inline settings icon button and omits duplicate top bar icon`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        var requestedCategory: String? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                LyricFetcherScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = { requestedCategory = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lyric_fetcher_open_settings_inline_btn")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Lyrics Settings")
+            .performClick()
+
+        composeRule.onNodeWithTag("lyric_fetcher_settings_btn").assertDoesNotExist()
+        assertEquals("LYRICS_PROVIDERS", requestedCategory)
+    }
+
+    @Test
+    fun `failed artwork uri cache memoizes failures and clears cleanly`() {
+        FailedArtworkUriCache.clearAll()
+        val uri1 = "content://media/external/audio/albumart/9001"
+        val uri2 = "content://media/external/audio/albumart/9002"
+
+        assertFalse(FailedArtworkUriCache.hasFailed(uri1))
+        assertFalse(FailedArtworkUriCache.hasFailed(null))
+        assertFalse(FailedArtworkUriCache.hasFailed("  "))
+
+        FailedArtworkUriCache.markFailed(uri1)
+        FailedArtworkUriCache.markFailed(uri2)
+        assertTrue(FailedArtworkUriCache.hasFailed(uri1))
+        assertTrue(FailedArtworkUriCache.hasFailed(uri2))
+
+        FailedArtworkUriCache.clear(uri1)
+        assertFalse(FailedArtworkUriCache.hasFailed(uri1))
+        assertTrue(FailedArtworkUriCache.hasFailed(uri2))
+
+        FailedArtworkUriCache.clearAll()
+        assertFalse(FailedArtworkUriCache.hasFailed(uri2))
+    }
+
+    @Test
+    fun `text normalizer caches split artist names cleanly across repeated queries`() {
+        TextNormalizer.clearCaches()
+        val raw = "Daft Punk feat. Pharrell Williams & Nile Rodgers"
+        val first = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled = true)
+        val second = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled = true)
+        val unsplit = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled = false)
+
+        assertEquals(listOf("Daft Punk", "Pharrell Williams", "Nile Rodgers"), first)
+        assertEquals(first, second)
+        assertEquals(listOf(raw), unsplit)
+
+        TextNormalizer.clearCaches()
+        assertEquals(first, TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled = true))
+    }
+
+    @Test
+    fun `settings repository persists playback position, last visited page, and resets cleanly`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val repo = SettingsRepository(app)
+        repo.resetAllSettings()
+
+        repo.savePlaybackPosition(trackId = 77L, positionMs = 42_500L)
+        repo.savePlaybackPosition(trackId = 77L, positionMs = 42_500L) // deduplicated no-op
+        assertEquals(77L to 42_500L, repo.getLastPlaybackPosition())
+
+        repo.updateLastVisitedPage("album::Discovery", "Discovery")
+        val afterVisit = repo.currentSettings()
+        assertEquals("album::Discovery", afterVisit.lastVisitedPageKey)
+        assertEquals("Discovery", afterVisit.lastVisitedPageLabel)
+
+        repo.updateSettings { it.copy(playbackSpeed = 1.25f, stereoBalance = -0.25f) }
+        val afterUpdate = repo.currentSettings()
+        assertEquals(1.25f, afterUpdate.playbackSpeed, 0.001f)
+        assertEquals(-0.25f, afterUpdate.stereoBalance, 0.001f)
+
+        repo.resetAllSettings()
+        assertEquals(-1L to 0L, repo.getLastPlaybackPosition())
+        val afterReset = repo.currentSettings()
+        assertEquals(1.0f, afterReset.playbackSpeed, 0.001f)
+        assertEquals(0f, afterReset.stereoBalance, 0.001f)
+    }
+
+    @Test
+    fun `first time setup enforces required battery step and shows layout settings at top of appearance step`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        var finished = false
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                FirstTimeSetupScreen(
+                    viewModel = vm,
+                    onFinishSetup = { finished = true }
+                )
+            }
+        }
+
+        // Step 1: Welcome — no "BATTERY STEP" button on the top setup bar
+        composeRule.onNodeWithTag("first_time_setup_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
+        composeRule.onNodeWithTag("setup_skip_button").assertDoesNotExist()
+
+        // Advance through Step 1 -> Step 2 -> Step 3 (Battery Optimization)
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        composeRule.onNodeWithText("Step 2 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        assertFalse(finished)
+        composeRule.onNodeWithTag("setup_battery_step_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("REQUIRED").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_primary_button")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .assertHeightIsAtLeast(48.dp)
+
+        // Open Battery Settings -> reveals/confirms progression without finishing prematurely
+        composeRule.onNodeWithTag("setup_battery_settings_btn")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        // Whether Android resolved the settings intent (revealing confirm btn) or fallback auto-confirmed:
+        val confirmNodes = composeRule.onAllNodesWithTag("setup_battery_confirm_btn").fetchSemanticsNodes()
+        if (confirmNodes.isNotEmpty()) {
+            composeRule.onNodeWithTag("setup_battery_confirm_btn")
+                .performScrollTo()
+                .performClick()
+        }
+
+        composeRule.onNodeWithTag("setup_primary_button")
+            .assertIsEnabled()
+            .performClick()
+
+        // Step 4: Layout & Appearance — Layout Settings must be at the top
+        composeRule.onNodeWithText("Step 4 of 5", substring = true).assertIsDisplayed()
+        val navSelectorBounds = composeRule.onNodeWithTag("setup_nav_layout_visual_selector")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val homeSelectorBounds = composeRule.onNodeWithTag("setup_home_layout_visual_selector")
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected Home Page Layout selector (${homeSelectorBounds.top}) above Navigation Bar Layout selector (${navSelectorBounds.top})",
+            homeSelectorBounds.top < navSelectorBounds.top
+        )
+        assertFalse(finished)
+
+        // Advance to Step 5 and verify standard visual button height constants
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        composeRule.onNodeWithText("Step 5 of 5", substring = true).assertIsDisplayed()
+        assertEquals(38.dp, com.example.ui.components.CadenceButtonDefaults.MinVisualHeight)
+    }
+
+    @Test
+    fun `online metadata matcher shows save directly checkbox below artwork checkbox and respects editor default unchecked`() {
+        val sampleCand = MetadataCandidate(
+            provider = ProviderId.ITUNES,
+            externalId = "12345",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            year = 2011,
+            artworkUrl = "https://example.com/art.jpg",
+            confidenceScore = 0.94f
+        )
+        var confirmedSaveDirectly: Boolean? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                OnlineMetadataMatcherDialog(
+                    trackTitle = "Midnight City",
+                    trackArtist = "M83",
+                    trackAlbum = "Unknown Album",
+                    currentArtworkUri = null,
+                    currentContentUri = null,
+                    currentTags = EditableTrackTags(title = "Midnight City", artist = "M83"),
+                    isBatch = false,
+                    query = "M83 Midnight City",
+                    onQueryChange = {},
+                    candidates = listOf(sampleCand),
+                    notices = emptyList(),
+                    isLookingUp = false,
+                    isApplying = false,
+                    networkAllowed = true,
+                    defaultSaveDirectly = false, // Tag Editor default: unchecked
+                    showSaveDirectlyOption = true,
+                    initialSelectedCandidate = sampleCand,
+                    onSearch = {},
+                    onConfirmMatch = { _, _, saveDirectly -> confirmedSaveDirectly = saveDirectly },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        val saveDirectRowBounds = composeRule.onNodeWithTag("tag_matcher_save_directly_row")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val artworkRowBounds = composeRule.onNodeWithTag("tag_matcher_artwork_checkbox_row")
+            .getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected Save Directly option (${saveDirectRowBounds.top}) directly below Download & Replace Album Artwork option (${artworkRowBounds.bottom})",
+            artworkRowBounds.bottom <= saveDirectRowBounds.top + 4.dp
+        )
+        composeRule.onNodeWithTag("tag_matcher_artwork_checkbox").assertIsOn()
+        composeRule.onNodeWithTag("tag_matcher_save_directly_checkbox").assertIsOff()
+
+        // Toggle save directly ON and confirm
+        composeRule.onNodeWithTag("tag_matcher_save_directly_row").performClick()
+        composeRule.onNodeWithTag("tag_matcher_save_directly_checkbox").assertIsOn()
+        composeRule.onNodeWithTag("tag_matcher_confirm_btn").performClick()
+        assertEquals(true, confirmedSaveDirectly)
+    }
+
+    @Test
+    fun `online metadata matcher defaults save directly checked when opened from tag viewer`() {
+        val sampleCand = MetadataCandidate(
+            provider = ProviderId.DEEZER,
+            externalId = "999",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            year = 2011,
+            artworkUrl = "https://example.com/art.jpg",
+            confidenceScore = 0.91f
+        )
+        var confirmedSaveDirectly: Boolean? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                OnlineMetadataMatcherDialog(
+                    trackTitle = "Midnight City",
+                    trackArtist = "M83",
+                    trackAlbum = "Unknown Album",
+                    currentArtworkUri = null,
+                    currentContentUri = null,
+                    currentTags = EditableTrackTags(title = "Midnight City", artist = "M83"),
+                    isBatch = false,
+                    query = "M83 Midnight City",
+                    onQueryChange = {},
+                    candidates = listOf(sampleCand),
+                    notices = emptyList(),
+                    isLookingUp = false,
+                    isApplying = false,
+                    networkAllowed = true,
+                    defaultSaveDirectly = true, // Tag Viewer default: checked
+                    showSaveDirectlyOption = true,
+                    initialSelectedCandidate = sampleCand,
+                    onSearch = {},
+                    onConfirmMatch = { _, _, saveDirectly -> confirmedSaveDirectly = saveDirectly },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tag_matcher_save_directly_checkbox").assertIsOn()
+        composeRule.onNodeWithTag("tag_matcher_confirm_btn").performClick()
+        assertEquals(true, confirmedSaveDirectly)
+    }
+
+    @Test
+    fun `tag fixer opens batch track picker dialog from select songs button`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                TagFixerScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tag_fixer_select_tracks_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        composeRule.onNodeWithTag("tag_fixer_track_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("tag_fixer_picker_done_btn").assertIsDisplayed().performClick()
+    }
+
+    @Test
+    fun `bottom alert snackbar closes when swiped left or right`() {
+        lateinit var snackbarHostState: androidx.compose.material.SnackbarHostState
+        lateinit var scope: kotlinx.coroutines.CoroutineScope
+
+        composeRule.setContent {
+            snackbarHostState = androidx.compose.runtime.remember { androidx.compose.material.SnackbarHostState() }
+            scope = androidx.compose.runtime.rememberCoroutineScope()
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                androidx.compose.material.Scaffold(
+                    snackbarHost = { com.example.ui.components.CadenceSwipeDismissSnackbarHost(snackbarHostState) }
+                ) { innerPadding ->
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier.padding(innerPadding)
+                    )
+                }
+            }
+        }
+
+        // Swipe left dismisses alert
+        composeRule.runOnIdle {
+            scope.launch {
+                snackbarHostState.showSnackbar("Alert One", duration = androidx.compose.material.SnackbarDuration.Indefinite)
+            }
+        }
+        composeRule.onNodeWithText("Alert One").assertIsDisplayed()
+        composeRule.onNodeWithTag("cadence_snackbar_swipe_container").performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Alert One").assertDoesNotExist()
+
+        // Swipe right dismisses alert
+        composeRule.runOnIdle {
+            scope.launch {
+                snackbarHostState.showSnackbar("Alert Two", duration = androidx.compose.material.SnackbarDuration.Indefinite)
+            }
+        }
+        composeRule.onNodeWithText("Alert Two").assertIsDisplayed()
+        composeRule.onNodeWithTag("cadence_snackbar_swipe_container").performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Alert Two").assertDoesNotExist()
+    }
+
+    @Test
+    fun `online metadata matcher omits direct save label, uses SAVE cta, and matches search button height to input`() {
+        val sampleCand = MetadataCandidate(
+            provider = ProviderId.ITUNES,
+            externalId = "777",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            year = 2011,
+            artworkUrl = "https://example.com/art.jpg",
+            confidenceScore = 0.95f
+        )
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                OnlineMetadataMatcherDialog(
+                    trackTitle = "Midnight City",
+                    trackArtist = "M83",
+                    trackAlbum = "Unknown Album",
+                    currentArtworkUri = null,
+                    currentContentUri = null,
+                    currentTags = EditableTrackTags(title = "Midnight City", artist = "M83"),
+                    isBatch = false,
+                    query = "M83 Midnight City",
+                    onQueryChange = {},
+                    candidates = listOf(sampleCand),
+                    notices = emptyList(),
+                    isLookingUp = false,
+                    isApplying = false,
+                    networkAllowed = true,
+                    defaultSaveDirectly = true,
+                    showSaveDirectlyOption = true,
+                    initialSelectedCandidate = null,
+                    onSearch = {},
+                    onConfirmMatch = { _, _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        // No "DIRECT SAVE" pill in top bar
+        composeRule.onNodeWithText("DIRECT SAVE").assertDoesNotExist()
+        composeRule.onNodeWithText("SAVE DIRECTLY").assertDoesNotExist()
+
+        // Search button matches the OutlinedTextField box height (total height minus 8dp label top overhang) and aligns with its bottom
+        val inputBounds = composeRule.onNodeWithTag("tag_matcher_query_input")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val searchBtnBounds = composeRule.onNodeWithTag("tag_matcher_search_btn")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val inputBoxHeight = (inputBounds.bottom - inputBounds.top) - 8.dp
+        val btnHeight = searchBtnBounds.bottom - searchBtnBounds.top
+        assertTrue(
+            "Expected search button height ($btnHeight) to match outlined input box height ($inputBoxHeight)",
+            kotlin.math.abs((btnHeight - inputBoxHeight).value) <= 2f
+        )
+        assertTrue(
+            "Expected search button bottom (${searchBtnBounds.bottom}) to align closely with input bottom (${inputBounds.bottom})",
+            kotlin.math.abs((searchBtnBounds.bottom - inputBounds.bottom).value) <= 2f
+        )
+
+        // Open Step 2 and verify "SAVE" CTA and updated immediate-save label without "DIRECT SAVE"
+        composeRule.onNodeWithTag("tag_matcher_result_0").performClick()
+        composeRule.onNodeWithText("SAVE").assertIsDisplayed()
+        composeRule.onNodeWithText("SAVE DIRECTLY").assertDoesNotExist()
+        composeRule.onNodeWithTag("tag_matcher_save_directly_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Save to audio file immediately").assertIsDisplayed()
+    }
+
+    @Test
+    fun `artwork direct-save fixes bump revision, update coil keyer, prepare image bytes, and clear stale artworkUri`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val contentUri = "content://media/external/audio/media/4242"
+        val staleAlbumArtUri = "content://media/external/audio/albumart/99"
+
+        // 1. ArtworkRevisionRegistry + EmbeddedAudioArtworkKeyer update cache keys upon bump
+        val revBefore = com.example.ui.components.ArtworkRevisionRegistry.revisionFor(contentUri, staleAlbumArtUri)
+        val globalBefore = com.example.ui.components.ArtworkRevisionRegistry.globalRevision.value
+        val keyer = com.example.ui.components.EmbeddedAudioArtworkKeyer()
+        val coilOpts = coil.request.Options(app)
+        val keyBefore = keyer.key(
+            com.example.ui.components.EmbeddedAudioArtworkModel(contentUri, highRes = true, revision = revBefore),
+            coilOpts
+        )
+
+        com.example.ui.components.invalidateTrackArtworkCache(app, contentUri, staleAlbumArtUri)
+        val revAfter = com.example.ui.components.ArtworkRevisionRegistry.revisionFor(contentUri, staleAlbumArtUri)
+        val globalAfter = com.example.ui.components.ArtworkRevisionRegistry.globalRevision.value
+        val keyAfter = keyer.key(
+            com.example.ui.components.EmbeddedAudioArtworkModel(contentUri, highRes = true, revision = revAfter),
+            coilOpts
+        )
+        assertTrue(globalAfter > globalBefore)
+        assertTrue(revAfter != revBefore)
+        assertTrue(keyAfter != keyBefore)
+
+        // 2. prepareArtworkBytesForEmbed preserves bounded PNG and downscales/transcodes oversized images to JPEG
+        val smallBmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val pngOut = java.io.ByteArrayOutputStream()
+        smallBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, pngOut)
+        val preparedPng = com.example.ui.components.prepareArtworkBytesForEmbed(pngOut.toByteArray(), maxDimPx = 1200)
+        assertTrue(preparedPng != null && preparedPng.first.isNotEmpty())
+        assertEquals("image/png", preparedPng!!.second)
+        smallBmp.recycle()
+
+        val largeBmp = android.graphics.Bitmap.createBitmap(1400, 1400, android.graphics.Bitmap.Config.ARGB_8888)
+        val largeOut = java.io.ByteArrayOutputStream()
+        largeBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, largeOut)
+        val preparedScaled = com.example.ui.components.prepareArtworkBytesForEmbed(largeOut.toByteArray(), maxDimPx = 1200)
+        assertTrue(preparedScaled != null && preparedScaled.first.isNotEmpty())
+        assertEquals("image/jpeg", preparedScaled!!.second)
+        largeBmp.recycle()
+
+        // 3. TagEditorEngine.applyTagsToEntity clears stale artworkUri when artwork is replaced
+        val engine = com.example.data.tagger.TagEditorEngine(app, app.container.database)
+        val existingTrack = com.example.data.db.TrackEntity(
+            id = 4242L,
+            contentUri = contentUri,
+            filePath = "/storage/emulated/0/Music/song.mp3",
+            fileName = "song.mp3",
+            title = "Old Title",
+            artist = "Old Artist",
+            album = "Old Album",
+            artworkUri = staleAlbumArtUri,
+            hasEmbeddedArtwork = false
+        )
+        val replacedEntity = engine.applyTagsToEntity(
+            track = existingTrack,
+            tags = EditableTrackTags(title = "New Title", artist = "New Artist", album = "New Album"),
+            removeArtwork = false,
+            replacedArtwork = true,
+            newFileSizeBytes = 123_456L
+        )
+        assertEquals(null, replacedEntity.artworkUri)
+        assertTrue(replacedEntity.hasEmbeddedArtwork)
+        assertEquals("New Title", replacedEntity.title)
+
+        val removedEntity = engine.applyTagsToEntity(
+            track = existingTrack,
+            tags = EditableTrackTags(title = "New Title", artist = "New Artist", album = "New Album"),
+            removeArtwork = true,
+            replacedArtwork = false,
+            newFileSizeBytes = 100_000L
+        )
+        assertEquals(null, removedEntity.artworkUri)
+        assertFalse(removedEntity.hasEmbeddedArtwork)
+    }
+}
