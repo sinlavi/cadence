@@ -17,7 +17,7 @@ Cadence scans audio stored on your device to build its library. The library itse
 
 ## Install
 
-Download `Cadence.apk` from the [latest GitHub release](https://github.com/sinlavi/cadence/releases/latest), open it on your Android device, and allow installation from that source if Android asks. The app supports Android 7.0 (API 24) and newer.
+Download the APK matching your device architecture from the [latest GitHub release](https://github.com/sinlavi/cadence/releases/latest): `Cadence-arm64-v8a.apk` for most newer phones, `Cadence-armeabi-v7a.apk` for older 32-bit ARM devices, or `Cadence-x86_64.apk` / `Cadence-x86.apk` for x86 devices. If you are unsure, use `Cadence-universal.apk` (larger, but supports all included architectures). Open the downloaded APK and allow installation from that source if Android asks. The app supports Android 7.0 (API 24) and newer.
 
 To install a release over an existing installation, it must be signed with the same release key. Release APKs from this repository use the project’s configured signing key.
 
@@ -68,7 +68,7 @@ Before creating the first release, add these repository **Actions secrets**:
 
 Keep the same keystore and passwords for every release: Android will reject updates signed with a different key. Never commit the keystore or put its passwords in the workflow. You can also start a release manually from **Actions → Build and publish APK release**, providing an existing `vX.Y.Z` tag.
 
-The workflow attaches `Cadence.apk` and `Cadence.apk.sha256` to the GitHub release. The version name comes from the tag and the version code increases with each release workflow run.
+The workflow attaches ABI-specific APKs, a universal APK, and a SHA-256 checksum for each file to the same GitHub release. The version name comes from the tag and the version code increases with each release workflow run.
 
 ## GitHub Pages
 

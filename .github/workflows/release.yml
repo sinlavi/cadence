@@ -85,11 +85,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          cp app/build/outputs/apk/release/app-release.apk release-assets/Cadence.apk
-          (
-            cd release-assets
-            sha256sum Cadence.apk > Cadence.apk.sha256
-          )
+          apk_dir=app/build/outputs/apk/release
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            source="$apk_dir/app-$abi-release.apk"
+            target="release-assets/Cadence-$abi.apk"
+            if [[ ! -f "$source" ]]; then
+              echo "::error::Expected APK not found: $source"
+              exit 1
+            fi
+            cp "$source" "$target"
+            sha256sum "$target" > "$target.sha256"
+          done
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -98,7 +104,7 @@ jobs:
           name: Cadence ${{ steps.release.outputs.version }}
           generate_release_notes: true
           files: |
-            release-assets/Cadence.apk
-            release-assets/Cadence.apk.sha256
+            release-assets/Cadence-*.apk
+            release-assets/Cadence-*.apk.sha256
           fail_on_unmatched_files: true
           make_latest: true
