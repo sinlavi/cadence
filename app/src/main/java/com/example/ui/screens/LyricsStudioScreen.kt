@@ -761,10 +761,10 @@ fun LyricsScreen(
     val appBarHighlight = if (editorMode == 0 && readerColors != null) readerColors.accentColor else MaterialTheme.colors.primary
 
     val showLyricsMiniPlayer = editorMode == 0 && settings.lyricsShowMiniPlayer && playback.currentTrack != null && !shareSelectionMode
-    val isBufferingForActiveTrack = playback.isBuffering ||
-        (settings.karaokeEnabled &&
-            vocalStemStatus.isBufferingForSegment &&
-            vocalStemStatus.trackId == playback.currentTrack?.id)
+    val isVocalBufferingForActiveTrack = settings.karaokeEnabled &&
+        vocalStemStatus.isBufferingForSegment &&
+        vocalStemStatus.trackId == playback.currentTrack?.id
+    val isBufferingForActiveTrack = playback.isBuffering || isVocalBufferingForActiveTrack
 
     Box(
         modifier = Modifier
@@ -1612,9 +1612,12 @@ fun LyricsScreen(
                         track = activeTrack,
                         isPlaying = playback.isPlaying,
                         isBuffering = isBufferingForActiveTrack,
+                        bufferingLabel = if (isVocalBufferingForActiveTrack) {
+                            vocalStemStatus.statusMessage.ifBlank { "Loading AI vocal stem…" }
+                        } else null,
                         progressFlow = viewModel.playbackProgress,
                         onOpenNowPlaying = onOpenNowPlaying,
-                        onTogglePlayPause = { viewModel.container.playerConnection.togglePlayPause() },
+                        onTogglePlayPause = { viewModel.toggleVocalRemoverPlayPause() },
                         onNext = { viewModel.container.playerConnection.next() },
                         onPrevious = { viewModel.container.playerConnection.previous() },
                         onSwipeUp = if (settings.swipeMiniPlayerToOpenNowPlaying) onOpenNowPlaying else null,

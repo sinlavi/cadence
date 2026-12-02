@@ -448,9 +448,12 @@ fun CadenceApp(
             artworkPalette = null
             return@LaunchedEffect
         }
-        com.example.ui.components.ArtworkRevisionRegistry.globalRevision.collect { rev ->
+        var lastTrackRev = -1L
+        com.example.ui.components.ArtworkRevisionRegistry.globalRevision.collect {
             val trackRev = com.example.ui.components.ArtworkRevisionRegistry.revisionFor(track.contentUri, track.artworkUri)
-            val fullKey = "$baseArtKey:$trackRev:$rev"
+            if (trackRev == lastTrackRev && artworkPalette != null) return@collect
+            lastTrackRev = trackRev
+            val fullKey = "$baseArtKey:$trackRev"
             val resolved = paletteCache.get(fullKey) ?: withContext(Dispatchers.IO) {
                 loadSmallTrackBitmap(context, track.artworkUri, track.contentUri)?.let { bmp ->
                     val pal = extractArtworkPalette(bmp)
@@ -2127,16 +2130,23 @@ fun CadenceApp(
                                                             0.14f
                                                         }
                                                     }
+                                                    val vocalRemoverSupported = remember(context) {
+                                                        com.example.ui.theme.isVocalRemoverSupportedDevice(context)
+                                                    }
+                                                    val isMiniVocalBuffering = vocalRemoverSupported &&
+                                                        settings.karaokeEnabled &&
+                                                        vocalStemStatus.isBufferingForSegment &&
+                                                        vocalStemStatus.trackId == activeTrack.id
                                                     PersistentMiniPlayer(
                                                         track = activeTrack,
                                                         isPlaying = playback.isPlaying,
-                                                        isBuffering = playback.isBuffering ||
-                                                            (settings.karaokeEnabled &&
-                                                                vocalStemStatus.isBufferingForSegment &&
-                                                                vocalStemStatus.trackId == activeTrack.id),
+                                                        isBuffering = playback.isBuffering || isMiniVocalBuffering,
+                                                        bufferingLabel = if (isMiniVocalBuffering) {
+                                                            vocalStemStatus.statusMessage.ifBlank { "Loading AI vocal stem…" }
+                                                        } else null,
                                                         progressFlow = viewModel.playbackProgress,
                                                         onOpenNowPlaying = { openNowPlaying() },
-                                                        onTogglePlayPause = { viewModel.container.playerConnection.togglePlayPause() },
+                                                        onTogglePlayPause = { viewModel.toggleVocalRemoverPlayPause() },
                                                         onNext = { viewModel.container.playerConnection.next() },
                                                         onPrevious = { viewModel.container.playerConnection.previous() },
                                                         onSwipeUp = if (settings.swipeMiniPlayerToOpenNowPlaying) {
@@ -2189,7 +2199,7 @@ fun CadenceApp(
                                                             }
                                                         } else null,
                                                         onSwipeDown = { navController.navigate(CadenceRoute.Queue) { launchSingleTop = true } },
-                                                        onDoubleTapArtwork = { viewModel.container.playerConnection.togglePlayPause() },
+                                                        onDoubleTapArtwork = { viewModel.toggleVocalRemoverPlayPause() },
                                                         swipeHorizontalToSkip = settings.miniPlayerSwipeHorizontalToSkip,
                                                         onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } },
                                                         onOpenMiniPlayerSettings = { navController.navigate(CadenceRoute.MiniPlayerSettings) { launchSingleTop = true } },

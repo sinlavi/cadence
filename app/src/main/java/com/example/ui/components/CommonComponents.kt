@@ -1456,6 +1456,7 @@ fun PersistentMiniPlayer(
     showNext: Boolean = true,
     showQueue: Boolean = false,
     sleepTimerState: SleepTimerState? = null,
+    bufferingLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -1963,10 +1964,11 @@ fun PersistentMiniPlayer(
                                             }
                                         }
                                     }
+                                    val showLoadingSubtitle = isBuffering && !bufferingLabel.isNullOrBlank()
                                     Text(
-                                        text = cleanUiTag(track.artist),
+                                        text = if (showLoadingSubtitle) bufferingLabel else cleanUiTag(track.artist),
                                         style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
+                                        color = if (showLoadingSubtitle) MaterialTheme.colors.primary else ext.subtleText,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -5391,6 +5393,7 @@ fun ArtworkLightboxDialog(
                             contentUri = contentUri,
                             contentDescription = title,
                             highRes = true,
+                            maxDecodeSizePx = 1440,
                             cornerRadius = CadenceRadius.md,
                             modifier = Modifier.fillMaxSize()
                         )

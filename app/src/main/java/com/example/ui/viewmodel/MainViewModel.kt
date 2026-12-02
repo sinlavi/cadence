@@ -431,11 +431,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fieldSelector: (TrackEntity) -> String
     ): List<ArtistSummary> {
         if (tracks.isEmpty()) return emptyList()
+        class AlbumPickAcc(
+            var score: Int = 0,
+            var hasArt: Boolean = false,
+            var firstArtUri: String? = null,
+            var embeddedContentUri: String? = null,
+            var firstContentUri: String? = null
+        )
         class Accum(
             var displayName: String,
             var trackCount: Int = 0,
             val albums: HashSet<String> = HashSet(4),
-            val artistTracks: MutableList<TrackEntity> = mutableListOf()
+            val albumStats: HashMap<String, AlbumPickAcc> = HashMap(4),
+            var fallbackArtUri: String? = null,
+            var fallbackEmbeddedUri: String? = null,
+            var fallbackContentUri: String? = null
         )
         val map = LinkedHashMap<String, Accum>()
         for (track in tracks) {
@@ -444,6 +454,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val names = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled).ifEmpty {
                 if (skipIfBlank) emptyList() else listOf("Unknown Artist")
             }
+            val albumKey = track.album.trim().lowercase()
+            val nonBlankArt = track.artworkUri?.takeIf(String::isNotBlank)
+            val trackHasArt = nonBlankArt != null || track.hasEmbeddedArtwork
+            val trackScore = track.playCount * 10 + 1
             for (name in names) {
                 val key = TextNormalizer.normalizeForSearch(name).ifEmpty { name.lowercase() }
                 val acc = map.getOrPut(key) { Accum(displayName = name) }
@@ -452,26 +466,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 acc.trackCount++
                 if (track.album.isNotBlank()) acc.albums.add(track.album)
-                acc.artistTracks.add(track)
+                if (acc.fallbackArtUri == null && nonBlankArt != null) acc.fallbackArtUri = nonBlankArt
+                if (acc.fallbackEmbeddedUri == null && track.hasEmbeddedArtwork) acc.fallbackEmbeddedUri = track.contentUri
+                if (acc.fallbackContentUri == null) acc.fallbackContentUri = track.contentUri
+
+                val alb = acc.albumStats.getOrPut(albumKey) { AlbumPickAcc() }
+                alb.score += trackScore
+                if (trackHasArt) alb.hasArt = true
+                if (alb.firstArtUri == null && nonBlankArt != null) alb.firstArtUri = nonBlankArt
+                if (alb.embeddedContentUri == null && track.hasEmbeddedArtwork) alb.embeddedContentUri = track.contentUri
+                if (alb.firstContentUri == null) alb.firstContentUri = track.contentUri
             }
         }
         return map.values
             .map { acc ->
-                // Pick the artwork from the artist's topest album (most plays + track count, preferring albums with artwork)
-                val albumGroups = acc.artistTracks.groupBy { it.album.trim().lowercase() }
-                val topAlbumTracks = albumGroups.values
-                    .sortedByDescending { list ->
-                        val hasArt = if (list.any { !it.artworkUri.isNullOrBlank() || it.hasEmbeddedArtwork }) 10_000 else 0
-                        hasArt + list.sumOf { it.playCount * 10 + 1 }
+                var bestAlbum: AlbumPickAcc? = null
+                var bestRank = Int.MIN_VALUE
+                for (alb in acc.albumStats.values) {
+                    val rank = (if (alb.hasArt) 10_000 else 0) + alb.score
+                    if (rank > bestRank) {
+                        bestRank = rank
+                        bestAlbum = alb
                     }
-                    .firstOrNull()
-                    ?: acc.artistTracks
-                val bestArtUri = topAlbumTracks.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) }
-                    ?: acc.artistTracks.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) }
-                val bestFallbackUri = topAlbumTracks.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
-                    ?: topAlbumTracks.firstOrNull()?.contentUri
-                    ?: acc.artistTracks.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
-                    ?: acc.artistTracks.firstOrNull()?.contentUri
+                }
+                val bestArtUri = bestAlbum?.firstArtUri ?: acc.fallbackArtUri
+                val bestFallbackUri = bestAlbum?.embeddedContentUri
+                    ?: bestAlbum?.firstContentUri
+                    ?: acc.fallbackEmbeddedUri
+                    ?: acc.fallbackContentUri
 
                 ArtistSummary(
                     artist = acc.displayName,
@@ -769,6 +791,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
         .conflate()
         .flowOn(Dispatchers.Default)
+        .onEach { liveMixes ->
+            if (liveMixes.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    val curHistory = settings.value.generatedMixHistory
+                    val merged = (liveMixes + curHistory).distinctBy { it.id }.take(40)
+                    if (merged != curHistory) {
+                        container.settingsRepository.updateSettings { it.copy(generatedMixHistory = merged) }
+                    }
+                }
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allHistoricalMixes: StateFlow<List<GeneratedSmartMix>> = combine(
@@ -781,18 +814,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            delay(2500L)
-            personalizedMixes.collect { liveMixes ->
-                if (liveMixes.isNotEmpty()) {
-                    val curHistory = settings.value.generatedMixHistory
-                    val merged = (liveMixes + curHistory).distinctBy { it.id }.take(40)
-                    if (merged != curHistory) {
-                        container.settingsRepository.updateSettings { it.copy(generatedMixHistory = merged) }
-                    }
-                }
-            }
-        }
         viewModelScope.launch(Dispatchers.IO) {
             container.neuralVocalSeparator.exportEvents.collect { event ->
                 _latestInstrumentalExport.value = event

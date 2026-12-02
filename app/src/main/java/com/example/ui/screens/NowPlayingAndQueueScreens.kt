@@ -270,7 +270,6 @@ fun NowPlayingScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val eqState by viewModel.eqState.collectAsStateWithLifecycle()
-    val queue by viewModel.queueItems.collectAsStateWithLifecycle()
     val zoomHostState = LocalFocusZoomOverlayHost.current
     val sleepState by (viewModel.container.sleepTimerController?.state
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow(SleepTimerState()) }).collectAsStateWithLifecycle()
@@ -446,17 +445,29 @@ fun NowPlayingScreen(
         mutableStateOf<List<OutputAudioDeviceUi>>(emptyList())
     }
     LaunchedEffect(audioManager) {
-        outputDevices = queryOutputAudioDevices(audioManager)
+        outputDevices = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            queryOutputAudioDevices(audioManager)
+        }
     }
-    DisposableEffect(audioManager) {
+    DisposableEffect(audioManager, scope) {
         if (audioManager != null) {
             val cb = object : AudioDeviceCallback() {
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                    outputDevices = queryOutputAudioDevices(audioManager)
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val refreshed = queryOutputAudioDevices(audioManager)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            outputDevices = refreshed
+                        }
+                    }
                 }
 
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                    outputDevices = queryOutputAudioDevices(audioManager)
+                    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        val refreshed = queryOutputAudioDevices(audioManager)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                            outputDevices = refreshed
+                        }
+                    }
                 }
             }
             audioManager.registerAudioDeviceCallback(cb, null)
@@ -587,7 +598,14 @@ fun NowPlayingScreen(
             devices = outputDevices,
             activeDevice = activeOutputDevice,
             accentColor = accentColor,
-            onRefreshDevices = { outputDevices = queryOutputAudioDevices(audioManager) },
+            onRefreshDevices = {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val refreshed = queryOutputAudioDevices(audioManager)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        outputDevices = refreshed
+                    }
+                }
+            },
             onMessage = { viewModel.showMessage(it) },
             onDismiss = { showDeviceManagerDialog = false }
         )
@@ -912,7 +930,7 @@ fun NowPlayingScreen(
                                         viewModel.container.playerConnection.seekBy(seekMs)
                                     } else {
                                         when (settings.doubleTapCoverAction) {
-                                            DoubleTapCoverAction.PLAY_PAUSE -> viewModel.container.playerConnection.togglePlayPause()
+                                            DoubleTapCoverAction.PLAY_PAUSE -> viewModel.toggleVocalRemoverPlayPause()
                                             DoubleTapCoverAction.FAVORITE -> viewModel.toggleFavorite(track)
                                             DoubleTapCoverAction.TOGGLE_DISC -> coverController.openLightbox()
                                             DoubleTapCoverAction.NONE -> Unit
@@ -947,6 +965,7 @@ fun NowPlayingScreen(
                         isLiteSpeed = ext.isLiteSpeed,
                         reducedMotion = settings.themeConfig.reducedMotion
                     )
+                    val coverDecodePx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1080) }
                     Box(modifier = Modifier.fillMaxSize()) {
                         if (artworkMotionTier != com.example.ui.theme.MotionTier.FULL) {
                             TrackArtwork(
@@ -956,6 +975,7 @@ fun NowPlayingScreen(
                                 cornerRadius = 8.dp,
                                 isCircular = false,
                                 highRes = true,
+                                maxDecodeSizePx = coverDecodePx,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -976,6 +996,7 @@ fun NowPlayingScreen(
                                     cornerRadius = 8.dp,
                                     isCircular = false,
                                     highRes = true,
+                                    maxDecodeSizePx = coverDecodePx,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1614,12 +1635,21 @@ fun NowPlayingScreen(
                             }
                             Text(
                                 text = when {
-                                    isKaraokeBuffering -> "KARAOKE • LOADING"
+                                    isKaraokeBuffering -> {
+                                        val pctSuffix = vocalStemStatus.statusMessage
+                                            .takeIf { vocalStemStatus.isBufferingForSegment && vocalStemStatus.trackId == track.id }
+                                            ?.let { Regex("\\(\\d+%\\)").find(it)?.value }
+                                            ?.let { " $it" }
+                                            ?: ""
+                                        "KARAOKE • LOADING$pctSuffix"
+                                    }
                                     isKaraokeSpectralFallback -> "KARAOKE • SPECTRAL$keySuffix"
                                     else -> "KARAOKE$keySuffix"
                                 },
                                 style = MaterialTheme.typography.overline.tabular(),
-                                color = accentColor
+                                color = accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

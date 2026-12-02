@@ -112,7 +112,7 @@ class CadenceMediaService : MediaLibraryService() {
     private var positionCheckpointJob: Job? = null
     private var pausedWaitingForAiStem: Boolean = false
     private var waitingForAiTrackId: Long = -1L
-    private var internalPauseForAiBuffering: Boolean = false
+    private var pendingInternalAiPauses: Int = 0
     private var aiBufferingMonitorJob: Job? = null
     private var syncAiStemJob: Job? = null
     private var syncAiStemKey: Pair<Long, String>? = null
@@ -679,9 +679,9 @@ class CadenceMediaService : MediaLibraryService() {
                     if (latestSettings.karaokeEnabled && currentTrackId > 0L) {
                         evaluateAiStemPlaybackGate()
                     }
-                } else if (!internalPauseForAiBuffering &&
-                    reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
-                ) {
+                } else if (pendingInternalAiPauses > 0) {
+                    pendingInternalAiPauses--
+                } else if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     clearAiBufferingState()
                 }
             }
@@ -1271,12 +1271,8 @@ class CadenceMediaService : MediaLibraryService() {
             pausedWaitingForAiStem = true
             waitingForAiTrackId = tid
             if (player.playWhenReady) {
-                internalPauseForAiBuffering = true
-                try {
-                    player.pause()
-                } finally {
-                    internalPauseForAiBuffering = false
-                }
+                pendingInternalAiPauses++
+                player.pause()
             }
             val msg = if (sepState is NeuralSeparationState.Processing && sepState.trackId == tid) {
                 val pct = (sepState.progress * 100f).roundToInt().coerceIn(0, 99)

@@ -218,9 +218,11 @@ object ArtworkRevisionRegistry {
     val globalRevision: StateFlow<Long> = _globalRevision.asStateFlow()
     private val uriRevisions = ConcurrentHashMap<String, Long>()
     private val snapshotRevisions = mutableStateMapOf<String, Long>()
+    private var hasAnyBumps by mutableStateOf(false)
     private val snapshotLock = Any()
 
     fun revisionFor(contentUri: String?, artworkUri: String?): Long {
+        if (!hasAnyBumps && uriRevisions.isEmpty()) return 0L
         var rev = 0L
         if (!contentUri.isNullOrBlank()) {
             val cRev = snapshotRevisions[contentUri] ?: uriRevisions[contentUri] ?: 0L
@@ -243,6 +245,7 @@ object ArtworkRevisionRegistry {
         if (nextContent != null || nextArtwork != null) {
             synchronized(snapshotLock) {
                 Snapshot.withMutableSnapshot {
+                    hasAnyBumps = true
                     if (contentUri != null && nextContent != null) {
                         snapshotRevisions[contentUri] = nextContent
                     }
@@ -318,15 +321,14 @@ fun TrackArtwork(
     val ext = LocalCadenceTheme.current
     val effectiveShape = shape ?: if (isCircular) CircleShape else RoundedCornerShape(cornerRadius)
     val seed = placeholderSeed ?: contentDescription ?: artworkUri ?: contentUri ?: "Cadence"
-    val effectiveHighRes = highRes && !ext.isLiteSpeed
+    val effectiveHighRes = highRes
     val artRevision = ArtworkRevisionRegistry.revisionFor(contentUri, artworkUri)
     val resolvedDecodePx = remember(maxDecodeSizePx, effectiveHighRes, ext.isLiteSpeed) {
-        if (maxDecodeSizePx > 0) {
-            maxDecodeSizePx
-        } else if (effectiveHighRes) {
-            if (ext.isLiteSpeed) 420 else 640
-        } else {
-            if (ext.isLiteSpeed) 160 else 240
+        when {
+            maxDecodeSizePx > 0 -> maxDecodeSizePx
+            effectiveHighRes -> if (ext.isLiteSpeed) 960 else 1440
+            ext.isLiteSpeed -> 160
+            else -> 240
         }
     }
 
@@ -345,8 +347,28 @@ fun TrackArtwork(
         mutableStateOf(NoEmbeddedArtUriCache.hasKnownMissing(contentUri))
     }
 
-    val activeModel: Any? = remember(primaryModel, primaryFailed, contentUri, useEmbeddedFallback, effectiveHighRes, embeddedFailed, artRevision) {
+    // Android's MediaStore albumart content provider often returns blurry low-res thumbnails (256-512px).
+    // For full-res surfaces, extract embedded audio artwork first when available and fall back to MediaStore URI.
+    val preferEmbeddedForHighRes = effectiveHighRes &&
+        useEmbeddedFallback &&
+        !contentUri.isNullOrBlank() &&
+        !embeddedFailed &&
+        artworkUri?.startsWith("content://media/") == true
+
+    val activeModel: Any? = remember(
+        primaryModel,
+        primaryFailed,
+        contentUri,
+        useEmbeddedFallback,
+        effectiveHighRes,
+        embeddedFailed,
+        artRevision,
+        preferEmbeddedForHighRes
+    ) {
         when {
+            preferEmbeddedForHighRes -> {
+                EmbeddedAudioArtworkModel(contentUri = contentUri, highRes = true, revision = artRevision)
+            }
             primaryModel != null && !primaryFailed -> primaryModel
             useEmbeddedFallback && !contentUri.isNullOrBlank() && !embeddedFailed -> {
                 EmbeddedAudioArtworkModel(contentUri = contentUri, highRes = effectiveHighRes, revision = artRevision)
@@ -354,18 +376,29 @@ fun TrackArtwork(
             else -> null
         }
     }
+    val activeIsEmbedded = activeModel is EmbeddedAudioArtworkModel
     val imageRequest = remember(context, activeModel, effectiveHighRes, ext.isLiteSpeed, artRevision, artworkUri, resolvedDecodePx) {
         activeModel?.let { model ->
             ImageRequest.Builder(context)
                 .data(model)
                 .size(resolvedDecodePx)
-                .precision(Precision.INEXACT)
+                .precision(if (effectiveHighRes) Precision.AUTOMATIC else Precision.INEXACT)
                 .apply {
-                    if (model !is EmbeddedAudioArtworkModel && artRevision > 0L && !artworkUri.isNullOrBlank()) {
-                        memoryCacheKey("${artworkUri}#rev$artRevision")
-                        diskCacheKey("${artworkUri}#rev$artRevision")
+                    if (model !is EmbeddedAudioArtworkModel && !artworkUri.isNullOrBlank()) {
+                        if (effectiveHighRes) {
+                            memoryCacheKey("${artworkUri}#hi#rev$artRevision")
+                            if (artRevision > 0L) {
+                                diskCacheKey("${artworkUri}#rev$artRevision")
+                            }
+                        } else if (artRevision > 0L) {
+                            memoryCacheKey("${artworkUri}#rev$artRevision")
+                            diskCacheKey("${artworkUri}#rev$artRevision")
+                        }
                     }
-                    if (!effectiveHighRes || ext.isLiteSpeed) {
+                    if (effectiveHighRes) {
+                        allowRgb565(false)
+                        bitmapConfig(Bitmap.Config.ARGB_8888)
+                    } else {
                         allowRgb565(true)
                     }
                 }
@@ -383,12 +416,12 @@ fun TrackArtwork(
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 onError = {
-                    if (primaryModel != null && !primaryFailed) {
-                        FailedArtworkUriCache.markFailed(artworkUri)
-                        primaryFailed = true
-                    } else {
+                    if (activeIsEmbedded) {
                         NoEmbeddedArtUriCache.markMissing(contentUri)
                         embeddedFailed = true
+                    } else {
+                        FailedArtworkUriCache.markFailed(artworkUri)
+                        primaryFailed = true
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -647,8 +680,8 @@ class EmbeddedAudioArtworkFetcher(
         val isLegacyOrLowRam = computeIsLiteSpeedDevice(context) || AdaptivePerformanceMonitor.isRuntimeThrottled.value
         val sampleSize = if (model.highRes) 1 else 2
         val maxDim = when {
-            model.highRes && isLegacyOrLowRam -> 360
-            model.highRes -> 560
+            model.highRes && isLegacyOrLowRam -> 960
+            model.highRes -> 1440
             isLegacyOrLowRam -> 128
             else -> 224
         }
@@ -656,11 +689,11 @@ class EmbeddedAudioArtworkFetcher(
             bytes = bytes,
             maxDimPx = maxDim,
             minSample = sampleSize,
-            preferRgb565 = !model.highRes || isLegacyOrLowRam
+            preferRgb565 = !model.highRes
         ) ?: return@withContext null
         DrawableResult(
             drawable = BitmapDrawable(options.context.resources, bmp),
-            isSampled = sampleSize > 1,
+            isSampled = !model.highRes,
             dataSource = DataSource.DISK
         )
     }
@@ -788,25 +821,11 @@ private suspend fun extractEmbeddedPictureBytesShared(context: Context, contentU
 }
 
 private fun extractEmbeddedPictureBytes(context: Context, contentUri: String): ByteArray? {
-    val mmrBytes = runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            val uri = Uri.parse(contentUri)
-            if (uri.scheme == "file" || contentUri.startsWith("/")) {
-                retriever.setDataSource(uri.path ?: contentUri)
-            } else {
-                retriever.setDataSource(context, uri)
-            }
-            retriever.embeddedPicture
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrNull()
-    if (mmrBytes != null && mmrBytes.isNotEmpty()) return mmrBytes
-
-    return runCatching {
-        val uri = Uri.parse(contentUri)
-        val pfd = if (uri.scheme == "file" || contentUri.startsWith("/")) {
+    val uri = Uri.parse(contentUri)
+    val isLocalPath = uri.scheme == "file" || contentUri.startsWith("/")
+    // TagLib C++ header parse avoids Binder/MediaExtractor IPC overhead for embedded APIC/covr tags.
+    val tagLibBytes = runCatching {
+        val pfd = if (isLocalPath) {
             val f = File(uri.path ?: contentUri)
             if (f.exists()) android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY) else null
         } else {
@@ -819,6 +838,21 @@ private fun extractEmbeddedPictureBytes(context: Context, contentUri: String): B
             front?.data
         }
     }.getOrNull()
+    if (tagLibBytes != null && tagLibBytes.isNotEmpty()) return tagLibBytes
+
+    return runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            if (isLocalPath) {
+                retriever.setDataSource(uri.path ?: contentUri)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            retriever.embeddedPicture
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }.getOrNull()?.takeIf { it.isNotEmpty() }
 }
 
 private fun decodeBoundedBitmap(
@@ -869,7 +903,7 @@ fun invalidateTrackArtworkCache(
         runCatching {
             val loader = coil.Coil.imageLoader(context)
             loader.memoryCache?.let { mem ->
-                val matchingKeys = mem.keys.filter { it.key == artworkUri || it.key.startsWith("${artworkUri}#rev") }
+                val matchingKeys = mem.keys.filter { it.key == artworkUri || it.key.startsWith("${artworkUri}#") }
                 matchingKeys.forEach { mem.remove(it) }
             }
             loader.diskCache?.remove(artworkUri)
