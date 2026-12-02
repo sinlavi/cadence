@@ -28,7 +28,7 @@ sealed interface CadenceRoute {
     @Serializable data object ToolDeduplicator : CadenceRoute
     @Serializable data object ToolTagFixer : CadenceRoute
     @Serializable data object ToolLyricFetcher : CadenceRoute
-    @Serializable data object ToolVocalRemover : CadenceRoute
+    @Serializable data class ToolVocalRemover(val liveMode: Boolean = false) : CadenceRoute
     @Serializable data class ToolTrimmer(val trackId: Long = -1L, val externalUri: String = "") : CadenceRoute
     @Serializable data class ToolMerger(val trackIdsCsv: String = "", val externalUrisCsv: String = "") : CadenceRoute
     @Serializable data class AlbumDetail(val albumName: String, val albumArtist: String) : CadenceRoute

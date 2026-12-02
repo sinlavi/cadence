@@ -46,11 +46,13 @@ import com.example.ui.components.KaraokeControlsDialog
 import com.example.ui.components.KaraokeQuickStrip
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.SmartKaraokeControlsBody
+import com.example.ui.navigation.CadenceRoute
 import com.example.ui.screens.EqualizerScreen
 import com.example.ui.screens.LyricCardShareDialog
 import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.VocalRemoverFileExtractorTab
 import com.example.ui.screens.VocalRemoverPlayerCard
+import com.example.ui.screens.VocalRemoverScreen
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.async
@@ -1608,5 +1610,64 @@ class SmartKaraokeTest {
         composeRule.onNodeWithTag("mini_play_buffering_spinner").assertIsDisplayed()
         composeRule.onNodeWithTag("mini_play_pause").performClick()
         assertEquals(1, toggleClicks)
+    }
+
+    @Test
+    fun `vocal remover defaults to pause and loading mode`() {
+        val defaults = AppSettingsSnapshot()
+        assertEquals(KaraokeUnloadedSegmentMode.WAIT_LOADING, defaults.karaokeUnloadedSegmentMode)
+
+        val processor = KaraokeAudioProcessor()
+        assertEquals(KaraokeUnloadedSegmentMode.WAIT_LOADING, processor.unloadedBehavior)
+    }
+
+    @Test
+    fun `vocal remover screen in file mode hides live playback ui and tab switcher`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        assertFalse(CadenceRoute.ToolVocalRemover().liveMode)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                VocalRemoverScreen(
+                    viewModel = vm,
+                    liveMode = false,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vocal_remover_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_file_extractor_tab").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_tab_live").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_tab_file").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_player_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_master_switch").assertDoesNotExist()
+    }
+
+    @Test
+    fun `vocal remover screen in live mode hides file extractor ui and tab switcher`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        assertTrue(CadenceRoute.ToolVocalRemover(liveMode = true).liveMode)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                VocalRemoverScreen(
+                    viewModel = vm,
+                    liveMode = true,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vocal_remover_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_master_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_player_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_tab_live").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_tab_file").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_file_extractor_tab").assertDoesNotExist()
     }
 }

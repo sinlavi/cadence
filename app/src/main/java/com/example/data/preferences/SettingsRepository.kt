@@ -168,7 +168,7 @@ data class AppSettingsSnapshot(
     val karaokeAutoOpenLyrics: Boolean = true,
     val karaokeMethod: KaraokeVocalMethod = KaraokeVocalMethod.AI_MODEL,
     val karaokeAiModelId: String = "UVR_MDXNET_1_9703",
-    val karaokeUnloadedSegmentMode: KaraokeUnloadedSegmentMode = KaraokeUnloadedSegmentMode.SPECTRAL_FALLBACK,
+    val karaokeUnloadedSegmentMode: KaraokeUnloadedSegmentMode = KaraokeUnloadedSegmentMode.WAIT_LOADING,
     val karaokeExportFolderUri: String = "",
     val karaokeExportFolderLabel: String = "",
     val doubleTapCoverAction: DoubleTapCoverAction = DoubleTapCoverAction.PLAY_PAUSE,

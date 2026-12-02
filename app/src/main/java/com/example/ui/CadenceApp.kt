@@ -926,7 +926,14 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.ThemeGenerator>() -> "theme::themes" to "Theme Studio"
             dest.hasRoute<CadenceRoute.Insights>() -> "insights::insights" to "Insights"
             dest.hasRoute<CadenceRoute.ToolsHub>() -> "tools::hub" to "Tools"
-            dest.hasRoute<CadenceRoute.ToolVocalRemover>() -> "tools::vocal_remover" to "Vocal Remover"
+            dest.hasRoute<CadenceRoute.ToolVocalRemover>() -> {
+                val r = entry.toRoute<CadenceRoute.ToolVocalRemover>()
+                if (r.liveMode) {
+                    "tools::vocal_remover_live" to "Live Vocal Remover"
+                } else {
+                    "tools::vocal_remover" to "Vocal Remover"
+                }
+            }
             dest.hasRoute<CadenceRoute.ToolDeduplicator>() -> "tools::dedup" to "Deduplicator"
             dest.hasRoute<CadenceRoute.ToolTagFixer>() -> "tools::tag_fixer" to "Tag Fixer"
             dest.hasRoute<CadenceRoute.ToolLyricFetcher>() -> "tools::lyric_fetcher" to "Lyric Fetcher"
@@ -1741,7 +1748,8 @@ fun CadenceApp(
                                 "theme" -> navController.navigate(CadenceRoute.ThemeGenerator)
                                 "insights" -> navController.navigate(CadenceRoute.Insights)
                                 "tools" -> when (payload) {
-                                    "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover)
+                                    "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
+                                    "vocal_remover_live" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true))
                                     "dedup" -> navController.navigate(CadenceRoute.ToolDeduplicator)
                                     "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer)
                                     "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher)
@@ -1812,7 +1820,7 @@ fun CadenceApp(
                                     "smart_lists" -> navigateToLibraryTab(LibraryTabKey.COLLECTIONS)
                                 }
                                 HomeShortcutKind.TOOL -> when (item.targetKey) {
-                                    "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover)
+                                    "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     "eq" -> navController.navigate(CadenceRoute.Equalizer())
@@ -2411,7 +2419,7 @@ fun CadenceApp(
                                                 onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer) },
                                                 onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher) },
                                                 onOpenDeduplicator = { navController.navigate(CadenceRoute.ToolDeduplicator) },
-                                                onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover) },
+                                                onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false)) },
                                                 onOpenGenre = { genre -> navController.navigate(CadenceRoute.GenreDetail(genre)) },
                                                 onOpenYear = { year -> navController.navigate(CadenceRoute.YearDetail(year)) },
                                                 onOpenSmartPlaylist = { spId -> navController.navigate(CadenceRoute.SmartPlaylistDetail(spId)) },
@@ -2687,7 +2695,7 @@ fun CadenceApp(
                                                 onOpenNowPlaying = { openNowPlaying() },
                                                 onOpenEqualizer = { scrollToKaraoke ->
                                                     if (scrollToKaraoke) {
-                                                        navController.navigate(CadenceRoute.ToolVocalRemover) { launchSingleTop = true }
+                                                        navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true)) { launchSingleTop = true }
                                                     } else {
                                                         navController.navigate(CadenceRoute.Equalizer()) { launchSingleTop = true }
                                                     }
@@ -2714,7 +2722,7 @@ fun CadenceApp(
                                                 viewModel = viewModel,
                                                 scrollToKaraoke = route.scrollToKaraoke,
                                                 onOpenVocalRemover = {
-                                                    navController.navigate(CadenceRoute.ToolVocalRemover) { launchSingleTop = true }
+                                                    navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true)) { launchSingleTop = true }
                                                 },
                                                 onBack = { navController.popBackStack() }
                                             )
@@ -2750,7 +2758,7 @@ fun CadenceApp(
                                                 onOpenDeduplicator = { navController.navigate(CadenceRoute.ToolDeduplicator) },
                                                 onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer) },
                                                 onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher) },
-                                                onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover) },
+                                                onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false)) },
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
                                                 onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
@@ -2758,12 +2766,19 @@ fun CadenceApp(
                                             )
                                         }
 
-                                        composable<CadenceRoute.ToolVocalRemover> {
+                                        composable<CadenceRoute.ToolVocalRemover> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.ToolVocalRemover>()
                                             VocalRemoverScreen(
                                                 viewModel = viewModel,
+                                                liveMode = route.liveMode,
                                                 onBack = { navController.popBackStack() },
                                                 onOpenEqualizer = {
                                                     navController.navigate(CadenceRoute.Equalizer()) { launchSingleTop = true }
+                                                },
+                                                onOpenLivePlayback = {
+                                                    navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true)) {
+                                                        launchSingleTop = true
+                                                    }
                                                 }
                                             )
                                         }
@@ -3231,7 +3246,7 @@ fun CadenceApp(
                                     },
                                     onOpenKaraokeSettings = {
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.ToolVocalRemover) { launchSingleTop = true }
+                                        navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true)) { launchSingleTop = true }
                                     },
                                     onOpenTagEditor = { trId ->
                                         closeNowPlaying(immediate = false)

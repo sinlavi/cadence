@@ -775,7 +775,7 @@ fun EqualizerScreen(
                     val activeSep = neuralSepState as? com.example.player.NeuralSeparationState.Processing
                     val vocalRemoverSummary = when {
                         !vocalRemoverSupported -> "Disabled on low-end devices (requires Android 10+ & > 3.5 GB RAM)"
-                        !settings.karaokeEnabled -> "Off • Open Tools → Vocal Remover for offline Neural AI stem isolation"
+                        !settings.karaokeEnabled -> "Off • Tap to configure live Neural AI vocal removal during playback"
                         vocalStemStatus.isBufferingForSegment -> "Loading AI vocal stem at current position…"
                         vocalStemStatus.isUsingSpectralFallback -> "Spectral AI active while Neural chunks load • ${(settings.karaokeVocalReduction * 100f).toInt()}% cut"
                         activeSep != null -> "Separating AI stem (${activeSep.readyChunks}/${activeSep.totalChunks}) • ${(settings.karaokeVocalReduction * 100f).toInt()}% cut"

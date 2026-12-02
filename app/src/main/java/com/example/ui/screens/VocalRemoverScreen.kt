@@ -58,7 +58,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,7 +106,9 @@ import kotlin.math.roundToInt
 fun VocalRemoverScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onOpenEqualizer: () -> Unit = {}
+    liveMode: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
+    onOpenLivePlayback: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -132,8 +133,6 @@ fun VocalRemoverScreen(
     val latestExport by viewModel.latestInstrumentalExport.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
 
-    // 0 = Live Vocal-Free Playback, 1 = Remove Vocals From File
-    var activeTab by rememberSaveable { mutableIntStateOf(0) }
     var showPlaybackTrackPicker by remember { mutableStateOf(false) }
     var showExtractorTrackPicker by remember { mutableStateOf(false) }
     var selectedFileTrack by remember { mutableStateOf<TrackEntity?>(null) }
@@ -246,7 +245,7 @@ fun VocalRemoverScreen(
             title = {
                 Column {
                     Text(
-                        text = "Vocal Remover",
+                        text = if (liveMode) "Live Vocal Remover" else "Vocal Remover",
                         style = MaterialTheme.typography.h6,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -254,9 +253,9 @@ fun VocalRemoverScreen(
                     Text(
                         text = when {
                             !isSupported -> "Disabled on low-end devices"
-                            activeTab == 1 -> "Extract vocals & save clean instrumental"
+                            !liveMode -> "Remove vocals & save clean instrumental"
                             settings.karaokeEnabled -> "Live Vocal-Free • ${KaraokeAiModels.byId(settings.karaokeAiModelId).displayName}"
-                            else -> "Live vocal-free playback & file extractor"
+                            else -> "Play without vocals in real time"
                         },
                         style = MaterialTheme.typography.caption,
                         color = ext.subtleText,
@@ -271,54 +270,24 @@ fun VocalRemoverScreen(
                 }
             },
             actions = {
-                Switch(
-                    checked = isSupported && settings.karaokeEnabled,
-                    onCheckedChange = { enabled ->
-                        viewModel.setKaraokeEnabled(enabled, autoFetchLyricsIfMissing = false)
-                    },
-                    enabled = isSupported,
-                    colors = SwitchDefaults.colors(checkedThumbColor = accent),
-                    modifier = Modifier
-                        .padding(end = CadenceSpacing.xs)
-                        .testTag("vocal_remover_master_switch")
-                )
+                if (liveMode) {
+                    Switch(
+                        checked = isSupported && settings.karaokeEnabled,
+                        onCheckedChange = { enabled ->
+                            viewModel.setKaraokeEnabled(enabled, autoFetchLyricsIfMissing = false)
+                        },
+                        enabled = isSupported,
+                        colors = SwitchDefaults.colors(checkedThumbColor = accent),
+                        modifier = Modifier
+                            .padding(end = CadenceSpacing.xs)
+                            .testTag("vocal_remover_master_switch")
+                    )
+                }
             }
         )
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-        // Two explicit workflows: Live Playback vs Remove From File
-        Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-            ) {
-                VocalRemoverModeTabButton(
-                    title = "Live Playback",
-                    subtitle = "Play without vocals",
-                    selected = activeTab == 0,
-                    accentColor = accent,
-                    onClick = { activeTab = 0 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vocal_remover_tab_live")
-                )
-                VocalRemoverModeTabButton(
-                    title = "Remove From File",
-                    subtitle = "Save instrumental",
-                    selected = activeTab == 1,
-                    accentColor = accent,
-                    onClick = { activeTab = 1 },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("vocal_remover_tab_file")
-                )
-            }
-        }
-        Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-        if (activeTab == 0) {
+        if (liveMode) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -469,7 +438,7 @@ fun VocalRemoverScreen(
                 onCancelSeparation = { viewModel.cancelNeuralSeparation() },
                 onPreviewLive = { tr ->
                     viewModel.playTrackForVocalRemover(tr)
-                    activeTab = 0
+                    onOpenLivePlayback()
                 },
                 onPlaySaved = { uri -> viewModel.playSavedInstrumental(uri) },
                 onDismissSaved = { viewModel.clearLatestInstrumentalExport() },
@@ -481,67 +450,6 @@ fun VocalRemoverScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun VocalRemoverModeTabButton(
-    title: String,
-    subtitle: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val ext = LocalCadenceTheme.current
-    Surface(
-        color = if (selected) accentColor.copy(alpha = 0.14f) else ext.tonalSurface,
-        shape = RoundedCornerShape(CadenceRadius.sm),
-        border = BorderStroke(
-            width = if (selected) 1.4.dp else 1.dp,
-            color = if (selected) accentColor else ext.dividerColor
-        ),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(CadenceRadius.sm))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.subtitle2,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (selected) accentColor else MaterialTheme.colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.caption,
-                color = ext.subtleText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
     }

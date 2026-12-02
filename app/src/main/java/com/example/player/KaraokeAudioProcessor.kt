@@ -48,7 +48,7 @@ class KaraokeAudioProcessor : BaseAudioProcessor() {
         private set
 
     @Volatile
-    var unloadedBehavior: KaraokeUnloadedSegmentMode = KaraokeUnloadedSegmentMode.SPECTRAL_FALLBACK
+    var unloadedBehavior: KaraokeUnloadedSegmentMode = KaraokeUnloadedSegmentMode.WAIT_LOADING
         private set
 
     @Volatile
