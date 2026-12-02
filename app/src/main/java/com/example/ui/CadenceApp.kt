@@ -36,14 +36,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
@@ -131,6 +135,7 @@ import com.example.core.model.NavBarLayoutPresets
 import com.example.core.model.NavDestinationKey
 import com.example.core.model.NowPlayingStyle
 import com.example.core.model.PerformanceMode
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
@@ -153,11 +158,15 @@ import com.example.ui.components.DisplayTextPrefs
 import com.example.ui.components.FocusZoomOverlayHost
 import com.example.ui.components.GesturePrefsState
 import com.example.ui.components.GestureSettingsScreen
+import com.example.ui.components.HostSystemBarInsets
 import com.example.ui.components.LocalArtistArtworkPrefs
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.LocalHostSystemBarInsets
+import com.example.ui.components.LocalOpenFabSettings
 import com.example.ui.components.MiniPlayerSettingsScreen
 import com.example.ui.components.PersistentMiniPlayer
+import com.example.ui.components.PlaylistTrackPickerDialog
 import com.example.ui.components.RenameTrackFileDialog
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackActionsSheet
@@ -1009,10 +1018,29 @@ fun CadenceApp(
         ratingSystemMode = settings.ratingSystemMode,
         performanceMode = settings.performanceMode
     ) {
+        val insetDensity = LocalDensity.current
+        val hostStatusBarTop = with(insetDensity) {
+            maxOf(
+                WindowInsets.statusBars.getTop(insetDensity),
+                WindowInsets.displayCutout.getTop(insetDensity)
+            ).toDp()
+        }
+        val hostNavBarBottom = with(insetDensity) {
+            WindowInsets.navigationBars.getBottom(insetDensity).toDp()
+        }
         CompositionLocalProvider(
             LocalDisplayTextPrefs provides displayTextPrefs,
             LocalArtistArtworkPrefs provides artistArtworkPrefs,
-            LocalGesturePrefs provides gesturePrefsState
+            LocalGesturePrefs provides gesturePrefsState,
+            LocalHostSystemBarInsets provides HostSystemBarInsets(
+                statusBarTop = hostStatusBarTop,
+                navBarBottom = hostNavBarBottom
+            ),
+            LocalOpenFabSettings provides {
+                navController.navigate(CadenceRoute.Settings(initialCategory = "FABS")) {
+                    launchSingleTop = true
+                }
+            }
         ) {
         val ext = LocalCadenceTheme.current
 
@@ -1057,10 +1085,39 @@ fun CadenceApp(
                     descInputTestTag = "quick_create_playlist_desc",
                     confirmButtonTestTag = "quick_create_playlist_confirm",
                     onCreate = { name, desc, initialTrackIds ->
-                        viewModel.createPlaylist(name, desc, initialTrackIds = initialTrackIds)
+                        viewModel.createPlaylist(
+                            name = name,
+                            description = desc,
+                            initialTrackIds = initialTrackIds,
+                            openTrackPickerAfter = true
+                        )
                         showQuickCreatePlaylistDialog = false
                     },
                     onDismiss = { showQuickCreatePlaylistDialog = false }
+                )
+            }
+
+            val pendingPlaylistTrackPicker by viewModel.pendingPlaylistTrackPicker.collectAsStateWithLifecycle()
+            pendingPlaylistTrackPicker?.let { pickerState ->
+                val allTracksForPicker by viewModel.allTracks.collectAsStateWithLifecycle()
+                val queueItemsForPicker by viewModel.queueItems.collectAsStateWithLifecycle()
+                val queueTracksForPicker = remember(queueItemsForPicker, allTracksForPicker) {
+                    val byId = allTracksForPicker.associateBy { it.id }
+                    queueItemsForPicker.mapNotNull { byId[it.trackId] }
+                }
+                PlaylistTrackPickerDialog(
+                    playlistName = pickerState.playlistName,
+                    allTracks = allTracksForPicker,
+                    queueTracks = queueTracksForPicker,
+                    initialSelectedTrackIds = pickerState.preselectedTrackIds,
+                    onConfirm = { pickedIds ->
+                        viewModel.applyPlaylistTrackPickerSelection(
+                            playlistId = pickerState.playlistId,
+                            playlistName = pickerState.playlistName,
+                            selectedTrackIds = pickedIds
+                        )
+                    },
+                    onSkip = { viewModel.dismissPlaylistTrackPicker() }
                 )
             }
 
@@ -2482,6 +2539,7 @@ fun CadenceApp(
                                                 },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onCollectionMore = ::openCollectionSheet,
+                                                onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
                                                 onCloseToHome = {
                                                     viewModel.updateSearchQuery("")
                                                     navigateToTopLevel(NavDestinationKey.HOME)
@@ -2942,6 +3000,7 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "mix_${route.mixId}",
+                                                fabPage = PlayShuffleFabPage.MIXES,
                                                 onOpenShortcut = ::executeHomeShortcut
                                             )
                                         }
@@ -3006,6 +3065,7 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "playlist_${route.playlistId}",
+                                                fabPage = PlayShuffleFabPage.PLAYLIST,
                                                 onOpenShortcut = ::executeHomeShortcut
                                             )
                                         }
@@ -3055,6 +3115,7 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "smart_${route.smartPlaylistId}",
+                                                fabPage = PlayShuffleFabPage.PLAYLIST,
                                                 onOpenShortcut = ::executeHomeShortcut
                                             )
                                         }

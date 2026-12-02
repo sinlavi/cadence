@@ -99,13 +99,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.core.model.GeneratedSmartMix
+import com.example.core.model.HomeCreateFabAction
 import com.example.core.model.HomeLayoutMode
 import com.example.core.model.HomeSectionKey
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
 import com.example.core.model.HomeShortcutSorter
 import com.example.core.model.LibraryTabKey
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.RatingSystemMode
+import com.example.core.model.SearchFabAction
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
@@ -129,11 +133,14 @@ import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.HomeCreateEditableFab
 import com.example.ui.components.InlineArtistAlbumMeta
 import com.example.ui.components.LibraryTabBarEditorDialog
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
+import com.example.ui.components.SearchFilterEditableFab
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
@@ -202,6 +209,7 @@ fun HomeScreen(
     val scanState by viewModel.scanState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
 
     val ext = LocalCadenceTheme.current
     val homeContext = LocalContext.current
@@ -234,9 +242,9 @@ fun HomeScreen(
     }
     var showLibraryTabEditor by remember { mutableStateOf(false) }
     var showHomeCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showHomeSmartPlaylistDialog by remember { mutableStateOf(false) }
 
     if (showHomeCreatePlaylistDialog) {
-        val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
         val queue by viewModel.queueItems.collectAsStateWithLifecycle()
         val queueTracks = remember(queue, allTracks) {
             val byId = allTracks.associateBy { it.id }
@@ -249,10 +257,27 @@ fun HomeScreen(
             nameInputTestTag = "home_new_playlist_name_input",
             confirmButtonTestTag = "home_confirm_create_playlist_btn",
             onCreate = { name, desc, initialTrackIds ->
-                viewModel.createPlaylist(name, desc, initialTrackIds = initialTrackIds)
+                viewModel.createPlaylist(
+                    name = name,
+                    description = desc,
+                    initialTrackIds = initialTrackIds,
+                    openTrackPickerAfter = true
+                )
                 showHomeCreatePlaylistDialog = false
             },
             onDismiss = { showHomeCreatePlaylistDialog = false }
+        )
+    }
+
+    if (showHomeSmartPlaylistDialog) {
+        SmartRuleEditorScreen(
+            initial = null,
+            viewModel = viewModel,
+            onSave = { entity ->
+                viewModel.saveSmartPlaylist(entity)
+                showHomeSmartPlaylistDialog = false
+            },
+            onDismiss = { showHomeSmartPlaylistDialog = false }
         )
     }
 
@@ -462,6 +487,14 @@ fun HomeScreen(
             onFocusOpenSearch = onOpenSearch
         )
 
+        val showHomePlayFab = settings.homePlayFabAction != PlayShuffleFabAction.HIDDEN && allTracks.isNotEmpty()
+        val showHomeCreateFab = settings.homeCreateFabAction != HomeCreateFabAction.HIDDEN
+        val homeBottomPad = when {
+            showHomePlayFab && showHomeCreateFab -> 144.dp
+            showHomePlayFab || showHomeCreateFab -> 96.dp
+            else -> CadenceSpacing.xl
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -471,7 +504,7 @@ fun HomeScreen(
             LazyColumn(
                 state = homeListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                contentPadding = PaddingValues(bottom = homeBottomPad)
             ) {
             if (!hasAudioPermission) {
                 item(key = "home_permission") {
@@ -1429,6 +1462,44 @@ fun HomeScreen(
                     .align(Alignment.TopCenter)
                     .testTag("home_pull_refresh_indicator")
             )
+            if (showHomePlayFab || showHomeCreateFab) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                ) {
+                    if (showHomePlayFab) {
+                        PlayShuffleEditableFab(
+                            page = PlayShuffleFabPage.HOME,
+                            action = settings.homePlayFabAction,
+                            size = if (showHomeCreateFab) 48.dp else 56.dp,
+                            useSecondaryStyle = showHomeCreateFab,
+                            onExecuteAction = { act ->
+                                viewModel.executePlayShuffleFabAction(
+                                    action = act,
+                                    tracks = allTracks,
+                                    emptyMessage = "Scan your library first to play tracks."
+                                )
+                            },
+                            onChangeDefaultAction = { act ->
+                                viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.HOME, act)
+                            }
+                        )
+                    }
+                    if (showHomeCreateFab) {
+                        HomeCreateEditableFab(
+                            action = settings.homeCreateFabAction,
+                            onCreatePlaylist = { showHomeCreatePlaylistDialog = true },
+                            onCreateSmartPlaylist = { showHomeSmartPlaylistDialog = true },
+                            onChangeDefaultAction = { act ->
+                                viewModel.updateHomeCreateFabAction(act)
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -2097,6 +2168,7 @@ fun SearchScreen(
     onOpenFolder: (FolderSummary) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
+    onOpenSmartSearch: () -> Unit = {},
     onCloseToHome: () -> Unit = {}
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -2105,6 +2177,8 @@ fun SearchScreen(
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
     val history by viewModel.searchHistory.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
     val isCompact = LocalIsCompactWidth.current
@@ -2126,6 +2200,8 @@ fun SearchScreen(
         if (query.isBlank()) null
         else matchedArtists.size + matchedAlbums.size + matchedPlaylists.size + matchedFolders.size + matchedSongs.size
     }
+    val showSearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
+    val searchBottomPad = if (showSearchFab) 96.dp else CadenceSpacing.xl
 
     Column(
         modifier = Modifier
@@ -2150,12 +2226,13 @@ fun SearchScreen(
             tagPrefix = "search_tab_"
         )
 
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (query.isBlank()) {
             if (history.isNotEmpty()) {
                 LazyColumn(
                     state = historyListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                    contentPadding = PaddingValues(bottom = searchBottomPad)
                 ) {
                     item(key = "recent_header", contentType = "history_header") {
                         Row(
@@ -2232,7 +2309,7 @@ fun SearchScreen(
             LazyColumn(
                 state = resultsListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                contentPadding = PaddingValues(bottom = searchBottomPad)
             ) {
                 searchResultsItems(
                     query = query,
@@ -2273,6 +2350,31 @@ fun SearchScreen(
                     onCollectionMore = onCollectionMore
                 )
             }
+        }
+        if (showSearchFab) {
+            SearchFilterEditableFab(
+                action = settings.searchSmartFabAction,
+                hasQuery = query.isNotBlank(),
+                onOpenSmartSearch = onOpenSmartSearch,
+                onShuffleAction = {
+                    val pool = if (query.isNotBlank() && matchedSongs.isNotEmpty()) matchedSongs else allTracks
+                    viewModel.executePlayShuffleFabAction(
+                        action = PlayShuffleFabAction.SHUFFLE,
+                        tracks = pool,
+                        emptyMessage = "No tracks available to shuffle."
+                    )
+                },
+                onClearQuery = {
+                    if (query.isNotBlank()) viewModel.updateSearchQuery("") else onOpenSmartSearch()
+                },
+                onChangeDefaultAction = { act ->
+                    viewModel.updateSearchFabAction(act)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            )
+        }
         }
     }
 }

@@ -38,6 +38,7 @@ import com.example.core.model.HomeSectionKey
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
 import com.example.core.model.HomeShortcutSorter
+import com.example.core.model.HomeCreateFabAction
 import androidx.documentfile.provider.DocumentFile
 import com.example.core.model.KaraokeAiModelSpec
 import com.example.core.model.KaraokeAiModels
@@ -50,7 +51,10 @@ import com.example.core.model.LibraryTabKey
 import com.example.core.model.LyricsStorageMode
 import com.example.core.model.MetadataCandidate
 import com.example.core.model.NavDestinationKey
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.RatingSystemMode
+import com.example.core.model.SearchFabAction
 import com.example.core.model.ReviewGenreStat
 import com.example.core.model.ReviewPeriodOption
 import com.example.core.model.ReviewRankedAlbum
@@ -270,6 +274,12 @@ data class MergeJobState(
     val isSuccess: Boolean = false
 )
 
+data class PostCreatePlaylistTrackPickerState(
+    val playlistId: Long,
+    val playlistName: String,
+    val preselectedTrackIds: List<Long> = emptyList()
+)
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val container = (application as CadenceApplication).container
@@ -320,6 +330,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     private val _latestInstrumentalExport = MutableStateFlow<com.example.player.InstrumentalExportEvent?>(null)
     val latestInstrumentalExport: StateFlow<com.example.player.InstrumentalExportEvent?> = _latestInstrumentalExport.asStateFlow()
+
+    private val _pendingPlaylistTrackPicker = MutableStateFlow<PostCreatePlaylistTrackPickerState?>(null)
+    val pendingPlaylistTrackPicker: StateFlow<PostCreatePlaylistTrackPickerState?> = _pendingPlaylistTrackPicker.asStateFlow()
 
     private fun <T> Flow<T>.debounceAfterFirst(waitMs: Long): Flow<T> = flow {
         var emittedFirst = false
@@ -1645,7 +1658,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Playlist Management
-    fun createPlaylist(name: String, description: String = "", initialTrackIds: List<Long> = emptyList()) {
+    fun createPlaylist(
+        name: String,
+        description: String = "",
+        initialTrackIds: List<Long> = emptyList(),
+        openTrackPickerAfter: Boolean = false
+    ) {
         val clean = name.trim()
         if (clean.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -1654,6 +1672,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 db.playlistDao().replacePlaylistTracks(id, initialTrackIds)
             }
             showMessage("Created playlist \"$clean\".")
+            if (openTrackPickerAfter && id > 0L) {
+                _pendingPlaylistTrackPicker.value = PostCreatePlaylistTrackPickerState(
+                    playlistId = id,
+                    playlistName = clean,
+                    preselectedTrackIds = initialTrackIds
+                )
+            }
+        }
+    }
+
+    fun dismissPlaylistTrackPicker() {
+        _pendingPlaylistTrackPicker.value = null
+    }
+
+    fun applyPlaylistTrackPickerSelection(
+        playlistId: Long,
+        playlistName: String,
+        selectedTrackIds: List<Long>
+    ) {
+        _pendingPlaylistTrackPicker.value = null
+        val distinctIds = selectedTrackIds.distinct()
+        viewModelScope.launch(Dispatchers.IO) {
+            db.playlistDao().replacePlaylistTracks(playlistId, distinctIds)
+            val msg = if (distinctIds.isEmpty()) {
+                "Updated \"$playlistName\" (empty)."
+            } else {
+                "Saved ${distinctIds.size} track(s) to \"$playlistName\"."
+            }
+            showMessage(msg)
         }
     }
 
@@ -4714,6 +4761,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         } finally {
             _isFetchingKaraokeLyrics.value = false
+        }
+    }
+
+    fun updatePlayShuffleFabAction(page: PlayShuffleFabPage, action: PlayShuffleFabAction) {
+        updateSettings { it.withPlayShuffleFabAction(page, action) }
+    }
+
+    fun updateHomeCreateFabAction(action: HomeCreateFabAction) {
+        updateSettings { it.copy(homeCreateFabAction = action) }
+    }
+
+    fun updateSearchFabAction(action: SearchFabAction) {
+        updateSettings { it.copy(searchSmartFabAction = action) }
+    }
+
+    fun resetFabActionsToDefault() {
+        updateSettings { it.withDefaultFabActions() }
+        showMessage("Reset all FAB actions to defaults.")
+    }
+
+    fun executePlayShuffleFabAction(
+        action: PlayShuffleFabAction,
+        tracks: List<TrackEntity>,
+        emptyMessage: String = "No playable tracks available."
+    ) {
+        if (tracks.isEmpty()) {
+            showMessage(emptyMessage)
+            return
+        }
+        when (action) {
+            PlayShuffleFabAction.PLAY -> {
+                container.playerConnection.playTracks(tracks, 0, shuffle = false)
+            }
+            PlayShuffleFabAction.SHUFFLE -> {
+                container.playerConnection.playTracks(tracks.shuffled(), 0, shuffle = true)
+            }
+            PlayShuffleFabAction.PLAY_NEXT -> {
+                container.playerConnection.addPlayNext(tracks)
+                showMessage("Queued ${tracks.size} track(s) next.")
+            }
+            PlayShuffleFabAction.ADD_TO_QUEUE -> {
+                container.playerConnection.addToEnd(tracks)
+                showMessage("Added ${tracks.size} track(s) to queue.")
+            }
+            PlayShuffleFabAction.HIDDEN -> Unit
         }
     }
 }

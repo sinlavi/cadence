@@ -17,6 +17,7 @@ import com.example.core.model.GeneratedSmartMix
 import com.example.core.model.HomeLayoutMode
 import com.example.core.model.HomeSectionKey
 import com.example.core.model.HomeShortcutItem
+import com.example.core.model.HomeCreateFabAction
 import com.example.core.model.KaraokePreset
 import com.example.core.model.KaraokeUnloadedSegmentMode
 import com.example.core.model.KaraokeVocalMethod
@@ -27,9 +28,12 @@ import com.example.core.model.LyricsStorageMode
 import com.example.core.model.NavBarLayoutPresets
 import com.example.core.model.NavDestinationKey
 import com.example.core.model.PerformanceMode
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.ProviderId
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.RepeatModeOption
+import com.example.core.model.SearchFabAction
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeConfig
@@ -214,8 +218,42 @@ data class AppSettingsSnapshot(
     val pinchGridColumnsEnabled: Boolean = true,
     val pinchCoverFocusZoomEnabled: Boolean = true,
     val cardQuickGesturesEnabled: Boolean = true,
-    val miniBarAdvancedGesturesEnabled: Boolean = true
+    val miniBarAdvancedGesturesEnabled: Boolean = true,
+    // Editable Floating Action Buttons (FABs)
+    val homeCreateFabAction: HomeCreateFabAction = HomeCreateFabAction.CREATE_PLAYLIST,
+    val searchSmartFabAction: SearchFabAction = SearchFabAction.SMART_SEARCH,
+    val homePlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
+    val artistPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
+    val albumPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
+    val playlistPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY,
+    val mixesPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY
 ) {
+    fun playShuffleFabActionFor(page: PlayShuffleFabPage): PlayShuffleFabAction = when (page) {
+        PlayShuffleFabPage.HOME -> homePlayFabAction
+        PlayShuffleFabPage.ARTIST -> artistPlayFabAction
+        PlayShuffleFabPage.ALBUM -> albumPlayFabAction
+        PlayShuffleFabPage.PLAYLIST -> playlistPlayFabAction
+        PlayShuffleFabPage.MIXES -> mixesPlayFabAction
+    }
+
+    fun withPlayShuffleFabAction(page: PlayShuffleFabPage, action: PlayShuffleFabAction): AppSettingsSnapshot = when (page) {
+        PlayShuffleFabPage.HOME -> copy(homePlayFabAction = action)
+        PlayShuffleFabPage.ARTIST -> copy(artistPlayFabAction = action)
+        PlayShuffleFabPage.ALBUM -> copy(albumPlayFabAction = action)
+        PlayShuffleFabPage.PLAYLIST -> copy(playlistPlayFabAction = action)
+        PlayShuffleFabPage.MIXES -> copy(mixesPlayFabAction = action)
+    }
+
+    fun withDefaultFabActions(): AppSettingsSnapshot = copy(
+        homeCreateFabAction = HomeCreateFabAction.CREATE_PLAYLIST,
+        searchSmartFabAction = SearchFabAction.SMART_SEARCH,
+        homePlayFabAction = PlayShuffleFabPage.HOME.defaultAction,
+        artistPlayFabAction = PlayShuffleFabPage.ARTIST.defaultAction,
+        albumPlayFabAction = PlayShuffleFabPage.ALBUM.defaultAction,
+        playlistPlayFabAction = PlayShuffleFabPage.PLAYLIST.defaultAction,
+        mixesPlayFabAction = PlayShuffleFabPage.MIXES.defaultAction
+    )
+
     companion object {
         fun defaultNavOrder(): List<NavDestinationKey> = NavBarLayoutPresets.MAIN.fullOrder
 

@@ -45,6 +45,7 @@ import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.KaraokeControlsDialog
 import com.example.ui.components.KaraokeQuickStrip
 import com.example.ui.components.PersistentMiniPlayer
+import com.example.ui.components.PlaylistTrackPickerDialog
 import com.example.ui.components.SmartKaraokeControlsBody
 import com.example.ui.navigation.CadenceRoute
 import com.example.ui.screens.EqualizerScreen
@@ -1669,5 +1670,42 @@ class SmartKaraokeTest {
         composeRule.onNodeWithTag("vocal_remover_tab_live").assertDoesNotExist()
         composeRule.onNodeWithTag("vocal_remover_tab_file").assertDoesNotExist()
         composeRule.onNodeWithTag("vocal_remover_file_extractor_tab").assertDoesNotExist()
+    }
+
+    @Test
+    fun `post create playlist track picker allows picking tracks and skipping`() {
+        val tracks = listOf(
+            TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", durationMs = 240_000L),
+            TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "LP", durationMs = 190_000L)
+        )
+        var confirmedIds: List<Long>? = null
+        var skippedCount = 0
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                PlaylistTrackPickerDialog(
+                    playlistName = "Night Drive",
+                    allTracks = tracks,
+                    onConfirm = { ids -> confirmedIds = ids },
+                    onSkip = { skippedCount++ }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("playlist_track_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_track_picker_add_btn").assertIsNotEnabled()
+        composeRule.onNodeWithTag("playlist_track_picker_skip_btn").assertIsEnabled()
+
+        // Search and pick a track
+        composeRule.onNodeWithTag("playlist_track_picker_search").performTextInput("Star")
+        composeRule.onNodeWithText("Starlight").performClick()
+        composeRule.onNodeWithTag("playlist_track_picker_add_btn").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(10L), confirmedIds)
+
+        // Skip button triggers onSkip
+        composeRule.onNodeWithTag("playlist_track_picker_skip_btn").performClick()
+        assertEquals(1, skippedCount)
     }
 }

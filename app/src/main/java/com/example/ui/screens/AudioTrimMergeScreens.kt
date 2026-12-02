@@ -217,9 +217,9 @@ fun AudioTrimmerScreen(
                     OutlinedTextField(
                         value = pickerQuery,
                         onValueChange = { pickerQuery = it },
-                        placeholder = { Text("Search songs...") },
+                        placeholder = { Text("Search songs...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(56.dp)
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.height(300.dp)) {
@@ -1016,9 +1016,9 @@ fun AudioMergerScreen(
                     OutlinedTextField(
                         value = trackPickerQuery,
                         onValueChange = { trackPickerQuery = it },
-                        placeholder = { Text("Search songs...") },
+                        placeholder = { Text("Search songs...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(56.dp)
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.height(300.dp)) {
@@ -1091,9 +1091,9 @@ fun AudioMergerScreen(
                     OutlinedTextField(
                         value = albumPickerQuery,
                         onValueChange = { albumPickerQuery = it },
-                        placeholder = { Text("Search albums...") },
+                        placeholder = { Text("Search albums...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(56.dp)
                     )
                     Spacer(Modifier.height(8.dp))
                     LazyColumn(modifier = Modifier.height(300.dp)) {

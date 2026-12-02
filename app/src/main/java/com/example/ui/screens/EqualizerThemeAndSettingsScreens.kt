@@ -122,13 +122,17 @@ import com.example.core.util.DefaultPlayerPlan
 import com.example.core.model.ArtworkThemeIntensity
 import com.example.core.model.CardAppearance
 import com.example.core.model.DoubleTapCoverAction
+import com.example.core.model.HomeCreateFabAction
 import com.example.core.model.HomeLayoutMode
 import com.example.core.model.LyricsBackgroundMode
 import com.example.core.model.LyricsStorageMode
 import com.example.core.model.MiniPlayerStyle
 import com.example.core.model.NowPlayingStyle
 import com.example.core.model.PerformanceMode
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.RatingSystemMode
+import com.example.core.model.SearchFabAction
 import com.example.core.model.ThemeBaseMode
 import com.example.core.model.ThemeConfig
 import com.example.core.model.ThemeTonalStyle
@@ -1902,7 +1906,7 @@ private enum class SettingsCategory(
     val keywords: String,
     val icon: ImageVector
 ) {
-    APPEARANCE("Appearance & Material You", "Theme Studio, tonal style, font, scoring & LiteSpeed", "font typography theme color material you dark light amoled tab bar icons rating litespeed", AppIcons.Palette),
+    APPEARANCE("Appearance & Material You", "Theme Studio, tonal style, font, FAB buttons & LiteSpeed", "font typography theme color material you dark light amoled tab bar icons rating litespeed fab floating action button play shuffle search playlist", AppIcons.Palette),
     PLAYBACK("Playback, Gestures & Audio", "Speed, pitch, sleep timer, crossfade, gestures & balance", "crossfade speed pitch sleep timer replaygain preamp skip swipe screen on live lyrics notification lock screen seek shake balance mono", Icons.Default.PlayArrow),
     FLOATING_LYRICS("Floating Lyrics Overlay", "System-wide synchronized lyrics popup over all apps", "floating overlay window popup system lyrics lock touch opacity size", AppIcons.PictureInPictureAlt),
     AUDIO_EQ("Equalizer & Audio DSP", "Hardware Equalizer, Bass Boost, ReplayGain & Balance", "equalizer eq bass boost virtualizer loudness mono stereo balance", AppIcons.Equalizer),
@@ -1916,6 +1920,7 @@ private enum class SettingsCategory(
 
 private enum class SettingsSubPage(val title: String) {
     LIBRARY_TABS_ORDER("Library Top Tabs Order"),
+    FAB_ACTIONS("Floating Action Buttons"),
     NOTIFICATION_CONTROLS("Notification & Lockscreen"),
     INDEXED_FORMATS("Indexed Audio Formats"),
     PROVIDER_KEYS_ORDER("Provider Priority & Keys"),
@@ -1960,12 +1965,23 @@ fun SettingsScreen(
 
     var activeCategory by remember(initialCategory) {
         mutableStateOf(
-            SettingsCategory.entries.firstOrNull { it.name.equals(initialCategory, ignoreCase = true) }
+            if (initialCategory.equals("FABS", ignoreCase = true)) {
+                SettingsCategory.APPEARANCE
+            } else {
+                SettingsCategory.entries.firstOrNull { it.name.equals(initialCategory, ignoreCase = true) }
+            }
         )
     }
-    var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
+    var activeSubPage by remember(initialCategory) {
+        mutableStateOf(
+            if (initialCategory.equals("FABS", ignoreCase = true)) SettingsSubPage.FAB_ACTIONS else null
+        )
+    }
     LaunchedEffect(initialCategory) {
-        if (initialCategory.isNotBlank()) {
+        if (initialCategory.equals("FABS", ignoreCase = true)) {
+            activeCategory = SettingsCategory.APPEARANCE
+            activeSubPage = SettingsSubPage.FAB_ACTIONS
+        } else if (initialCategory.isNotBlank()) {
             val matched = SettingsCategory.entries.firstOrNull { it.name.equals(initialCategory, ignoreCase = true) }
             if (matched != null) {
                 activeCategory = matched
@@ -2317,6 +2333,99 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = hPad).heightIn(min = CadenceButtonDefaults.MinVisualHeight)
                                 ) {
                                     SingleLineButtonLabel("RESET DEFAULT LIBRARY TABS")
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSubPage.FAB_ACTIONS -> item {
+                        Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Customize what each Floating Action Button does on tap, or long-press any FAB directly to edit it from its context menu.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                FullWidthSectionHeader(
+                                    "Home & Search FABs",
+                                    Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                )
+                                SettingsDropdownRow(
+                                    title = "Home + Button",
+                                    subtitle = settings.homeCreateFabAction.description,
+                                    selectedLabel = settings.homeCreateFabAction.label,
+                                    options = HomeCreateFabAction.entries.map {
+                                        SettingsOptionItem(it, it.label, it.description)
+                                    },
+                                    selectedValue = settings.homeCreateFabAction,
+                                    onSelect = { act -> viewModel.updateHomeCreateFabAction(act) },
+                                    icon = Icons.Default.Add,
+                                    modifier = Modifier.testTag("setting_fab_home_create")
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                SettingsDropdownRow(
+                                    title = "Search Filter FAB",
+                                    subtitle = settings.searchSmartFabAction.description,
+                                    selectedLabel = settings.searchSmartFabAction.label,
+                                    options = SearchFabAction.entries.map {
+                                        SettingsOptionItem(it, it.label, it.description)
+                                    },
+                                    selectedValue = settings.searchSmartFabAction,
+                                    onSelect = { act -> viewModel.updateSearchFabAction(act) },
+                                    icon = Icons.Default.Search,
+                                    modifier = Modifier.testTag("setting_fab_search_filter")
+                                )
+
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                FullWidthSectionHeader(
+                                    "Play / Shuffle FABs by Page",
+                                    Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                )
+                                PlayShuffleFabPage.entries.forEachIndexed { idx, page ->
+                                    val current = settings.playShuffleFabActionFor(page)
+                                    val pageSubtitle = buildString {
+                                        append(current.description)
+                                        append(" • Default: ")
+                                        append(page.defaultAction.label)
+                                    }
+                                    SettingsDropdownRow(
+                                        title = "${page.label} Page FAB",
+                                        subtitle = pageSubtitle,
+                                        selectedLabel = current.label,
+                                        options = PlayShuffleFabAction.entries.map {
+                                            SettingsOptionItem(it, it.label, it.description)
+                                        },
+                                        selectedValue = current,
+                                        onSelect = { act -> viewModel.updatePlayShuffleFabAction(page, act) },
+                                        icon = when (current) {
+                                            PlayShuffleFabAction.PLAY -> Icons.Default.PlayArrow
+                                            PlayShuffleFabAction.SHUFFLE -> AppIcons.Shuffle
+                                            PlayShuffleFabAction.PLAY_NEXT -> AppIcons.SkipNext
+                                            PlayShuffleFabAction.ADD_TO_QUEUE -> AppIcons.QueueMusic
+                                            PlayShuffleFabAction.HIDDEN -> AppIcons.VisibilityOff
+                                        },
+                                        modifier = Modifier.testTag("setting_fab_${page.name.lowercase()}")
+                                    )
+                                    if (idx < PlayShuffleFabPage.entries.lastIndex) {
+                                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    }
+                                }
+
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                OutlinedButton(
+                                    onClick = { viewModel.resetFabActionsToDefault() },
+                                    shape = RoundedCornerShape(CadenceRadius.sm),
+                                    border = BorderStroke(0.8.dp, ext.subtleBorder),
+                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("reset_fab_defaults_button")
+                                ) {
+                                    SingleLineButtonLabel("RESET FAB DEFAULTS")
                                 }
                             }
                         }
@@ -2748,6 +2857,14 @@ fun SettingsScreen(
                                         icon = AppIcons.Reorder,
                                         onClick = { activeSubPage = SettingsSubPage.LIBRARY_TABS_ORDER },
                                         modifier = Modifier.testTag("open_library_tabs_subpage")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Floating Action Buttons (FABs)",
+                                        subtitle = "Edit Home +, Search filter & Play/Shuffle FAB actions per page",
+                                        icon = AppIcons.TouchApp,
+                                        onClick = { activeSubPage = SettingsSubPage.FAB_ACTIONS },
+                                        modifier = Modifier.testTag("open_fab_actions_subpage")
                                     )
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                     SettingSwitchRow(

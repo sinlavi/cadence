@@ -1544,7 +1544,7 @@ private fun TagFixerTrackPickerDialog(
                         OutlinedTextField(
                             value = query,
                             onValueChange = { query = it },
-                            placeholder = { Text("Search title, artist, album, or filename") },
+                            placeholder = { Text("Search title, artist, album, or filename", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (query.isNotEmpty()) {
@@ -1554,7 +1554,7 @@ private fun TagFixerTrackPickerDialog(
                                 }
                             },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("tag_fixer_picker_search")
+                            modifier = Modifier.fillMaxWidth().height(56.dp).testTag("tag_fixer_picker_search")
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),

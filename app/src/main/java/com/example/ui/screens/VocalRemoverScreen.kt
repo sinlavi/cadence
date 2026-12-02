@@ -1273,7 +1273,7 @@ private fun VocalRemoverTrackPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search songs, artists, albums") },
+                    placeholder = { Text("Search songs, artists, albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
@@ -1286,6 +1286,7 @@ private fun VocalRemoverTrackPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
+                        .height(56.dp)
                 )
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),

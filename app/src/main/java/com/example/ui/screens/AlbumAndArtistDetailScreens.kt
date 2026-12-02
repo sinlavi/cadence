@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
@@ -85,6 +87,7 @@ import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FastScrollLazyListOverlay
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
@@ -399,6 +402,8 @@ fun AlbumDetailScreen(
             )
         } else {
             val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+            val albumFabVisible = settings.albumPlayFabAction != PlayShuffleFabAction.HIDDEN &&
+                sortedTracks.isNotEmpty() && selectedIds.isEmpty()
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val twoPane = maxWidth >= 760.dp
@@ -548,7 +553,7 @@ fun AlbumDetailScreen(
                         LazyColumn(
                             state = albumListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                            contentPadding = PaddingValues(bottom = if (albumFabVisible) 96.dp else CadenceSpacing.xl)
                         ) {
                             if (!twoPane) {
                                 item(key = "album_hero") {
@@ -692,6 +697,21 @@ fun AlbumDetailScreen(
                     }
                 } else {
                     albumTracksPane(Modifier.fillMaxSize())
+                }
+                if (albumFabVisible) {
+                    PlayShuffleEditableFab(
+                        page = PlayShuffleFabPage.ALBUM,
+                        action = settings.albumPlayFabAction,
+                        onExecuteAction = { act ->
+                            viewModel.executePlayShuffleFabAction(act, sortedTracks, "No tracks in this album.")
+                        },
+                        onChangeDefaultAction = { act ->
+                            viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.ALBUM, act)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 16.dp)
+                    )
                 }
             }
         }
@@ -1001,6 +1021,8 @@ fun ArtistDetailScreen(
             val albumsHeaderCount = if (albums.isNotEmpty()) {
                 if (albumsAsList) albums.size + 1 else 1
             } else 0
+            val artistFabVisible = settings.artistPlayFabAction != PlayShuffleFabAction.HIDDEN &&
+                displayedTracks.isNotEmpty() && selectedIds.isEmpty()
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val twoPane = maxWidth >= 760.dp
@@ -1105,7 +1127,7 @@ fun ArtistDetailScreen(
                         LazyColumn(
                             state = artistListState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                            contentPadding = PaddingValues(bottom = if (artistFabVisible) 96.dp else CadenceSpacing.xl)
                         ) {
                             if (!twoPane) {
                                 item(key = "artist_hero") {
@@ -1315,6 +1337,21 @@ fun ArtistDetailScreen(
                     }
                 } else {
                     artistDetailPane(Modifier.fillMaxSize())
+                }
+                if (artistFabVisible) {
+                    PlayShuffleEditableFab(
+                        page = PlayShuffleFabPage.ARTIST,
+                        action = settings.artistPlayFabAction,
+                        onExecuteAction = { act ->
+                            viewModel.executePlayShuffleFabAction(act, displayedTracks, "No tracks by this artist.")
+                        },
+                        onChangeDefaultAction = { act ->
+                            viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.ARTIST, act)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 16.dp)
+                    )
                 }
             }
         }

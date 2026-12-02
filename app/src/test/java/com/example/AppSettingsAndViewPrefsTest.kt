@@ -5,6 +5,7 @@ import com.example.core.model.ArtistArtworkStyle
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.DoubleTapCoverAction
 import com.example.core.model.HomeLayoutMode
+import com.example.core.model.HomeCreateFabAction
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
 import com.example.core.model.HomeShortcutSorter
@@ -14,6 +15,9 @@ import com.example.core.model.LyricsStorageMode
 import com.example.core.model.NavBarLayoutPresets
 import com.example.core.model.NavDestinationKey
 import com.example.core.model.PerformanceMode
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
+import com.example.core.model.SearchFabAction
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeBaseMode
@@ -403,5 +407,47 @@ class AppSettingsAndViewPrefsTest {
         )
         assertEquals(essential, NavBarLayoutPresets.activeOrNull(essential.fullOrder, essential.hidden))
     }
+
+    @Test
+    fun `fab defaults use play for playlists and mixes and shuffle for home artist album`() {
+        val defaults = AppSettingsSnapshot()
+        assertEquals(HomeCreateFabAction.CREATE_PLAYLIST, defaults.homeCreateFabAction)
+        assertEquals(SearchFabAction.SMART_SEARCH, defaults.searchSmartFabAction)
+        assertEquals(PlayShuffleFabAction.SHUFFLE, defaults.playShuffleFabActionFor(PlayShuffleFabPage.HOME))
+        assertEquals(PlayShuffleFabAction.SHUFFLE, defaults.playShuffleFabActionFor(PlayShuffleFabPage.ARTIST))
+        assertEquals(PlayShuffleFabAction.SHUFFLE, defaults.playShuffleFabActionFor(PlayShuffleFabPage.ALBUM))
+        assertEquals(PlayShuffleFabAction.PLAY, defaults.playShuffleFabActionFor(PlayShuffleFabPage.PLAYLIST))
+        assertEquals(PlayShuffleFabAction.PLAY, defaults.playShuffleFabActionFor(PlayShuffleFabPage.MIXES))
+
+        val customized = defaults
+            .copy(
+                homeCreateFabAction = HomeCreateFabAction.CREATE_SMART_PLAYLIST,
+                searchSmartFabAction = SearchFabAction.SHUFFLE_MATCHES
+            )
+            .withPlayShuffleFabAction(PlayShuffleFabPage.HOME, PlayShuffleFabAction.PLAY)
+            .withPlayShuffleFabAction(PlayShuffleFabPage.ARTIST, PlayShuffleFabAction.PLAY_NEXT)
+            .withPlayShuffleFabAction(PlayShuffleFabPage.ALBUM, PlayShuffleFabAction.ADD_TO_QUEUE)
+            .withPlayShuffleFabAction(PlayShuffleFabPage.PLAYLIST, PlayShuffleFabAction.SHUFFLE)
+            .withPlayShuffleFabAction(PlayShuffleFabPage.MIXES, PlayShuffleFabAction.HIDDEN)
+
+        val decoded = json.decodeFromString<AppSettingsSnapshot>(json.encodeToString(customized))
+        assertEquals(HomeCreateFabAction.CREATE_SMART_PLAYLIST, decoded.homeCreateFabAction)
+        assertEquals(SearchFabAction.SHUFFLE_MATCHES, decoded.searchSmartFabAction)
+        assertEquals(PlayShuffleFabAction.PLAY, decoded.playShuffleFabActionFor(PlayShuffleFabPage.HOME))
+        assertEquals(PlayShuffleFabAction.PLAY_NEXT, decoded.playShuffleFabActionFor(PlayShuffleFabPage.ARTIST))
+        assertEquals(PlayShuffleFabAction.ADD_TO_QUEUE, decoded.playShuffleFabActionFor(PlayShuffleFabPage.ALBUM))
+        assertEquals(PlayShuffleFabAction.SHUFFLE, decoded.playShuffleFabActionFor(PlayShuffleFabPage.PLAYLIST))
+        assertEquals(PlayShuffleFabAction.HIDDEN, decoded.playShuffleFabActionFor(PlayShuffleFabPage.MIXES))
+
+        val reset = decoded.withDefaultFabActions()
+        assertEquals(defaults.homeCreateFabAction, reset.homeCreateFabAction)
+        assertEquals(defaults.searchSmartFabAction, reset.searchSmartFabAction)
+        assertEquals(PlayShuffleFabAction.SHUFFLE, reset.homePlayFabAction)
+        assertEquals(PlayShuffleFabAction.SHUFFLE, reset.artistPlayFabAction)
+        assertEquals(PlayShuffleFabAction.SHUFFLE, reset.albumPlayFabAction)
+        assertEquals(PlayShuffleFabAction.PLAY, reset.playlistPlayFabAction)
+        assertEquals(PlayShuffleFabAction.PLAY, reset.mixesPlayFabAction)
+    }
 }
+
 

@@ -982,3 +982,36 @@ data class ListeningReviewSummary(
     val longestStreakDays: Int = 0
 )
 
+@Serializable
+enum class PlayShuffleFabAction(val label: String, val description: String) {
+    PLAY("Play in Order", "Start sequential playback from the top of the list"),
+    SHUFFLE("Shuffle Play", "Shuffle the tracks and start playback"),
+    PLAY_NEXT("Play Next", "Insert these tracks immediately after the current song"),
+    ADD_TO_QUEUE("Add to Queue", "Append these tracks to the end of the active queue"),
+    HIDDEN("Hidden", "Hide this floating action button")
+}
+
+@Serializable
+enum class PlayShuffleFabPage(val label: String, val defaultAction: PlayShuffleFabAction) {
+    HOME("Home", PlayShuffleFabAction.SHUFFLE),
+    ARTIST("Artist", PlayShuffleFabAction.SHUFFLE),
+    ALBUM("Album", PlayShuffleFabAction.SHUFFLE),
+    PLAYLIST("Playlist", PlayShuffleFabAction.PLAY),
+    MIXES("Mixes", PlayShuffleFabAction.PLAY)
+}
+
+@Serializable
+enum class HomeCreateFabAction(val label: String, val description: String) {
+    CREATE_PLAYLIST("Create Playlist", "Open the playlist creator dialog"),
+    CREATE_SMART_PLAYLIST("Create Smart Playlist", "Open the dynamic smart rule builder"),
+    HIDDEN("Hidden", "Hide the + button on Home")
+}
+
+@Serializable
+enum class SearchFabAction(val label: String, val description: String) {
+    SMART_SEARCH("Smart Search Filter", "Open the professional Smart Search filter studio"),
+    SHUFFLE_MATCHES("Shuffle Matches / Library", "Shuffle currently matched songs or your whole library"),
+    CLEAR_SEARCH("Clear Search Query", "Reset the active search query text"),
+    HIDDEN("Hidden", "Hide the search filter floating button")
+}
+

@@ -93,6 +93,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SmartCombinator
 import com.example.core.model.SmartCondition
 import com.example.core.model.SmartField
@@ -115,9 +117,12 @@ import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
+import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayShuffleEditableFab
+import com.example.ui.components.rememberFullScreenDialogSystemInsets
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.RowSwipeAction
@@ -135,6 +140,7 @@ import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -233,7 +239,13 @@ fun PlaylistsLibraryPane(
             queueTracks = queueTracks,
             existingPlaylistNames = playlists.map { it.name }.toSet(),
             onCreate = { name, desc, initialIds ->
-                viewModel.createPlaylist(name, desc, initialIds)
+                viewModel.createPlaylist(
+                    name = name,
+                    description = desc,
+                    initialTrackIds = initialIds,
+                    openTrackPickerAfter = true
+                )
+                showCreatePlaylistDialog = false
             },
             onDismiss = { showCreatePlaylistDialog = false }
         )
@@ -414,6 +426,11 @@ fun PlaylistsLibraryPane(
             )
         }
 
+        val showPlaylistsFab = selectedPlaylistIds.isEmpty() &&
+            settings.playlistPlayFabAction != PlayShuffleFabAction.HIDDEN &&
+            ((selectedTab == 0 && filteredPlaylists.isNotEmpty()) || (selectedTab == 1 && filteredSmartPlaylists.isNotEmpty()))
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         val animEnabled = !(ext.config.reducedMotion || ext.isLiteSpeed)
         AnimatedContent(
             targetState = selectedTab,
@@ -431,9 +448,7 @@ fun PlaylistsLibraryPane(
                 }
             },
             label = "playlists_tab_content",
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
         ) { activeTab ->
         Column(modifier = Modifier.fillMaxSize()) {
         if (activeTab == 0) {
@@ -546,7 +561,12 @@ fun PlaylistsLibraryPane(
                 }
                 LazyVerticalGrid(
                     columns = gridCols,
-                    contentPadding = PaddingValues(hPad),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        top = hPad,
+                        end = hPad,
+                        bottom = if (showPlaylistsFab) 96.dp else hPad
+                    ),
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     modifier = Modifier.fillMaxSize()
@@ -582,7 +602,10 @@ fun PlaylistsLibraryPane(
                     }
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = if (showPlaylistsFab) 96.dp else CadenceSpacing.xl)
+                ) {
                     items(filteredPlaylists, key = { "pl_${it.id}" }, contentType = { "playlist_row" }) { pl ->
                         val isSelected = pl.id in selectedPlaylistIds
                         val coverItems = playlistCoverMap[pl.id].orEmpty()
@@ -723,7 +746,12 @@ fun PlaylistsLibraryPane(
                 }
                 LazyVerticalGrid(
                     columns = gridCols,
-                    contentPadding = PaddingValues(hPad),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        top = hPad,
+                        end = hPad,
+                        bottom = if (showPlaylistsFab) 96.dp else hPad
+                    ),
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     modifier = Modifier.fillMaxSize()
@@ -747,7 +775,10 @@ fun PlaylistsLibraryPane(
                     }
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = if (showPlaylistsFab) 96.dp else CadenceSpacing.xl)
+                ) {
                     items(filteredSmartPlaylists, key = { "sp_${it.id}" }, contentType = { "smart_row" }) { sp ->
                         CollectionListRow(
                             title = sp.name,
@@ -768,6 +799,39 @@ fun PlaylistsLibraryPane(
                 }
             }
         }
+        }
+        }
+        if (showPlaylistsFab) {
+            PlayShuffleEditableFab(
+                page = PlayShuffleFabPage.PLAYLIST,
+                action = settings.playlistPlayFabAction,
+                onExecuteAction = { act ->
+                    scope.launch {
+                        val tracks = withContext(Dispatchers.IO) {
+                            if (selectedTab == 0) {
+                                filteredPlaylists.flatMap { pl ->
+                                    viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
+                                }.distinctBy { it.id }
+                            } else {
+                                filteredSmartPlaylists.flatMap { sp ->
+                                    viewModel.observeSmartPlaylistTracks(sp.id).first()
+                                }.distinctBy { it.id }
+                            }
+                        }
+                        viewModel.executePlayShuffleFabAction(
+                            action = act,
+                            tracks = tracks,
+                            emptyMessage = "No tracks in playlists yet."
+                        )
+                    }
+                },
+                onChangeDefaultAction = { act ->
+                    viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.PLAYLIST, act)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            )
         }
         }
     }
@@ -872,8 +936,14 @@ fun SmartRuleEditorScreen(
 
     Dialog(
         onDismissRequest = { attemptDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = false
+        )
     ) {
+        ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
+        val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
         BackHandler { attemptDismiss() }
 
         if (showDiscardDialog) {
@@ -897,8 +967,7 @@ fun SmartRuleEditorScreen(
             color = MaterialTheme.colors.background,
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .padding(top = statusTopInset)
                 .testTag("smart_rule_editor_screen")
         ) {
             SmartRuleEditorContent(
@@ -946,10 +1015,16 @@ fun SmartRuleEditorScreen(
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 },
                 bottomBarSlot = {
+                    Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                            .padding(
+                                start = hPad,
+                                end = hPad,
+                                top = CadenceSpacing.md,
+                                bottom = CadenceSpacing.md + bottomInset
+                            ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
                         if (initial != null) {
@@ -982,6 +1057,7 @@ fun SmartRuleEditorScreen(
                             Spacer(Modifier.width(6.dp))
                             SingleLineButtonLabel("SAVE RULES")
                         }
+                    }
                     }
                 }
             )

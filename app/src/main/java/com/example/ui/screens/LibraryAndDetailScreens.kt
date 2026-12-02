@@ -82,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.LibraryTabKey
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
@@ -110,6 +112,7 @@ import com.example.ui.components.FastScrollLazyListOverlay
 import com.example.ui.components.LibraryTabBarEditorDialog
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
@@ -1795,6 +1798,7 @@ fun TrackCollectionDetailScreen(
     onToggleBookmark: (() -> Unit)? = null,
     viewModel: MainViewModel? = null,
     sortScreenKey: String? = null,
+    fabPage: PlayShuffleFabPage? = null,
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
@@ -2221,6 +2225,11 @@ fun TrackCollectionDetailScreen(
                 }
             }
             Divider(color = ext.dividerColor)
+            val detailFabAction = fabPage?.let { vmSettings.playShuffleFabActionFor(it) } ?: PlayShuffleFabAction.HIDDEN
+            val showDetailFab = fabPage != null && viewModel != null &&
+                detailFabAction != PlayShuffleFabAction.HIDDEN &&
+                displayedRows.isNotEmpty() && selectedIds.isEmpty() && !reorderMode
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (detailGridMode) {
                 val gridCols = if (vmSettings.gridColumnCount > 0) {
                     GridCells.Fixed(vmSettings.gridColumnCount)
@@ -2229,7 +2238,12 @@ fun TrackCollectionDetailScreen(
                 }
                 LazyVerticalGrid(
                     columns = gridCols,
-                    contentPadding = PaddingValues(hPad),
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        top = hPad,
+                        end = hPad,
+                        bottom = if (showDetailFab) 96.dp else hPad
+                    ),
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     modifier = Modifier.fillMaxSize()
@@ -2264,7 +2278,11 @@ fun TrackCollectionDetailScreen(
                 }
             } else {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = detailListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = if (showDetailFab) 96.dp else CadenceSpacing.xl)
+                    ) {
                         itemsIndexed(displayedRows, key = { _, row -> row.uid }, contentType = { _, _ -> "track" }) { idx, row ->
                             val track = row.track
                             val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
@@ -2330,6 +2348,26 @@ fun TrackCollectionDetailScreen(
                         labelForIndex = { idx -> "#${idx + 1}" }
                     )
                 }
+            }
+            if (showDetailFab && fabPage != null && viewModel != null) {
+                PlayShuffleEditableFab(
+                    page = fabPage,
+                    action = detailFabAction,
+                    onExecuteAction = { act ->
+                        viewModel.executePlayShuffleFabAction(
+                            action = act,
+                            tracks = displayedRows.map { it.track },
+                            emptyMessage = "No tracks in this collection."
+                        )
+                    },
+                    onChangeDefaultAction = { act ->
+                        viewModel.updatePlayShuffleFabAction(fabPage, act)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = if (!detailGridMode) 20.dp else 16.dp, bottom = 16.dp)
+                )
+            }
             }
         }
     }

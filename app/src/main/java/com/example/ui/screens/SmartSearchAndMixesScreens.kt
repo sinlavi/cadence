@@ -68,6 +68,8 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import com.example.ui.components.ArtworkKind
 import com.example.core.model.GeneratedSmartMix
+import com.example.core.model.PlayShuffleFabAction
+import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SmartCombinator
 import com.example.core.model.SmartCondition
 import com.example.core.model.SmartField
@@ -82,6 +84,7 @@ import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
@@ -113,7 +116,10 @@ fun AllMixesScreen(
     val allMixes by viewModel.allHistoricalMixes.collectAsStateWithLifecycle()
     val liveMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
     val mixCoverMap by viewModel.mixCoverMap.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val liveIds = remember(liveMixes) { liveMixes.map { it.id }.toSet() }
+    val showMixesFab = allMixes.isNotEmpty() && settings.mixesPlayFabAction != PlayShuffleFabAction.HIDDEN
 
     BackHandler(onBack = onBack)
 
@@ -141,6 +147,7 @@ fun AllMixesScreen(
         )
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         if (allMixes.isEmpty()) {
             EmptyStateView(
                 title = "No Mixes Generated Yet",
@@ -151,7 +158,12 @@ fun AllMixesScreen(
             LazyVerticalGrid(
                 state = gridState,
                 columns = GridCells.Adaptive(minSize = 152.dp),
-                contentPadding = PaddingValues(horizontal = hPad, vertical = CadenceSpacing.md),
+                contentPadding = PaddingValues(
+                    start = hPad,
+                    top = CadenceSpacing.md,
+                    end = hPad,
+                    bottom = if (showMixesFab) 96.dp else CadenceSpacing.md
+                ),
                 horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md),
                 modifier = Modifier.fillMaxSize()
@@ -294,6 +306,30 @@ fun AllMixesScreen(
                     }
                 }
             }
+        }
+        if (showMixesFab) {
+            PlayShuffleEditableFab(
+                page = PlayShuffleFabPage.MIXES,
+                action = settings.mixesPlayFabAction,
+                onExecuteAction = { act ->
+                    val byId = allTracks.associateBy { it.id }
+                    val orderedTracks = allMixes
+                        .flatMap { mix -> mix.trackIds.mapNotNull { byId[it] } }
+                        .distinctBy { it.id }
+                    viewModel.executePlayShuffleFabAction(
+                        action = act,
+                        tracks = orderedTracks,
+                        emptyMessage = "No tracks available in mixes."
+                    )
+                },
+                onChangeDefaultAction = { act ->
+                    viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.MIXES, act)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            )
+        }
         }
     }
 }
