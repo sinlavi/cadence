@@ -43,6 +43,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -111,6 +113,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,7 +169,7 @@ import com.example.ui.components.LocalHostSystemBarInsets
 import com.example.ui.components.LocalOpenFabSettings
 import com.example.ui.components.MiniPlayerSettingsScreen
 import com.example.ui.components.PersistentMiniPlayer
-import com.example.ui.components.PlaylistTrackPickerDialog
+import com.example.ui.components.PlaylistTrackPickerScreen
 import com.example.ui.components.RenameTrackFileDialog
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackActionsSheet
@@ -1019,14 +1022,22 @@ fun CadenceApp(
         performanceMode = settings.performanceMode
     ) {
         val insetDensity = LocalDensity.current
-        val hostStatusBarTop = with(insetDensity) {
-            maxOf(
-                WindowInsets.statusBars.getTop(insetDensity),
-                WindowInsets.displayCutout.getTop(insetDensity)
-            ).toDp()
-        }
-        val hostNavBarBottom = with(insetDensity) {
-            WindowInsets.navigationBars.getBottom(insetDensity).toDp()
+        val hostRootView = LocalView.current.rootView
+        val hostStatusBarTopPx = maxOf(
+            WindowInsets.statusBars.getTop(insetDensity),
+            WindowInsets.displayCutout.getTop(insetDensity)
+        )
+        val hostNavBarBottomPx = WindowInsets.navigationBars.getBottom(insetDensity)
+        val hostImeBottomPx = WindowInsets.ime.getBottom(insetDensity)
+        val hostStatusBarTop = with(insetDensity) { hostStatusBarTopPx.toDp() }
+        val hostNavBarBottom = with(insetDensity) { hostNavBarBottomPx.toDp() }
+        val hostImeBottom = with(insetDensity) { hostImeBottomPx.toDp() }
+        val hostLoc = remember { IntArray(2) }
+        if (hostRootView.isAttachedToWindow && hostRootView.height > 0) {
+            hostRootView.getLocationOnScreen(hostLoc)
+        } else {
+            hostLoc[0] = 0
+            hostLoc[1] = 0
         }
         CompositionLocalProvider(
             LocalDisplayTextPrefs provides displayTextPrefs,
@@ -1034,7 +1045,13 @@ fun CadenceApp(
             LocalGesturePrefs provides gesturePrefsState,
             LocalHostSystemBarInsets provides HostSystemBarInsets(
                 statusBarTop = hostStatusBarTop,
-                navBarBottom = hostNavBarBottom
+                navBarBottom = hostNavBarBottom,
+                imeBottom = hostImeBottom,
+                windowTopPx = hostLoc[1],
+                windowBottomPx = hostLoc[1] + hostRootView.height,
+                statusBarTopPx = hostStatusBarTopPx,
+                navBarBottomPx = hostNavBarBottomPx,
+                imeBottomPx = hostImeBottomPx
             ),
             LocalOpenFabSettings provides {
                 navController.navigate(CadenceRoute.Settings(initialCategory = "FABS")) {
@@ -1094,30 +1111,6 @@ fun CadenceApp(
                         showQuickCreatePlaylistDialog = false
                     },
                     onDismiss = { showQuickCreatePlaylistDialog = false }
-                )
-            }
-
-            val pendingPlaylistTrackPicker by viewModel.pendingPlaylistTrackPicker.collectAsStateWithLifecycle()
-            pendingPlaylistTrackPicker?.let { pickerState ->
-                val allTracksForPicker by viewModel.allTracks.collectAsStateWithLifecycle()
-                val queueItemsForPicker by viewModel.queueItems.collectAsStateWithLifecycle()
-                val queueTracksForPicker = remember(queueItemsForPicker, allTracksForPicker) {
-                    val byId = allTracksForPicker.associateBy { it.id }
-                    queueItemsForPicker.mapNotNull { byId[it.trackId] }
-                }
-                PlaylistTrackPickerDialog(
-                    playlistName = pickerState.playlistName,
-                    allTracks = allTracksForPicker,
-                    queueTracks = queueTracksForPicker,
-                    initialSelectedTrackIds = pickerState.preselectedTrackIds,
-                    onConfirm = { pickedIds ->
-                        viewModel.applyPlaylistTrackPickerSelection(
-                            playlistId = pickerState.playlistId,
-                            playlistName = pickerState.playlistName,
-                            selectedTrackIds = pickedIds
-                        )
-                    },
-                    onSkip = { viewModel.dismissPlaylistTrackPicker() }
                 )
             }
 
@@ -2648,7 +2641,8 @@ fun CadenceApp(
                                                 onOpenArtist = { artist -> openArtistOrChooser(artist, false) },
                                                 onOpenAlbum = { albName, albArt ->
                                                     navController.navigate(CadenceRoute.AlbumDetail(albName, albArt))
-                                                }
+                                                },
+                                                onAddToPlaylist = { ids -> playlistTargetIds = ids }
                                             )
                                         }
 
@@ -3370,6 +3364,33 @@ fun CadenceApp(
                                         .padding(bottom = CadenceSpacing.sm)
                                 )
                             }
+                        }
+
+                        val pendingPlaylistTrackPicker by viewModel.pendingPlaylistTrackPicker.collectAsStateWithLifecycle()
+                        pendingPlaylistTrackPicker?.let { pickerState ->
+                            val allTracksForPicker by viewModel.allTracks.collectAsStateWithLifecycle()
+                            val queueItemsForPicker by viewModel.queueItems.collectAsStateWithLifecycle()
+                            val queueTracksForPicker = remember(queueItemsForPicker, allTracksForPicker) {
+                                val byId = allTracksForPicker.associateBy { it.id }
+                                queueItemsForPicker.mapNotNull { byId[it.trackId] }
+                            }
+                            PlaylistTrackPickerScreen(
+                                playlistName = pickerState.playlistName,
+                                allTracks = allTracksForPicker,
+                                queueTracks = queueTracksForPicker,
+                                initialSelectedTrackIds = pickerState.preselectedTrackIds,
+                                searchFabAction = settings.searchSmartFabAction,
+                                onChangeSearchFabAction = { act -> viewModel.updateSearchFabAction(act) },
+                                onConfirm = { pickedIds ->
+                                    viewModel.applyPlaylistTrackPickerSelection(
+                                        playlistId = pickerState.playlistId,
+                                        playlistName = pickerState.playlistName,
+                                        selectedTrackIds = pickedIds
+                                    )
+                                },
+                                onSkip = { viewModel.dismissPlaylistTrackPicker() },
+                                modifier = Modifier.zIndex(30f)
+                            )
                         }
                     }
                 }

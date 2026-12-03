@@ -13,7 +13,9 @@ import com.example.core.model.SmartRuleGroup
 import com.example.core.model.SmartSortSpec
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
+import com.example.core.util.TextNormalizer
 import com.example.data.db.SmartPlaylistEntity
+import com.example.data.db.TrackEntity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -44,6 +46,191 @@ object SmartPlaylistEvaluator {
         val limit = definition.maxResults.coerceIn(1, 10_000)
         val sql = "SELECT * FROM tracks WHERE $fullWhere ORDER BY $orderBy LIMIT $limit"
         return SimpleSQLiteQuery(sql, args.toTypedArray())
+    }
+
+    fun evaluateInMemory(
+        tracks: List<TrackEntity>,
+        definition: SmartPlaylistDefinition,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<TrackEntity> {
+        val filtered = tracks.filter { track ->
+            track.isAvailable && matchesGroup(track, definition.rootGroup, nowMs)
+        }
+        val sorted = sortInMemory(filtered, definition.sorts)
+        val limit = definition.maxResults.coerceIn(1, 10_000)
+        return if (sorted.size > limit) sorted.take(limit) else sorted
+    }
+
+    private fun matchesGroup(track: TrackEntity, group: SmartRuleGroup, nowMs: Long): Boolean {
+        val condResults = group.conditions.map { cond ->
+            val matched = matchesCondition(track, cond, nowMs)
+            if (cond.exclude) !matched else matched
+        }
+        val childResults = group.childGroups.map { child ->
+            matchesGroup(track, child, nowMs)
+        }
+        val allResults = condResults + childResults
+        if (allResults.isEmpty()) return true
+        return if (group.combinator == SmartCombinator.ALL) {
+            allResults.all { it }
+        } else {
+            allResults.any { it }
+        }
+    }
+
+    private fun matchesCondition(track: TrackEntity, cond: SmartCondition, nowMs: Long): Boolean {
+        return when (cond.field.kind) {
+            SmartFieldKind.PRESENCE_BOOL -> {
+                val present = when (cond.field) {
+                    SmartField.LYRICS -> track.hasLyrics
+                    SmartField.ARTWORK -> track.hasEmbeddedArtwork || !track.artworkUri.isNullOrBlank()
+                    else -> false
+                }
+                when (cond.operator) {
+                    SmartOperator.IS_TRUE, SmartOperator.IS_NOT_EMPTY -> present
+                    SmartOperator.IS_FALSE, SmartOperator.IS_EMPTY -> !present
+                    else -> present
+                }
+            }
+            SmartFieldKind.BOOL -> {
+                val flag = when (cond.field) {
+                    SmartField.FAVORITE -> track.isFavorite
+                    SmartField.IS_COMPILATION -> track.isCompilation
+                    else -> false
+                }
+                when (cond.operator) {
+                    SmartOperator.IS_TRUE -> flag
+                    SmartOperator.IS_FALSE -> !flag
+                    else -> flag
+                }
+            }
+            SmartFieldKind.TEXT -> {
+                val raw = when (cond.field) {
+                    SmartField.TITLE -> track.title
+                    SmartField.ARTIST -> track.artist
+                    SmartField.ALBUM -> track.album
+                    SmartField.ALBUM_ARTIST -> track.albumArtist
+                    SmartField.GENRE -> track.genre
+                    SmartField.COMPOSER -> track.composer
+                    SmartField.COMMENT -> track.comment
+                    SmartField.RECORD_LABEL -> track.recordLabel
+                    SmartField.PUBLISHER -> track.publisher
+                    SmartField.FOLDER_PATH -> track.folderPath
+                    SmartField.FORMAT -> track.format
+                    SmartField.USER_TAGS -> track.customTags
+                    else -> ""
+                }
+                val needle = cond.value.trim()
+                val hay = raw.trim()
+                when (cond.operator) {
+                    SmartOperator.CONTAINS -> needle.isEmpty() ||
+                        hay.contains(needle, ignoreCase = true) ||
+                        TextNormalizer.normalizeForSearch(hay).contains(TextNormalizer.normalizeForSearch(needle))
+                    SmartOperator.NOT_CONTAINS -> needle.isNotEmpty() &&
+                        !hay.contains(needle, ignoreCase = true) &&
+                        !TextNormalizer.normalizeForSearch(hay).contains(TextNormalizer.normalizeForSearch(needle))
+                    SmartOperator.EQUALS -> hay.equals(needle, ignoreCase = true)
+                    SmartOperator.NOT_EQUALS -> !hay.equals(needle, ignoreCase = true)
+                    SmartOperator.STARTS_WITH -> hay.startsWith(needle, ignoreCase = true)
+                    SmartOperator.ENDS_WITH -> hay.endsWith(needle, ignoreCase = true)
+                    SmartOperator.IS_EMPTY -> hay.isEmpty()
+                    SmartOperator.IS_NOT_EMPTY -> hay.isNotEmpty()
+                    else -> hay.contains(needle, ignoreCase = true)
+                }
+            }
+            SmartFieldKind.NUMBER -> {
+                val value = numericFieldValue(track, cond.field, nowMs)
+                val n1 = cond.value.toDoubleOrNull() ?: 0.0
+                val n2 = cond.secondValue.toDoubleOrNull() ?: n1
+                when (cond.operator) {
+                    SmartOperator.EQUALS -> value == n1
+                    SmartOperator.NOT_EQUALS -> value != n1
+                    SmartOperator.GREATER_THAN -> value > n1
+                    SmartOperator.GREATER_EQUAL -> value >= n1
+                    SmartOperator.LESS_THAN -> {
+                        if (cond.field == SmartField.LAST_PLAYED_DAYS_AGO) track.lastPlayedAt > 0L && value < n1
+                        else value < n1
+                    }
+                    SmartOperator.LESS_EQUAL -> {
+                        if (cond.field == SmartField.LAST_PLAYED_DAYS_AGO) track.lastPlayedAt > 0L && value <= n1
+                        else value <= n1
+                    }
+                    SmartOperator.BETWEEN -> value in minOf(n1, n2)..maxOf(n1, n2)
+                    SmartOperator.IS_EMPTY -> value == 0.0
+                    SmartOperator.IS_NOT_EMPTY -> value > 0.0
+                    else -> value >= n1
+                }
+            }
+        }
+    }
+
+    private fun numericFieldValue(track: TrackEntity, field: SmartField, nowMs: Long): Double {
+        val nowSec = nowMs / 1000L
+        return when (field) {
+            SmartField.PLAY_COUNT -> track.playCount.toDouble()
+            SmartField.SKIP_COUNT -> track.skipCount.toDouble()
+            SmartField.COMPLETION_PCT -> {
+                val attempts = track.playCount + track.skipCount
+                if (track.durationMs <= 0L || attempts == 0) 0.0
+                else minOf(100.0, (track.totalListenMs * 100.0) / (track.durationMs * attempts))
+            }
+            SmartField.RATING -> track.rating.toDouble()
+            SmartField.DURATION_SEC -> track.durationMs / 1000.0
+            SmartField.FILE_SIZE_MB -> track.fileSizeBytes / 1_048_576.0
+            SmartField.TRACK_NUMBER -> track.trackNumber.toDouble()
+            SmartField.DISC_NUMBER -> track.discNumber.toDouble()
+            SmartField.YEAR -> track.year.toDouble()
+            SmartField.BPM -> track.bpm.toDouble()
+            SmartField.BITRATE -> track.bitrateKbps.toDouble()
+            SmartField.SAMPLE_RATE -> track.sampleRateHz.toDouble()
+            SmartField.BIT_DEPTH -> track.bitDepth.toDouble()
+            SmartField.DATE_ADDED_DAYS_AGO -> (nowSec - track.dateAddedSec) / 86_400.0
+            SmartField.LAST_PLAYED_DAYS_AGO -> {
+                if (track.lastPlayedAt == 0L) 999_999.0
+                else (nowMs - track.lastPlayedAt) / 86_400_000.0
+            }
+            else -> 0.0
+        }
+    }
+
+    private fun sortInMemory(tracks: List<TrackEntity>, sorts: List<SmartSortSpec>): List<TrackEntity> {
+        val effective = sorts.ifEmpty { listOf(SmartSortSpec(SortField.TITLE, SortDirection.ASC)) }
+        val comparator = Comparator<TrackEntity> { a, b ->
+            for (spec in effective) {
+                val cmp = when (spec.field) {
+                    SortField.TITLE -> String.CASE_INSENSITIVE_ORDER.compare(a.title, b.title)
+                    SortField.ARTIST -> String.CASE_INSENSITIVE_ORDER.compare(a.artist, b.artist)
+                    SortField.ALBUM -> String.CASE_INSENSITIVE_ORDER.compare(a.album, b.album)
+                    SortField.ALBUM_ARTIST -> String.CASE_INSENSITIVE_ORDER.compare(
+                        a.albumArtist.ifBlank { a.artist },
+                        b.albumArtist.ifBlank { b.artist }
+                    )
+                    SortField.DURATION -> a.durationMs.compareTo(b.durationMs)
+                    SortField.FILE_SIZE -> a.fileSizeBytes.compareTo(b.fileSizeBytes)
+                    SortField.DATE_ADDED -> a.dateAddedSec.compareTo(b.dateAddedSec)
+                    SortField.DATE_MODIFIED -> a.dateModifiedSec.compareTo(b.dateModifiedSec)
+                    SortField.TRACK_NUMBER -> {
+                        val discCmp = a.discNumber.compareTo(b.discNumber)
+                        if (discCmp != 0) discCmp else a.trackNumber.compareTo(b.trackNumber)
+                    }
+                    SortField.DISC_NUMBER -> a.discNumber.compareTo(b.discNumber)
+                    SortField.YEAR -> a.year.compareTo(b.year)
+                    SortField.GENRE -> String.CASE_INSENSITIVE_ORDER.compare(a.genre, b.genre)
+                    SortField.PLAY_COUNT -> a.playCount.compareTo(b.playCount)
+                    SortField.LAST_PLAYED -> a.lastPlayedAt.compareTo(b.lastPlayedAt)
+                    SortField.RATING -> a.rating.compareTo(b.rating)
+                    SortField.BPM -> a.bpm.compareTo(b.bpm)
+                    SortField.BITRATE -> a.bitrateKbps.compareTo(b.bitrateKbps)
+                    SortField.SAMPLE_RATE -> a.sampleRateHz.compareTo(b.sampleRateHz)
+                    SortField.SKIP_COUNT -> a.skipCount.compareTo(b.skipCount)
+                }
+                if (cmp != 0) {
+                    return@Comparator if (spec.direction == SortDirection.ASC) cmp else -cmp
+                }
+            }
+            0
+        }
+        return tracks.sortedWith(comparator)
     }
 
     fun buildLibraryQuery(

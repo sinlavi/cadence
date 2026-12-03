@@ -160,6 +160,7 @@ import androidx.compose.material.minimumInteractiveComponentSize
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
@@ -1308,7 +1309,8 @@ fun CadenceInlineSearchBar(
     onFocusOpenSearch: (() -> Unit)? = null,
     onClose: (() -> Unit)? = null,
     autoFocus: Boolean = false,
-    onSubmit: () -> Unit = {}
+    onSubmit: () -> Unit = {},
+    inputTestTag: String = "inline_search_bar"
 ) {
     val ext = LocalCadenceTheme.current
     val focusManager = LocalFocusManager.current
@@ -1369,7 +1371,7 @@ fun CadenceInlineSearchBar(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("inline_search_bar")
+                            .testTag(inputTestTag)
                     )
                 } else {
                     BasicTextField(
@@ -1389,7 +1391,7 @@ fun CadenceInlineSearchBar(
                             .onFocusChanged { state ->
                                 isFocused = state.isFocused
                             }
-                            .testTag("inline_search_bar")
+                            .testTag(inputTestTag)
                     )
                 }
             }
@@ -1440,7 +1442,13 @@ fun CadenceInlineSearchBar(
 
 data class HostSystemBarInsets(
     val statusBarTop: Dp = 0.dp,
-    val navBarBottom: Dp = 0.dp
+    val navBarBottom: Dp = 0.dp,
+    val imeBottom: Dp = 0.dp,
+    val windowTopPx: Int = 0,
+    val windowBottomPx: Int = 0,
+    val statusBarTopPx: Int = 0,
+    val navBarBottomPx: Int = 0,
+    val imeBottomPx: Int = 0
 )
 
 val LocalHostSystemBarInsets = staticCompositionLocalOf<HostSystemBarInsets?> { null }
@@ -1454,11 +1462,16 @@ internal fun ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme: Boolean) {
             runCatching {
                 WindowCompat.setDecorFitsSystemWindows(win, false)
                 win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                win.setBackgroundDrawableResource(android.R.color.transparent)
+                win.addFlags(
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                )
                 @Suppress("DEPRECATION")
                 win.clearFlags(
                     WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS or
-                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION
+                        WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION or
+                        WindowManager.LayoutParams.FLAG_DIM_BEHIND
                 )
                 @Suppress("DEPRECATION")
                 win.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -1483,16 +1496,51 @@ internal fun ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme: Boolean) {
 internal fun rememberFullScreenDialogSystemInsets(): Pair<Dp, Dp> {
     val density = LocalDensity.current
     val hostInsets = LocalHostSystemBarInsets.current
-    val localStatusTop = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
-    val localNavBottom = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    val localImeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-    val statusTop = maxOf(localStatusTop, hostInsets?.statusBarTop ?: 0.dp)
-    val navBottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || localNavBottom > 0.dp) {
-        maxOf(localNavBottom, hostInsets?.navBarBottom ?: 0.dp)
-    } else {
-        0.dp
+    val dialogView = LocalView.current
+    val decorView = remember(dialogView) {
+        (dialogView.parent as? DialogWindowProvider)?.window?.decorView ?: dialogView.rootView
     }
-    return statusTop to maxOf(navBottom, localImeBottom)
+    var dialogVerticalBounds by remember(decorView) {
+        mutableStateOf<Pair<Int, Int>?>(null)
+    }
+
+    DisposableEffect(decorView) {
+        fun updateBounds() {
+            if (decorView.height > 0 && decorView.isAttachedToWindow) {
+                val loc = IntArray(2)
+                decorView.getLocationOnScreen(loc)
+                val next = loc[1] to (loc[1] + decorView.height)
+                if (dialogVerticalBounds != next) {
+                    dialogVerticalBounds = next
+                }
+            }
+        }
+        updateBounds()
+        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateBounds()
+        }
+        decorView.addOnLayoutChangeListener(listener)
+        onDispose { decorView.removeOnLayoutChangeListener(listener) }
+    }
+
+    val localStatusTopPx = WindowInsets.statusBars.getTop(density)
+    val localNavBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val localImeBottomPx = WindowInsets.ime.getBottom(density)
+
+    val bounds = dialogVerticalBounds
+    val statusTopPx = if (hostInsets != null && bounds != null && hostInsets.windowBottomPx > hostInsets.windowTopPx) {
+        ((hostInsets.windowTopPx + hostInsets.statusBarTopPx) - bounds.first).coerceAtLeast(localStatusTopPx)
+    } else {
+        maxOf(localStatusTopPx, hostInsets?.statusBarTopPx ?: 0)
+    }
+    val bottomPaddingPx = if (hostInsets != null && bounds != null && hostInsets.windowBottomPx > hostInsets.windowTopPx) {
+        val occlusionPx = maxOf(hostInsets.navBarBottomPx, hostInsets.imeBottomPx, localImeBottomPx)
+        val safeHostBottomPx = hostInsets.windowBottomPx - occlusionPx
+        maxOf(localNavBottomPx, localImeBottomPx, (bounds.second - safeHostBottomPx).coerceAtLeast(0))
+    } else {
+        maxOf(localNavBottomPx, localImeBottomPx)
+    }
+    return with(density) { statusTopPx.toDp() to bottomPaddingPx.toDp() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -3946,8 +3994,8 @@ fun CreatePlaylistDialog(
                             .padding(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
-                                top = CadenceSpacing.md,
-                                bottom = CadenceSpacing.md + bottomInset
+                                top = CadenceSpacing.sm,
+                                bottom = if (bottomInset > 0.dp) bottomInset + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
@@ -3978,379 +4026,6 @@ fun CreatePlaylistDialog(
                             SingleLineButtonLabel(
                                 if (selectedTrackIds.isEmpty()) "CREATE PLAYLIST" else "CREATE (${selectedTrackIds.size})"
                             )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PlaylistTrackPickerDialog(
-    playlistName: String,
-    allTracks: List<TrackEntity> = emptyList(),
-    queueTracks: List<TrackEntity> = emptyList(),
-    initialSelectedTrackIds: List<Long> = emptyList(),
-    onConfirm: (List<Long>) -> Unit,
-    onSkip: () -> Unit
-) {
-    val ext = LocalCadenceTheme.current
-    val accent = MaterialTheme.colors.primary
-    val focusManager = LocalFocusManager.current
-
-    var trackQuery by rememberSaveable(playlistName) { mutableStateOf("") }
-    var trackFilterMode by rememberSaveable(playlistName) { mutableIntStateOf(0) } // 0 = All, 1 = Selected, 2 = Favorites, 3 = Queue
-    var selectedTrackIds by rememberSaveable(
-        playlistName,
-        initialSelectedTrackIds,
-        stateSaver = listSaver(
-            save = { ArrayList(it) },
-            restore = { it.toList() }
-        )
-    ) { mutableStateOf(initialSelectedTrackIds.distinct()) }
-
-    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
-    val selectedIdSet = remember(selectedTrackIds) { selectedTrackIds.toSet() }
-    val selectedTracks = remember(tracksById, selectedTrackIds) {
-        selectedTrackIds.mapNotNull { tracksById[it] }
-    }
-    val favoriteTracks = remember(allTracks) { allTracks.filter { it.isFavorite } }
-    val baseTrackPool = remember(allTracks, selectedTracks, favoriteTracks, queueTracks, trackFilterMode) {
-        when (trackFilterMode) {
-            1 -> selectedTracks
-            2 -> favoriteTracks
-            3 -> queueTracks
-            else -> allTracks
-        }
-    }
-    val filteredTracks = remember(baseTrackPool, trackQuery) {
-        val q = TextNormalizer.normalizeForSearch(trackQuery.trim())
-        if (q.isBlank()) baseTrackPool else baseTrackPool.filter { tr ->
-            TextNormalizer.normalizeForSearch("${tr.title} ${tr.artist} ${tr.album}").contains(q)
-        }
-    }
-
-    val hasPreselected = initialSelectedTrackIds.isNotEmpty()
-    val canConfirm = selectedTrackIds.isNotEmpty() || (hasPreselected && selectedTrackIds != initialSelectedTrackIds.distinct())
-    val confirmLabel = when {
-        selectedTrackIds.isEmpty() && hasPreselected -> "CLEAR TRACKS"
-        selectedTrackIds.isEmpty() -> "ADD TRACKS"
-        hasPreselected -> "SAVE (${selectedTrackIds.size})"
-        else -> "ADD (${selectedTrackIds.size})"
-    }
-
-    fun submitSelection() {
-        if (canConfirm) {
-            focusManager.clearFocus()
-            onConfirm(selectedTrackIds)
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onSkip,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = false
-        )
-    ) {
-        ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
-        BackHandler { onSkip() }
-
-        Surface(
-            color = MaterialTheme.colors.background,
-            elevation = 0.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("playlist_track_picker_screen")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = statusTopInset)
-            ) {
-                CadenceAdaptiveTopBar(
-                    elevation = 0.dp,
-                    title = {
-                        Column {
-                            Text(
-                                text = "Add Tracks",
-                                style = MaterialTheme.typography.h6,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "To \"$playlistName\" • ${selectedTrackIds.size} selected",
-                                style = MaterialTheme.typography.caption.tabular(),
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = onSkip,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("playlist_track_picker_close_btn")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Skip Track Picker")
-                        }
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                onSkip()
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("playlist_track_picker_top_skip_btn")
-                        ) {
-                            SingleLineButtonLabel("SKIP", color = ext.subtleText)
-                        }
-                    }
-                )
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colors.surface)
-                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                    ) {
-                        OutlinedTextField(
-                            value = trackQuery,
-                            onValueChange = { trackQuery = it },
-                            placeholder = {
-                                Text(
-                                    "Search songs, artists, albums...",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (trackQuery.isNotEmpty()) {
-                                    IconButton(onClick = { trackQuery = "" }) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = "Clear search",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("playlist_track_picker_search")
-                        )
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CadenceFilterChip(
-                                selected = trackFilterMode == 0,
-                                onClick = { trackFilterMode = 0 },
-                                label = "All (${allTracks.size})"
-                            )
-                            CadenceFilterChip(
-                                selected = trackFilterMode == 1,
-                                onClick = { trackFilterMode = 1 },
-                                label = "Selected (${selectedTrackIds.size})"
-                            )
-                            if (favoriteTracks.isNotEmpty()) {
-                                CadenceFilterChip(
-                                    selected = trackFilterMode == 2,
-                                    onClick = { trackFilterMode = 2 },
-                                    label = "Favorites (${favoriteTracks.size})"
-                                )
-                            }
-                            if (queueTracks.isNotEmpty()) {
-                                CadenceFilterChip(
-                                    selected = trackFilterMode == 3,
-                                    onClick = { trackFilterMode = 3 },
-                                    label = "Queue (${queueTracks.size})"
-                                )
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            if (filteredTracks.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        selectedTrackIds = (selectedTrackIds + filteredTracks.take(100).map { it.id }).distinct()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    SingleLineButtonLabel("ADD SHOWN")
-                                }
-                            }
-                            if (selectedTrackIds.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { selectedTrackIds = emptyList() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
-                                }
-                            }
-                        }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-                    if (filteredTracks.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(CadenceSpacing.xl),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = when {
-                                    trackQuery.isNotBlank() -> "No songs match \"$trackQuery\"."
-                                    trackFilterMode == 1 -> "No songs selected yet."
-                                    allTracks.isEmpty() -> "No songs found in your library yet."
-                                    else -> "No songs available in this filter."
-                                },
-                                style = MaterialTheme.typography.body2,
-                                color = ext.subtleText,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
-                        ) {
-                            items(filteredTracks, key = { "post_pl_pick_${it.id}" }) { track ->
-                                val isChecked = track.id in selectedIdSet
-                                Surface(
-                                    color = if (isChecked) ext.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colors.surface,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .minimumInteractiveComponentSize()
-                                                .clickable {
-                                                    selectedTrackIds = if (isChecked) {
-                                                        selectedTrackIds - track.id
-                                                    } else {
-                                                        selectedTrackIds + track.id
-                                                    }
-                                                }
-                                                .padding(horizontal = CadenceSpacing.lg, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            TrackArtwork(
-                                                artworkUri = track.artworkUri,
-                                                contentUri = track.contentUri,
-                                                contentDescription = track.title,
-                                                cornerRadius = CadenceRadius.xs,
-                                                modifier = Modifier.size(42.dp)
-                                            )
-                                            Spacer(Modifier.width(CadenceSpacing.md))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = cleanUiTag(track.title),
-                                                    style = MaterialTheme.typography.subtitle2,
-                                                    color = if (isChecked) accent else MaterialTheme.colors.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${cleanUiTag(track.artist)} • ${TextNormalizer.formatDuration(track.durationMs)}",
-                                                    style = MaterialTheme.typography.caption.tabular(),
-                                                    color = ext.subtleText,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Spacer(Modifier.width(CadenceSpacing.sm))
-                                            Checkbox(
-                                                checked = isChecked,
-                                                onCheckedChange = { checked ->
-                                                    selectedTrackIds = if (checked) {
-                                                        if (track.id in selectedIdSet) selectedTrackIds else selectedTrackIds + track.id
-                                                    } else {
-                                                        selectedTrackIds - track.id
-                                                    }
-                                                }
-                                            )
-                                        }
-                                        Divider(
-                                            color = ext.dividerColor,
-                                            thickness = 0.6.dp,
-                                            modifier = Modifier.padding(start = 70.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = CadenceSpacing.lg,
-                                end = CadenceSpacing.lg,
-                                top = CadenceSpacing.md,
-                                bottom = CadenceSpacing.md + bottomInset
-                            ),
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                onSkip()
-                            },
-                            shape = RoundedCornerShape(CadenceRadius.sm),
-                            border = BorderStroke(1.dp, ext.subtleBorder),
-                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                .testTag("playlist_track_picker_skip_btn")
-                        ) {
-                            SingleLineButtonLabel("SKIP")
-                        }
-                        Button(
-                            onClick = ::submitSelection,
-                            enabled = canConfirm,
-                            shape = RoundedCornerShape(CadenceRadius.sm),
-                            elevation = cadenceButtonElevation(),
-                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                            modifier = Modifier
-                                .weight(1.4f)
-                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                .testTag("playlist_track_picker_add_btn")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel(confirmLabel)
                         }
                     }
                 }

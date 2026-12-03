@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
+import androidx.compose.material.Checkbox
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -79,9 +80,12 @@ import com.example.core.model.SmartRuleGroup
 import com.example.core.model.SmartSortSpec
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
+import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
@@ -92,10 +96,14 @@ import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
+import com.example.ui.components.cleanUiTag
+import com.example.ui.components.rememberFullScreenDialogSystemInsets
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
+import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import java.util.UUID
@@ -342,7 +350,8 @@ fun SmartSearchScreen(
     onBack: () -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onOpenArtist: (String) -> Unit,
-    onOpenAlbum: (String, String) -> Unit
+    onOpenAlbum: (String, String) -> Unit,
+    onAddToPlaylist: (List<Long>) -> Unit = {}
 ) {
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -389,17 +398,26 @@ fun SmartSearchScreen(
     }
 
     if (showAllResultsDialog) {
+        var selectedResultIds by remember(results) { mutableStateOf<Set<Long>>(emptySet()) }
+        val activeSelectedTracks = remember(results, selectedResultIds) {
+            if (selectedResultIds.isEmpty()) results else results.filter { it.id in selectedResultIds }
+        }
+        val allSelected = results.isNotEmpty() && selectedResultIds.size == results.size
         Dialog(
             onDismissRequest = { showAllResultsDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
+            ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
+            val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
             BackHandler { showAllResultsDialog = false }
             Surface(
                 color = MaterialTheme.colors.background,
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .padding(top = statusTopInset)
                     .testTag("smart_search_results_dialog")
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -412,12 +430,25 @@ fun SmartSearchScreen(
                             scope.launch { resultsListState.scrollToItem(0) }
                         },
                         title = {
-                            Text(
-                                text = "Matching Tracks (${results.size})",
-                                style = MaterialTheme.typography.h6.tabular(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column {
+                                Text(
+                                    text = "Matching Tracks (${results.size})",
+                                    style = MaterialTheme.typography.h6.tabular(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (selectedResultIds.isEmpty()) {
+                                        "Tap tracks to select"
+                                    } else {
+                                        "${selectedResultIds.size} selected"
+                                    },
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         },
                         navigationIcon = {
                             IconButton(
@@ -431,23 +462,16 @@ fun SmartSearchScreen(
                             if (results.isNotEmpty()) {
                                 TextButton(
                                     onClick = {
-                                        viewModel.container.playerConnection.addPlayNext(results)
-                                        viewModel.showMessage("Queued ${results.size} track(s) next.")
-                                    }
+                                        selectedResultIds = if (allSelected) emptySet() else results.map { it.id }.toSet()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("smart_search_select_all_btn")
                                 ) {
-                                    SingleLineButtonLabel("QUEUE NEXT", style = MaterialTheme.typography.caption)
-                                }
-                                IconButton(
-                                    onClick = { viewModel.container.playerConnection.playTracks(results.shuffled(), 0, shuffle = true) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(AppIcons.Shuffle, contentDescription = "Shuffle Matches")
-                                }
-                                IconButton(
-                                    onClick = { viewModel.container.playerConnection.playTracks(results, 0) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play All Matches")
+                                    SingleLineButtonLabel(
+                                        text = if (allSelected) "CLEAR" else "SELECT ALL",
+                                        style = MaterialTheme.typography.caption
+                                    )
                                 }
                             }
                         }
@@ -462,33 +486,173 @@ fun SmartSearchScreen(
                     } else {
                         LazyColumn(
                             state = resultsListState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = CadenceSpacing.md)
                         ) {
                             itemsIndexed(
                                 results,
                                 key = { _, tr -> "ss_dlg_tr_${tr.id}" },
                                 contentType = { _, _ -> "track" }
                             ) { idx, track ->
-                                TrackListItem(
-                                    track = track,
-                                    isPlayingCurrent = currentTrackId == track.id,
-                                    onClick = { viewModel.container.playerConnection.playTracks(results, idx) },
-                                    onLongClick = { onTrackMore(track) },
-                                    onMoreClick = { onTrackMore(track) },
-                                    onToggleFavorite = { viewModel.toggleFavorite(track) },
-                                    onArtistClick = onOpenArtist,
-                                    onAlbumClick = onOpenAlbum,
-                                    onSwipePlayNext = {
-                                        viewModel.container.playerConnection.addPlayNext(listOf(track))
-                                        viewModel.showMessage("Queued \"${track.title}\" next.")
+                                val isChecked = track.id in selectedResultIds
+                                val isCurrent = currentTrackId == track.id
+                                Surface(
+                                    color = if (isChecked) ext.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colors.surface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clickable {
+                                                    selectedResultIds = if (isChecked) {
+                                                        selectedResultIds - track.id
+                                                    } else {
+                                                        selectedResultIds + track.id
+                                                    }
+                                                }
+                                                .padding(start = hPad, end = CadenceSpacing.xs, top = 8.dp, bottom = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = isChecked,
+                                                onCheckedChange = { checked ->
+                                                    selectedResultIds = if (checked) {
+                                                        selectedResultIds + track.id
+                                                    } else {
+                                                        selectedResultIds - track.id
+                                                    }
+                                                }
+                                            )
+                                            Spacer(Modifier.width(CadenceSpacing.xs))
+                                            TrackArtwork(
+                                                artworkUri = track.artworkUri,
+                                                contentUri = track.contentUri,
+                                                contentDescription = track.title,
+                                                cornerRadius = CadenceRadius.xs,
+                                                modifier = Modifier.size(44.dp)
+                                            )
+                                            Spacer(Modifier.width(CadenceSpacing.md))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = cleanUiTag(track.title),
+                                                    style = MaterialTheme.typography.subtitle2,
+                                                    fontWeight = if (isChecked || isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = when {
+                                                        isCurrent -> MaterialTheme.colors.primary
+                                                        isChecked -> MaterialTheme.colors.primary
+                                                        else -> MaterialTheme.colors.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${cleanUiTag(track.artist)} • ${cleanUiTag(track.album)} • ${TextNormalizer.formatDuration(track.durationMs)}",
+                                                    style = MaterialTheme.typography.caption.tabular(),
+                                                    color = ext.subtleText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { viewModel.container.playerConnection.playTracks(results, idx) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.PlayArrow,
+                                                    contentDescription = "Play ${track.title}",
+                                                    tint = MaterialTheme.colors.primary
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onTrackMore(track) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.MoreVert,
+                                                    contentDescription = "More options for ${track.title}",
+                                                    tint = ext.subtleText
+                                                )
+                                            }
+                                        }
+                                        if (idx < results.lastIndex) {
+                                            Divider(
+                                                color = ext.dividerColor,
+                                                thickness = 0.6.dp,
+                                                modifier = Modifier.padding(start = 72.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = hPad,
+                                        end = hPad,
+                                        top = CadenceSpacing.sm,
+                                        bottom = if (bottomInset > 0.dp) bottomInset + CadenceSpacing.sm else CadenceSpacing.md
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onAddToPlaylist(activeSelectedTracks.map { it.id })
                                     },
-                                    onSwipeAddToQueue = {
-                                        viewModel.container.playerConnection.addToEnd(listOf(track))
-                                        viewModel.showMessage("Added \"${track.title}\" to queue.")
+                                    enabled = activeSelectedTracks.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("smart_search_add_to_playlist_btn")
+                                ) {
+                                    SingleLineButtonLabel("+ PLAYLIST", style = MaterialTheme.typography.caption)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.container.playerConnection.addPlayNext(activeSelectedTracks)
+                                        viewModel.showMessage("Queued ${activeSelectedTracks.size} track(s) next.")
                                     },
-                                    showDivider = idx < results.lastIndex
-                                )
+                                    enabled = activeSelectedTracks.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    SingleLineButtonLabel("QUEUE", style = MaterialTheme.typography.caption)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.container.playerConnection.playTracks(activeSelectedTracks.shuffled(), 0, shuffle = true)
+                                    },
+                                    enabled = activeSelectedTracks.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    SingleLineButtonLabel("SHUFFLE", style = MaterialTheme.typography.caption)
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.container.playerConnection.playTracks(activeSelectedTracks, 0)
+                                    },
+                                    enabled = activeSelectedTracks.isNotEmpty(),
+                                    elevation = cadenceButtonElevation(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("smart_search_play_selected_btn")
+                                ) {
+                                    SingleLineButtonLabel(
+                                        text = if (selectedResultIds.isEmpty()) "PLAY ALL" else "PLAY (${selectedResultIds.size})",
+                                        style = MaterialTheme.typography.caption
+                                    )
+                                }
                             }
                         }
                     }
@@ -634,11 +798,11 @@ fun SmartSearchScreen(
                     enabled = results.isNotEmpty(),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(1.2f)
                         .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
                         .testTag("smart_search_view_matches")
                 ) {
-                    SingleLineButtonLabel("VIEW (${results.size})")
+                    SingleLineButtonLabel("RESULTS (${results.size})")
                 }
                 OutlinedButton(
                     onClick = {

@@ -1022,8 +1022,8 @@ fun SmartRuleEditorScreen(
                             .padding(
                                 start = hPad,
                                 end = hPad,
-                                top = CadenceSpacing.md,
-                                bottom = CadenceSpacing.md + bottomInset
+                                top = CadenceSpacing.sm,
+                                bottom = if (bottomInset > 0.dp) bottomInset + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {

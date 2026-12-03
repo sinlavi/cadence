@@ -1708,4 +1708,42 @@ class SmartKaraokeTest {
         composeRule.onNodeWithTag("playlist_track_picker_skip_btn").performClick()
         assertEquals(1, skippedCount)
     }
+
+    @Test
+    fun `track picker search fab applies filter fields and shows selectable results list`() {
+        val tracks = listOf(
+            TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", durationMs = 240_000L, isFavorite = true),
+            TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "LP", durationMs = 190_000L, isFavorite = false)
+        )
+        var confirmedIds: List<Long>? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                PlaylistTrackPickerDialog(
+                    playlistName = "Favs",
+                    allTracks = tracks,
+                    onConfirm = { ids -> confirmedIds = ids },
+                    onSkip = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_smart_filter_fab").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("picker_smart_search_editor").assertIsDisplayed()
+        composeRule.onNodeWithText("Favorites").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("picker_smart_search_apply_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("playlist_track_picker_smart_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Starlight").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("playlist_track_picker_add_btn").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(10L), confirmedIds)
+    }
 }
