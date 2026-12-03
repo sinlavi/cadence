@@ -267,6 +267,7 @@ enum class NavDestinationKey(val label: String) {
     SMART_VIEWS("Smart Views"),
     TOOLS("Tools"),
     LIBRARY("Library"),
+    STREAM("Stream"),
     SEARCH("Search"),
     SETTINGS("Settings")
 }
@@ -295,10 +296,11 @@ object NavBarLayoutPresets {
         id = "main",
         label = "Main",
         badge = "Default",
-        description = "Home, Library, Search & Settings",
+        description = "Home, Library, Stream, Search & Settings",
         visibleTabs = listOf(
             NavDestinationKey.HOME,
             NavDestinationKey.LIBRARY,
+            NavDestinationKey.STREAM,
             NavDestinationKey.SEARCH,
             NavDestinationKey.SETTINGS
         )
@@ -1014,4 +1016,20 @@ enum class SearchFabAction(val label: String, val description: String) {
     CLEAR_SEARCH("Clear Search Query", "Reset the active search query text"),
     HIDDEN("Hidden", "Hide the search filter floating button")
 }
+
+@Serializable
+enum class PodcastDownloadScheduleMode(val label: String, val description: String) {
+    OFF("Manual Only", "Download only when requested manually"),
+    ON_FEED_SYNC("When New Episodes Sync", "Automatically queue and fetch new episodes when feeds refresh"),
+    EVERY_6_HOURS("Every 6 Hours", "Periodically download queued & new episodes every 6 hours"),
+    EVERY_12_HOURS("Every 12 Hours", "Periodically download queued & new episodes every 12 hours"),
+    DAILY_TIME("Daily at Specific Time", "Download queued & new episodes once a day at your chosen time")
+}
+
+@Serializable
+data class PodcastChapter(
+    val startMs: Long,
+    val title: String,
+    val url: String? = null
+)
 

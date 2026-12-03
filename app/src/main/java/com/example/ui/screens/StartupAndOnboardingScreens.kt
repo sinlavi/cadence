@@ -363,25 +363,6 @@ fun FirstTimeSetupScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (step < totalSteps - 1 && batteryStepSatisfied) {
-                            TextButton(
-                                onClick = {
-                                    focusManager.clearFocus(force = true)
-                                    viewModel.completeFirstTimeSetup(
-                                        scanOnlyUserFolders = scanOnlyUserFolders,
-                                        startScanNow = storageStatus.canScanLibrary
-                                    )
-                                    onFinishSetup()
-                                },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("setup_skip_button")
-                            ) {
-                                SingleLineButtonLabel(
-                                    text = "SKIP",
-                                    color = ext.subtleText
-                                )
-                            }
-                        }
                     }
                     Spacer(Modifier.height(CadenceSpacing.xs))
                     LinearProgressIndicator(

@@ -98,6 +98,7 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
 import com.example.data.preferences.ScreenSortPreference
+import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtistCardGridItem
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -172,6 +173,12 @@ fun LibraryScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val noTracksIndexed = (libraryStats?.totalTracks ?: 0) == 0
+    val likedEpisodes by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
+    val subscribedPodcasts by viewModel.streamController.subscribedPodcasts.collectAsStateWithLifecycle()
+    val streamDownloadProgress by viewModel.streamController.downloadProgress.collectAsStateWithLifecycle()
+    val podcastTitleByFeed = remember(subscribedPodcasts) {
+        subscribedPodcasts.associate { it.feedUrl to it.title }
+    }
 
     val tabs = remember(settings.libraryTabOrder, settings.hiddenLibraryTabs) {
         settings.libraryTabOrder
@@ -778,6 +785,26 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = listFabBottomPad)
                                 ) {
+                                    if (likedEpisodes.isNotEmpty() && normFilter.isBlank()) {
+                                        item(key = "songs_liked_episodes_banner") {
+                                            CollectionListRow(
+                                                title = "Liked Podcast Episodes",
+                                                subtitle = "Tap to view inside Favorites collection",
+                                                trailingMeta = "${likedEpisodes.size} ep.",
+                                                leadingIcon = AppIcons.Podcasts,
+                                                onClick = {
+                                                    activeSmartView = SmartViewCategory.FAVORITES
+                                                    onTabSelected(LibraryTabKey.COLLECTIONS)
+                                                    onOpenSmartView(SmartViewCategory.FAVORITES)
+                                                },
+                                                onMoreClick = {
+                                                    activeSmartView = SmartViewCategory.FAVORITES
+                                                    onTabSelected(LibraryTabKey.COLLECTIONS)
+                                                    onOpenSmartView(SmartViewCategory.FAVORITES)
+                                                }
+                                            )
+                                        }
+                                    }
                                     itemsIndexed(filteredSongs, key = { _, t -> "lib_song_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(
@@ -1420,13 +1447,23 @@ fun LibraryScreen(
                                         SmartViewCategory.SUSPICIOUS_DURATION -> AppIcons.Build
                                     }
                                     val catTracks = smartViewResultsMap[cat].orEmpty()
+                                    val totalItemsInCat = if (cat == SmartViewCategory.FAVORITES) {
+                                        catTracks.size + likedEpisodes.size
+                                    } else {
+                                        catTracks.size
+                                    }
+                                    val countMeta = if (cat == SmartViewCategory.FAVORITES && likedEpisodes.isNotEmpty()) {
+                                        "${catTracks.size} tracks • ${likedEpisodes.size} ep."
+                                    } else {
+                                        "$totalItemsInCat tracks"
+                                    }
                                     var smartMenuOpen by remember(cat.name) { mutableStateOf(false) }
 
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         CollectionListRow(
                                             title = cat.label,
                                             subtitle = cat.description,
-                                            trailingMeta = "${catTracks.size} tracks",
+                                            trailingMeta = countMeta,
                                             leadingIcon = icon,
                                             onClick = {
                                                 activeSmartView = cat
@@ -1521,6 +1558,15 @@ fun LibraryScreen(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
+                            val showFavEpisodes = activeSmartView == SmartViewCategory.FAVORITES && likedEpisodes.isNotEmpty()
+                            val filteredLikedEpisodes = remember(likedEpisodes, normFilter, showFavEpisodes) {
+                                if (!showFavEpisodes) emptyList()
+                                else if (normFilter.isBlank()) likedEpisodes
+                                else likedEpisodes.filter { ep ->
+                                    val show = podcastTitleByFeed[ep.feedUrl].orEmpty()
+                                    TextNormalizer.normalizeForSearch("${ep.title} $show").contains(normFilter)
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1532,7 +1578,12 @@ fun LibraryScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(activeSmartView!!.label, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${filteredSmartViewTracks.size} tracks", style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText)
+                                    val subtitleText = if (filteredLikedEpisodes.isNotEmpty()) {
+                                        "${filteredSmartViewTracks.size} tracks • ${filteredLikedEpisodes.size} liked episode(s)"
+                                    } else {
+                                        "${filteredSmartViewTracks.size} tracks"
+                                    }
+                                    Text(subtitleText, style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText)
                                 }
                                 if (filteredSmartViewTracks.isNotEmpty()) {
                                     IconButton(onClick = { viewModel.container.playerConnection.playTracks(filteredSmartViewTracks, 0) }) {
@@ -1544,7 +1595,7 @@ fun LibraryScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor)
-                            if (filteredSmartViewTracks.isEmpty()) {
+                            if (filteredSmartViewTracks.isEmpty() && filteredLikedEpisodes.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Tracks",
                                     subtitle = "No tracks currently belong to ${activeSmartView!!.label}.",
@@ -1557,6 +1608,40 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = listFabBottomPad)
                                 ) {
+                                    if (filteredLikedEpisodes.isNotEmpty()) {
+                                        item(key = "sv_liked_ep_hdr") {
+                                            StreamSectionHeader(
+                                                title = "Liked Podcast Episodes (${filteredLikedEpisodes.size})",
+                                                hPad = hPad
+                                            )
+                                        }
+                                        items(filteredLikedEpisodes, key = { "sv_ep_${it.episodeKey}" }) { ep ->
+                                            val showTitle = podcastTitleByFeed[ep.feedUrl].orEmpty()
+                                            val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
+                                            PodcastEpisodeRow(
+                                                episode = ep,
+                                                podcastTitle = showTitle,
+                                                isPlayingCurrent = playback.currentTrack?.id == tid,
+                                                downloadProgress = streamDownloadProgress[ep.episodeKey],
+                                                onPlay = { viewModel.streamController.playEpisode(ep, null, filteredLikedEpisodes) },
+                                                onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
+                                                onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
+                                                onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
+                                                onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
+                                                onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
+                                                onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
+                                                onShowNotes = { viewModel.streamController.playEpisode(ep, null, filteredLikedEpisodes) }
+                                            )
+                                        }
+                                    }
+                                    if (filteredLikedEpisodes.isNotEmpty() && filteredSmartViewTracks.isNotEmpty()) {
+                                        item(key = "sv_tracks_hdr") {
+                                            StreamSectionHeader(
+                                                title = "Favorite Tracks (${filteredSmartViewTracks.size})",
+                                                hPad = hPad
+                                            )
+                                        }
+                                    }
                                     itemsIndexed(filteredSmartViewTracks, key = { _, t -> "sv_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(

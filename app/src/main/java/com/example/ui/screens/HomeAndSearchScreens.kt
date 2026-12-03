@@ -117,7 +117,12 @@ import com.example.data.db.ArtistSummary
 import com.example.data.db.FolderSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
+import com.example.data.db.PodcastEntity
+import com.example.data.db.PodcastEpisodeEntity
+import com.example.data.db.RadioStationEntity
+import com.example.data.db.StreamHistoryEntity
 import com.example.data.db.TrackEntity
+import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -199,7 +204,9 @@ fun HomeScreen(
     onTrackMore: (TrackEntity) -> Unit,
     onAlbumMore: (AlbumSummary) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
-    onCollectionMore: (CollectionSheetTarget) -> Unit
+    onCollectionMore: (CollectionSheetTarget) -> Unit,
+    onOpenPodcastDetail: (String) -> Unit = {},
+    onOpenStream: () -> Unit = {}
 ) {
     val shelves by viewModel.homeShelves.collectAsStateWithLifecycle()
     val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
@@ -232,6 +239,18 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
+    val homeFollowedPodcasts by viewModel.streamController.subscribedPodcasts.collectAsStateWithLifecycle()
+    val homeRadioStations by viewModel.streamController.savedRadioStations.collectAsStateWithLifecycle()
+    val homeLikedEpisodes by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
+    val homeDownloadedEpisodes by viewModel.streamController.downloadedEpisodes.collectAsStateWithLifecycle()
+    val homeDownloadedStreams by viewModel.streamController.downloadedStreams.collectAsStateWithLifecycle()
+    val homeDownloadProgress by viewModel.streamController.downloadProgress.collectAsStateWithLifecycle()
+    val homePodcastTitleByFeed = remember(homeFollowedPodcasts) {
+        homeFollowedPodcasts.associate { it.feedUrl to it.title }
+    }
+    val homeFavoriteRadios = remember(homeRadioStations) {
+        homeRadioStations.filter { it.isFavorite }
+    }
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -1484,6 +1503,155 @@ fun HomeScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (settings.homeShowStreamShelves && layoutMode != HomeLayoutMode.MINIMAL) {
+                    if (homeFollowedPodcasts.isNotEmpty()) {
+                        item(key = "home_followed_podcasts") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = CadenceSpacing.md)
+                                    .testTag("home_followed_podcasts_shelf")
+                            ) {
+                                CadenceSectionHeader(
+                                    title = "Followed Podcasts (${homeFollowedPodcasts.size})",
+                                    hPad = hPad,
+                                    actionText = "Stream Hub",
+                                    onAction = onOpenStream
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = hPad),
+                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                ) {
+                                    items(homeFollowedPodcasts, key = { "hf_pod_${it.feedUrl}" }) { pod ->
+                                        StreamPodcastShelfCard(
+                                            podcast = pod,
+                                            onClick = { onOpenPodcastDetail(pod.feedUrl) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (homeFavoriteRadios.isNotEmpty()) {
+                        item(key = "home_favorite_radios") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = CadenceSpacing.md)
+                                    .testTag("home_favorite_radios_shelf")
+                            ) {
+                                CadenceSectionHeader(
+                                    title = "Favorite Radio Stations (${homeFavoriteRadios.size})",
+                                    hPad = hPad,
+                                    actionText = "Radio",
+                                    onAction = onOpenStream
+                                )
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = hPad),
+                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                ) {
+                                    items(homeFavoriteRadios, key = { "hf_rad_${it.stationKey}" }) { station ->
+                                        val tid = StreamRepository.transientTrackIdForKey(station.stationKey)
+                                        StreamRadioShelfCard(
+                                            station = station,
+                                            isPlaying = playback.currentTrack?.id == tid,
+                                            onPlay = { viewModel.streamController.playRadioStation(station) },
+                                            onToggleFavorite = { viewModel.streamController.toggleRadioFavorite(station) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (homeLikedEpisodes.isNotEmpty()) {
+                        item(key = "home_liked_episodes") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = CadenceSpacing.md)
+                                    .testTag("home_liked_episodes_shelf")
+                            ) {
+                                CadenceSectionHeader(
+                                    title = "Liked Podcast Episodes (${homeLikedEpisodes.size})",
+                                    hPad = hPad,
+                                    actionText = "Stream Hub",
+                                    onAction = onOpenStream
+                                )
+                                homeLikedEpisodes.take(6).forEach { ep ->
+                                    val showTitle = homePodcastTitleByFeed[ep.feedUrl].orEmpty()
+                                    val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
+                                    PodcastEpisodeRow(
+                                        episode = ep,
+                                        podcastTitle = showTitle,
+                                        isPlayingCurrent = playback.currentTrack?.id == tid,
+                                        downloadProgress = homeDownloadProgress[ep.episodeKey],
+                                        onPlay = { viewModel.streamController.playEpisode(ep, null, homeLikedEpisodes) },
+                                        onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
+                                        onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
+                                        onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
+                                        onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
+                                        onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
+                                        onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
+                                        onShowNotes = { onOpenPodcastDetail(ep.feedUrl) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (homeDownloadedEpisodes.isNotEmpty() || homeDownloadedStreams.isNotEmpty()) {
+                        item(key = "home_offline_streams") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = CadenceSpacing.md)
+                                    .testTag("home_offline_streams_shelf")
+                            ) {
+                                CadenceSectionHeader(
+                                    title = "Offline Podcasts & Streams (${homeDownloadedEpisodes.size + homeDownloadedStreams.size})",
+                                    hPad = hPad,
+                                    actionText = "Offline",
+                                    onAction = onOpenStream
+                                )
+                                homeDownloadedEpisodes.take(5).forEach { ep ->
+                                    val showTitle = homePodcastTitleByFeed[ep.feedUrl].orEmpty()
+                                    val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
+                                    PodcastEpisodeRow(
+                                        episode = ep,
+                                        podcastTitle = showTitle,
+                                        isPlayingCurrent = playback.currentTrack?.id == tid,
+                                        downloadProgress = homeDownloadProgress[ep.episodeKey],
+                                        onPlay = { viewModel.streamController.playEpisode(ep, null, homeDownloadedEpisodes) },
+                                        onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
+                                        onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
+                                        onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
+                                        onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
+                                        onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
+                                        onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
+                                        onShowNotes = { onOpenPodcastDetail(ep.feedUrl) }
+                                    )
+                                }
+                                homeDownloadedStreams.take(4).forEach { item ->
+                                    val tid = StreamRepository.transientTrackIdForKey(item.streamUrl)
+                                    StreamHistoryRow(
+                                        item = item,
+                                        isPlayingCurrent = playback.currentTrack?.id == tid,
+                                        downloadProgress = homeDownloadProgress[item.streamUrl],
+                                        onPlay = { viewModel.streamController.playStreamHistoryItem(item) },
+                                        onDownload = { viewModel.streamController.downloadStreamUrl(item.streamUrl, item.title) },
+                                        onCancelDownload = { viewModel.streamController.cancelDownload(item.streamUrl) },
+                                        onDeleteDownload = { viewModel.streamController.deleteStreamDownload(item) },
+                                        onTogglePin = { viewModel.streamController.toggleStreamPinned(item) },
+                                        onDelete = { viewModel.streamController.deleteStreamHistoryItem(item) }
+                                    )
                                 }
                             }
                         }

@@ -724,6 +724,8 @@ class CadenceMediaService : MediaLibraryService() {
                                 }
                             }
                         }
+                    } else if (realDur > 0L && realDur != C.TIME_UNSET) {
+                        lastTrackDurationMs = realDur
                     }
                     if (latestSettings.karaokeEnabled && currentTrackId > 0L) {
                         evaluateAiStemPlaybackGate()
@@ -1533,7 +1535,29 @@ class CadenceMediaService : MediaLibraryService() {
         }
         currentTrackId = trackId
         currentTrackStartedAtMs = System.currentTimeMillis()
-        if (trackId <= 0L) return
+        if (trackId <= 0L) {
+            karaokeAudioProcessor.setWaitingForAiStem(false)
+            val currentItem = if (::player.isInitialized) player.currentMediaItem else null
+            val extras = currentItem?.mediaMetadata?.extras
+            lastTrackDurationMs = 0L
+            currentTrackIsFavorite = extras?.getBoolean("isFavorite", false) ?: false
+            currentTrackArtworkUri = currentItem?.mediaMetadata?.artworkUri?.toString()
+            currentTrackContentUri = currentItem?.localConfiguration?.uri?.toString()
+            val codec = extras?.getString("codec").orEmpty().ifBlank { "STREAM" }
+            val br = extras?.getInt("bitrateKbps", 0) ?: 0
+            currentTrackFormatBadge = if (br > 0) "$codec • ${br}k" else codec
+            currentReplayGainFactor = 1.0f
+            currentPerTrackVolume = 1.0f
+            val settings = latestSettings
+            val effectivePitch = KaraokeAudioProcessor.effectivePlaybackPitch(settings.playbackPitch, settings)
+            if (::player.isInitialized) {
+                player.playbackParameters = PlaybackParameters(settings.playbackSpeed, effectivePitch)
+            }
+            applyEffectiveVolume()
+            applyNotificationCustomization()
+            pushWidgetSnapshot()
+            return
+        }
         serviceScope.launch(Dispatchers.IO) {
             val track = container.database.trackDao().getTrackById(trackId) ?: return@launch
             lastTrackDurationMs = track.durationMs
@@ -2087,6 +2111,7 @@ fun TrackEntity.toMediaItem(overrideUri: Uri? = null): MediaItem {
         putLong("trackId", id)
         putString("codec", codec)
         putInt("bitrateKbps", bitrateKbps)
+        putBoolean("isFavorite", isFavorite)
     }
     return MediaItem.Builder()
         .setMediaId(id.toString())

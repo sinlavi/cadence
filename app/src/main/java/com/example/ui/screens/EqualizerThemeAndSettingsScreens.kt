@@ -131,6 +131,7 @@ import com.example.core.model.NowPlayingStyle
 import com.example.core.model.PerformanceMode
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
+import com.example.core.model.PodcastDownloadScheduleMode
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.SearchFabAction
 import com.example.core.model.ThemeBaseMode
@@ -172,12 +173,16 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.ThemeSwatchColors
+import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.isVocalRemoverSupportedDevice
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -1914,6 +1919,7 @@ private enum class SettingsCategory(
     AUDIO_EQ("Equalizer & Audio DSP", "Hardware Equalizer, Bass Boost, ReplayGain & Balance", "equalizer eq bass boost virtualizer loudness mono stereo balance", AppIcons.Equalizer),
     AUDIO_TOOLS("Tools", "Smart Search, Audio Trimmer, Merger, Deduplicator, Tag Fixer & Lyrics", "tools audio trimmer merger cut join deduplicator duplicate tag fixer batch lyrics duration repair smart search", AppIcons.Build),
     LIBRARY("Library & Scanner", "Audio permissions, exclusions, tags, track numbers & formats", "scanner folder permission exclusion track numbers nomedia hidden formats duration tags urls lrc", AppIcons.FolderOpen),
+    STREAM_PODCASTS("Stream, Podcasts & Radio", "Battery Saver, scheduled Wi-Fi downloads, speed & RSS sync", "stream podcast radio battery saver schedule download wifi time sync speed skip intro silence buffer cellular home shelves", AppIcons.Podcasts),
     LYRICS_PROVIDERS("Lyrics & Online Providers", "LRCLIB, iTunes US, provider priority & API keys", "lyrics lrc lrclib itunes deezer musicbrainz discogs acoustid musixmatch api", AppIcons.Key),
     BACKUP_STORAGE("Backup, Restore & Export", "Full ZIP backup, restore & library CSV export", "backup restore zip csv export import", AppIcons.Backup),
     PRIVACY_DIAGNOSTICS("Insights, Cache & Diagnostics", "Listening charts, decoder inspector & error logs", "stats statistics insights cache history decoder logs", AppIcons.TableChart),
@@ -1961,6 +1967,11 @@ fun SettingsScreen(
     val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
     val playbackErrors by viewModel.playbackErrors.collectAsStateWithLifecycle()
     val demoModeState by viewModel.demoModeUiState.collectAsStateWithLifecycle()
+    val policyStatus by viewModel.streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
+    val queuedAutoDownloads by viewModel.streamController.queuedAutoDownloads.collectAsStateWithLifecycle()
+    val downloadedEpisodes by viewModel.streamController.downloadedEpisodes.collectAsStateWithLifecycle()
+    val downloadedStreams by viewModel.streamController.downloadedStreams.collectAsStateWithLifecycle()
+    val isRefreshingPodcasts by viewModel.streamController.isRefreshingPodcasts.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -1998,6 +2009,8 @@ fun SettingsScreen(
     var defaultPlayerRefreshTick by remember { mutableIntStateOf(0) }
     val codecSupport = remember { AudioFormatSupport.probeDeviceAudioCodecs() }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showDailyScheduleTimeDialog by remember { mutableStateOf(false) }
+    var showClearOfflineConfirm by remember { mutableStateOf(false) }
     val rootListState = rememberLazyListState()
     val detailListState = rememberLazyListState()
 
@@ -2078,6 +2091,9 @@ fun SettingsScreen(
     fun update(block: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
         scope.launch {
             viewModel.container.settingsRepository.updateSettings(block)
+            val updated = viewModel.container.settingsRepository.currentSettings()
+            viewModel.container.streamBackgroundScheduler.syncSchedule(updated)
+            viewModel.streamController.refreshPolicyStatus()
             viewModel.container.playerConnection.notifyServiceSettingsChanged()
         }
     }
@@ -2098,6 +2114,116 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
+    if (showDailyScheduleTimeDialog) {
+        var draftHour by remember(settings.podcastAutoDownloadHour) { mutableIntStateOf(settings.podcastAutoDownloadHour.coerceIn(0, 23)) }
+        var draftMinute by remember(settings.podcastAutoDownloadMinute) { mutableIntStateOf(settings.podcastAutoDownloadMinute.coerceIn(0, 59)) }
+        AlertDialog(
+            onDismissRequest = { showDailyScheduleTimeDialog = false },
+            title = { Text("Daily Auto-Download Time", style = MaterialTheme.typography.h6) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)) {
+                    Text(
+                        "Scheduled episodes and new feed releases will download automatically after this time when Wi-Fi & Battery Saver conditions allow.",
+                        style = MaterialTheme.typography.caption,
+                        color = ext.subtleText
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = ext.elevatedSurface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(CadenceSpacing.md),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconButton(onClick = { draftHour = (draftHour + 1) % 24 }) {
+                                    Icon(AppIcons.ArrowUpward, contentDescription = "Increase hour")
+                                }
+                                Text(
+                                    text = String.format(Locale.US, "%02d", draftHour),
+                                    style = MaterialTheme.typography.h5.tabular(),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(onClick = { draftHour = (draftHour + 23) % 24 }) {
+                                    Icon(AppIcons.ArrowDownward, contentDescription = "Decrease hour")
+                                }
+                            }
+                            Text(":", style = MaterialTheme.typography.h4, fontWeight = FontWeight.Bold)
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconButton(onClick = { draftMinute = (draftMinute + 15) % 60 }) {
+                                    Icon(AppIcons.ArrowUpward, contentDescription = "Increase minute")
+                                }
+                                Text(
+                                    text = String.format(Locale.US, "%02d", draftMinute),
+                                    style = MaterialTheme.typography.h5.tabular(),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(onClick = { draftMinute = (draftMinute + 45) % 60 }) {
+                                    Icon(AppIcons.ArrowDownward, contentDescription = "Decrease minute")
+                                }
+                            }
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(2 to 0, 6 to 0, 8 to 30, 22 to 0).forEach { (h, m) ->
+                            val label = String.format(Locale.US, "%02d:%02d", h, m)
+                            CadenceFilterChip(
+                                selected = draftHour == h && draftMinute == m,
+                                onClick = { draftHour = h; draftMinute = m },
+                                label = label
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    elevation = cadenceButtonElevation(),
+                    onClick = {
+                        update {
+                            it.copy(
+                                podcastAutoDownloadScheduleMode = PodcastDownloadScheduleMode.DAILY_TIME,
+                                podcastAutoDownloadHour = draftHour,
+                                podcastAutoDownloadMinute = draftMinute
+                            )
+                        }
+                        showDailyScheduleTimeDialog = false
+                    }
+                ) { SingleLineButtonLabel("SAVE TIME") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDailyScheduleTimeDialog = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
+    if (showClearOfflineConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearOfflineConfirm = false },
+            title = { Text("Clear Offline Downloads?", style = MaterialTheme.typography.h6) },
+            text = { Text("Deletes all downloaded podcast episodes and saved stream audio files from device storage.") },
+            confirmButton = {
+                Button(
+                    elevation = cadenceButtonElevation(),
+                    onClick = {
+                        viewModel.streamController.clearAllOfflineDownloads()
+                        showClearOfflineConfirm = false
+                    }
+                ) { SingleLineButtonLabel("DELETE ALL") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearOfflineConfirm = false }) { SingleLineButtonLabel("CANCEL") }
             }
         )
     }
@@ -2197,6 +2323,12 @@ fun SettingsScreen(
                                     } else {
                                         "${stats?.totalTracks ?: 0} tracks • All device audio"
                                     }
+                                }
+                                SettingsCategory.STREAM_PODCASTS -> buildString {
+                                    append(if (settings.streamBatterySaverEnabled) "Battery Saver On (${settings.streamBatterySaverThresholdPct}%)" else "Battery Saver Off")
+                                    append(" • ")
+                                    append(settings.podcastAutoDownloadScheduleMode.label)
+                                    if (settings.podcastDownloadWifiOnly) append(" • Wi-Fi Only")
                                 }
                                 SettingsCategory.LYRICS_PROVIDERS -> if (settings.networkLookupsEnabled) "Online allowed • ${settings.lyricsStorageMode.label}" else "Strictly Offline"
                                 SettingsCategory.BACKUP_STORAGE -> "ZIP archive & CSV metadata export"
@@ -4401,6 +4533,390 @@ fun SettingsScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+                    }
+
+                    SettingsCategory.STREAM_PODCASTS -> {
+                        item {
+                            LaunchedEffect(Unit) {
+                                viewModel.streamController.refreshPolicyStatus()
+                            }
+                            val offlineBytes = remember(downloadedEpisodes, downloadedStreams) {
+                                viewModel.streamController.totalOfflineBytes(downloadedEpisodes, downloadedStreams)
+                            }
+                            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(vertical = CadenceSpacing.sm)) {
+                                    FullWidthSectionHeader(
+                                        "Battery Saver & Power Policy",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(CadenceRadius.md),
+                                        color = if (policyStatus.isBatterySaverPaused) {
+                                            MaterialTheme.colors.error.copy(alpha = 0.08f)
+                                        } else {
+                                            ext.elevatedSurface
+                                        },
+                                        border = BorderStroke(
+                                            0.8.dp,
+                                            if (policyStatus.isBatterySaverPaused) {
+                                                MaterialTheme.colors.error.copy(alpha = 0.30f)
+                                            } else {
+                                                ext.subtleBorder
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = hPad, vertical = CadenceSpacing.xs)
+                                            .testTag("stream_settings_policy_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(CadenceSpacing.md),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (policyStatus.isBatterySaverPaused) AppIcons.BatterySaver else AppIcons.VerifiedUser,
+                                                    contentDescription = null,
+                                                    tint = if (policyStatus.isBatterySaverPaused) MaterialTheme.colors.error else MaterialTheme.colors.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = if (policyStatus.isBatterySaverPaused) {
+                                                        "Background Sync & Downloads Paused"
+                                                    } else {
+                                                        "Background Policy Ready"
+                                                    },
+                                                    style = MaterialTheme.typography.subtitle2,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            Text(
+                                                text = buildString {
+                                                    append("Battery: ${policyStatus.batteryPct}%")
+                                                    if (policyStatus.isCharging) append(" (Charging)")
+                                                    if (policyStatus.isOsPowerSave) append(" • OS Power Saver ON")
+                                                    append(if (policyStatus.isWifiConnected) " • Wi-Fi Connected" else " • Metered / Offline")
+                                                },
+                                                style = MaterialTheme.typography.caption.tabular(),
+                                                color = ext.subtleText
+                                            )
+                                            if (!policyStatus.pauseReason.isNullOrBlank()) {
+                                                Text(
+                                                    text = policyStatus.pauseReason!!,
+                                                    style = MaterialTheme.typography.caption,
+                                                    color = MaterialTheme.colors.error
+                                                )
+                                            } else if (policyStatus.nextScheduledRunMs > 0L) {
+                                                val nextStr = remember(policyStatus.nextScheduledRunMs) {
+                                                    SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date(policyStatus.nextScheduledRunMs))
+                                                }
+                                                Text(
+                                                    text = "Next scheduled download check: $nextStr",
+                                                    style = MaterialTheme.typography.caption.tabular(),
+                                                    color = MaterialTheme.colors.primary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Battery Saver (Stream & Podcasts)",
+                                        subtitle = "Disables background RSS sync and automatic episode downloads when battery is low or OS Battery Saver is active",
+                                        checked = settings.streamBatterySaverEnabled,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.BatterySaver,
+                                        modifier = Modifier.testTag("setting_stream_battery_saver")
+                                    ) { enabled -> update { it.copy(streamBatterySaverEnabled = enabled) } }
+
+                                    if (settings.streamBatterySaverEnabled) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                            Text("Low Battery Pause Threshold (unplugged)", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                            Spacer(Modifier.height(6.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(15, 20, 30, 40).forEach { pct ->
+                                                    CadenceFilterChip(
+                                                        selected = settings.streamBatterySaverThresholdPct == pct,
+                                                        onClick = { update { it.copy(streamBatterySaverThresholdPct = pct) } },
+                                                        label = "$pct%",
+                                                        modifier = Modifier.testTag("setting_battery_threshold_$pct")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Warn Before Cellular Data Usage",
+                                        subtitle = "Displays a policy warning if streaming/auto-downloading over metered cellular connections",
+                                        checked = settings.streamWarnCellularData,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Public
+                                    ) { warn -> update { it.copy(streamWarnCellularData = warn) } }
+
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+                                    FullWidthSectionHeader(
+                                        "Scheduled & Wi-Fi Auto-Download",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Auto-Download New Episodes",
+                                        subtitle = "Automatically queue newly discovered episodes from subscribed shows",
+                                        checked = settings.podcastAutoDownloadNewEpisodes,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.CloudDownload,
+                                        modifier = Modifier.testTag("setting_auto_download_episodes")
+                                    ) { auto -> update { it.copy(podcastAutoDownloadNewEpisodes = auto) } }
+
+                                    SettingsDropdownRow(
+                                        title = "Auto-Download Schedule",
+                                        subtitle = settings.podcastAutoDownloadScheduleMode.description,
+                                        selectedLabel = settings.podcastAutoDownloadScheduleMode.label,
+                                        options = PodcastDownloadScheduleMode.entries.map {
+                                            SettingsOptionItem(it, it.label, it.description)
+                                        },
+                                        selectedValue = settings.podcastAutoDownloadScheduleMode,
+                                        onSelect = { mode -> update { it.copy(podcastAutoDownloadScheduleMode = mode) } },
+                                        icon = AppIcons.Schedule,
+                                        modifier = Modifier.testTag("setting_download_schedule_mode")
+                                    )
+
+                                    if (settings.podcastAutoDownloadScheduleMode == PodcastDownloadScheduleMode.DAILY_TIME) {
+                                        val timeLabel = String.format(Locale.US, "%02d:%02d", settings.podcastAutoDownloadHour, settings.podcastAutoDownloadMinute)
+                                        SettingsActionRow(
+                                            title = "Daily Scheduled Time",
+                                            subtitle = "Runs once daily after $timeLabel",
+                                            icon = AppIcons.Timer,
+                                            trailingText = timeLabel,
+                                            onClick = { showDailyScheduleTimeDialog = true },
+                                            modifier = Modifier.testTag("setting_download_daily_time")
+                                        )
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Download Over Wi-Fi Only",
+                                        subtitle = "Wait for an unmetered Wi-Fi network before running scheduled episode downloads",
+                                        checked = settings.podcastDownloadWifiOnly,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Wifi,
+                                        modifier = Modifier.testTag("setting_download_wifi_only")
+                                    ) { wifiOnly -> update { it.copy(podcastDownloadWifiOnly = wifiOnly) } }
+
+                                    SettingSwitchRow(
+                                        title = "Only Download While Charging",
+                                        subtitle = "Defer background podcast downloads until the charger is connected",
+                                        checked = settings.podcastDownloadOnlyWhenCharging,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Bolt,
+                                        modifier = Modifier.testTag("setting_download_charging_only")
+                                    ) { charging -> update { it.copy(podcastDownloadOnlyWhenCharging = charging) } }
+
+                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                        Text("Keep Max Offline Episodes per Show", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(3 to "3 eps", 5 to "5 eps", 10 to "10 eps", 0 to "Unlimited").forEach { (limit, label) ->
+                                                CadenceFilterChip(
+                                                    selected = settings.podcastMaxDownloadedPerShow == limit,
+                                                    onClick = { update { it.copy(podcastMaxDownloadedPerShow = limit) } },
+                                                    label = label
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Delete Offline File After Played",
+                                        subtitle = "Automatically remove downloaded episode audio once playback finishes",
+                                        checked = settings.podcastDeleteAfterPlayed,
+                                        horizontalPadding = hPad,
+                                        icon = Icons.Default.Delete
+                                    ) { del -> update { it.copy(podcastDeleteAfterPlayed = del) } }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                    ) {
+                                        Button(
+                                            onClick = { viewModel.streamController.triggerScheduledDownloadSweep(ignoreConstraints = false) },
+                                            elevation = cadenceButtonElevation(),
+                                            modifier = Modifier.weight(1f).testTag("setting_run_scheduled_downloads_btn")
+                                        ) {
+                                            SingleLineButtonLabel("RUN QUEUE (${queuedAutoDownloads.size})")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.streamController.refreshAllSubscribedPodcasts() },
+                                            enabled = !isRefreshingPodcasts,
+                                            modifier = Modifier.weight(1f).testTag("setting_sync_feeds_now_btn")
+                                        ) {
+                                            SingleLineButtonLabel(if (isRefreshingPodcasts) "SYNCING..." else "SYNC FEEDS")
+                                        }
+                                    }
+
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+                                    FullWidthSectionHeader(
+                                        "Background RSS Feed Sync",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Background Podcast Sync",
+                                        subtitle = "Periodically checks subscribed RSS feeds for new episodes (respects Battery Saver)",
+                                        checked = settings.podcastBackgroundSyncEnabled,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Sync,
+                                        modifier = Modifier.testTag("setting_podcast_bg_sync")
+                                    ) { bgSync -> update { it.copy(podcastBackgroundSyncEnabled = bgSync) } }
+
+                                    if (settings.podcastBackgroundSyncEnabled) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                            Text("Feed Refresh Interval", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                            Spacer(Modifier.height(6.dp))
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                listOf(2, 6, 12, 24).forEach { hrs ->
+                                                    CadenceFilterChip(
+                                                        selected = settings.podcastSyncIntervalHours == hrs,
+                                                        onClick = { update { it.copy(podcastSyncIntervalHours = hrs) } },
+                                                        label = "Every ${hrs}h"
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+                                    FullWidthSectionHeader(
+                                        "Podcast Player & Live Radio Defaults",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+
+                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                        Text("Default Podcast Speed", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(0.85f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { spd ->
+                                                CadenceFilterChip(
+                                                    selected = kotlin.math.abs(settings.podcastDefaultSpeed - spd) < 0.02f,
+                                                    onClick = { update { it.copy(podcastDefaultSpeed = spd) } },
+                                                    label = "${spd}x"
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                        Text("Podcast Skip Back / Skip Forward", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(10 to 15, 15 to 30, 30 to 45).forEach { (back, fwd) ->
+                                                CadenceFilterChip(
+                                                    selected = settings.podcastSeekBackSec == back && settings.podcastSeekForwardSec == fwd,
+                                                    onClick = { update { it.copy(podcastSeekBackSec = back, podcastSeekForwardSec = fwd) } },
+                                                    label = "-${back}s / +${fwd}s"
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    SettingSwitchRow(
+                                        title = "Auto-Play Next Episode",
+                                        subtitle = "Continue to the next episode in the show queue when finished",
+                                        checked = settings.podcastAutoPlayNext,
+                                        horizontalPadding = hPad,
+                                        icon = Icons.Default.PlayArrow
+                                    ) { nextEp -> update { it.copy(podcastAutoPlayNext = nextEp) } }
+
+                                    SettingSwitchRow(
+                                        title = "Skip Silence in Spoken Audio",
+                                        subtitle = "Trim long pauses automatically when podcast playback starts",
+                                        checked = settings.podcastSkipSilence,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Speed
+                                    ) { skip -> update { it.copy(podcastSkipSilence = skip) } }
+
+                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                        Text("Mark Episode Played Threshold", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(85, 90, 95, 100).forEach { pct ->
+                                                CadenceFilterChip(
+                                                    selected = settings.podcastMarkPlayedAtPercent == pct,
+                                                    onClick = { update { it.copy(podcastMarkPlayedAtPercent = pct) } },
+                                                    label = "$pct%"
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                        Text("Live Radio Buffer Preset", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                        Spacer(Modifier.height(6.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(750 to "Fast (750ms)", 1500 to "Balanced (1.5s)", 3000 to "Stable (3.0s)").forEach { (ms, label) ->
+                                                CadenceFilterChip(
+                                                    selected = settings.radioBufferPresetMs == ms,
+                                                    onClick = { update { it.copy(radioBufferPresetMs = ms) } },
+                                                    label = label
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+                                    FullWidthSectionHeader(
+                                        "Home Shelves & Offline Storage",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+
+                                    SettingSwitchRow(
+                                        title = "Show Stream Shelves on Home",
+                                        subtitle = "Display Followed Podcasts, Favorite Radios, Liked Episodes & Offline downloads on Home",
+                                        checked = settings.homeShowStreamShelves,
+                                        horizontalPadding = hPad,
+                                        icon = Icons.Default.Favorite,
+                                        modifier = Modifier.testTag("setting_home_stream_shelves")
+                                    ) { show -> update { it.copy(homeShowStreamShelves = show) } }
+
+                                    SettingsActionRow(
+                                        title = "Offline Stream & Podcast Storage",
+                                        subtitle = "${downloadedEpisodes.size} episode(s) & ${downloadedStreams.size} stream(s) • ${TextNormalizer.formatFileSize(offlineBytes)}",
+                                        icon = AppIcons.Storage,
+                                        trailingText = if (downloadedEpisodes.isNotEmpty() || downloadedStreams.isNotEmpty()) "Clear" else "Empty",
+                                        onClick = {
+                                            if (downloadedEpisodes.isNotEmpty() || downloadedStreams.isNotEmpty()) {
+                                                showClearOfflineConfirm = true
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
 

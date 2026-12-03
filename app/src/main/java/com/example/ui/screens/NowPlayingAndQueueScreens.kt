@@ -164,6 +164,8 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.core.model.DoubleTapCoverAction
 import com.example.core.model.EditableTrackTags
 import com.example.core.model.MetadataCandidate
@@ -173,10 +175,13 @@ import com.example.core.model.SortField
 import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
 import com.example.data.db.ArtistSummary
+import com.example.data.db.STREAM_KIND_TAG_PREFIX
+import com.example.data.db.StreamMediaKind
 import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsLookupResult
 import com.example.data.metadata.MetadataLookupResult
+import com.example.data.stream.StreamRepository
 import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
@@ -222,6 +227,7 @@ import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.ArtworkPaletteColors
 import com.example.ui.theme.COVER_THEME_DARK_MODE_L
 import com.example.ui.theme.COVER_THEME_LIGHT_MODE_L
+import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalCadenceTheme
@@ -2354,36 +2360,57 @@ internal fun NowPlayingSeekSection(
     accent: Color
 ) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
+    val activeTrack = playback.currentTrack
+    val isLiveStream = progress.durationMs <= 0L &&
+        activeTrack != null &&
+        activeTrack.id <= -10_000L &&
+        (activeTrack.durationMs <= 0L ||
+            StreamRepository.extractStreamTag(activeTrack.customTags, STREAM_KIND_TAG_PREFIX) == StreamMediaKind.RADIO.name)
+
     val duration = progress.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (isDragging) dragFraction else (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else progress.positionMs
+    val sliderPos = when {
+        isLiveStream -> 1f
+        isDragging -> dragFraction
+        else -> (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    }
+    val displayPosMs = if (isDragging && !isLiveStream) (dragFraction * duration).toLong() else progress.positionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
             value = sliderPos,
+            enabled = !isLiveStream,
             onValueChange = {
-                isDragging = true
-                dragFraction = it
+                if (!isLiveStream) {
+                    isDragging = true
+                    dragFraction = it
+                }
             },
             onValueChangeFinished = {
-                viewModel.container.playerConnection.seekTo((dragFraction * duration).toLong())
+                if (!isLiveStream) {
+                    viewModel.container.playerConnection.seekTo((dragFraction * duration).toLong())
+                }
                 isDragging = false
             },
             colors = SliderDefaults.colors(
                 thumbColor = accent,
+                disabledThumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = ext.dividerColor
+                disabledActiveTrackColor = accent.copy(alpha = 0.72f),
+                inactiveTrackColor = ext.dividerColor,
+                disabledInactiveTrackColor = ext.dividerColor
             ),
             modifier = Modifier.testTag("np_seekbar")
         )
         val gesturePrefs = LocalGesturePrefs.current
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = TextNormalizer.formatDuration(displayPosMs),
@@ -2392,27 +2419,44 @@ internal fun NowPlayingSeekSection(
                 maxLines = 1,
                 modifier = Modifier
                     .cadenceQuickDoubleTap(
-                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
+                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek && !isLiveStream,
                         hapticEnabled = gesturePrefs.hapticFeedback
                     ) {
                         viewModel.container.playerConnection.seekBy(-10_000L)
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
-            Text(
-                text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
-                style = MaterialTheme.typography.overline.tabular(),
-                color = ext.subtleText,
-                maxLines = 1,
-                modifier = Modifier
-                    .cadenceQuickDoubleTap(
-                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
-                        hapticEnabled = gesturePrefs.hapticFeedback
-                    ) {
-                        viewModel.container.playerConnection.seekBy(10_000L)
-                    }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
+            if (isLiveStream) {
+                Surface(
+                    shape = RoundedCornerShape(CadenceRadius.sm),
+                    color = accent.copy(alpha = 0.14f),
+                    modifier = Modifier.testTag("np_live_badge")
+                ) {
+                    Text(
+                        text = stringResource(R.string.stream_live_badge),
+                        style = MaterialTheme.typography.overline,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
+                    style = MaterialTheme.typography.overline.tabular(),
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .cadenceQuickDoubleTap(
+                            enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
+                            hapticEnabled = gesturePrefs.hapticFeedback
+                        ) {
+                            viewModel.container.playerConnection.seekBy(10_000L)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

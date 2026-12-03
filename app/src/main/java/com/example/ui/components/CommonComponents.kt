@@ -1310,11 +1310,14 @@ fun CadenceInlineSearchBar(
     onClose: (() -> Unit)? = null,
     autoFocus: Boolean = false,
     onSubmit: () -> Unit = {},
-    inputTestTag: String = "inline_search_bar"
+    inputTestTag: String = "inline_search_bar",
+    externalFocusRequester: FocusRequester? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val focusManager = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
+    val internalFocusRequester = remember { FocusRequester() }
+    val focusRequester = externalFocusRequester ?: internalFocusRequester
     var isFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(autoFocus) {
@@ -1390,6 +1393,7 @@ fun CadenceInlineSearchBar(
                             .focusRequester(focusRequester)
                             .onFocusChanged { state ->
                                 isFocused = state.isFocused
+                                onFocusChanged?.invoke(state.isFocused)
                             }
                             .testTag(inputTestTag)
                     )
@@ -8539,6 +8543,7 @@ fun navIconForDestination(key: NavDestinationKey): ImageVector {
         NavDestinationKey.SMART_VIEWS -> AppIcons.AutoAwesome
         NavDestinationKey.TOOLS -> AppIcons.Build
         NavDestinationKey.LIBRARY -> AppIcons.LibraryMusic
+        NavDestinationKey.STREAM -> AppIcons.Podcasts
         NavDestinationKey.SEARCH -> Icons.Default.Search
         NavDestinationKey.SETTINGS -> Icons.Default.Settings
     }

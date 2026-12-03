@@ -14,6 +14,8 @@ sealed interface CadenceRoute {
     @Serializable data object Composers : CadenceRoute
     @Serializable data object SmartViews : CadenceRoute
     @Serializable data class Library(val initialTab: String = "SONGS", val initialSmartView: String = "") : CadenceRoute
+    @Serializable data object Stream : CadenceRoute
+    @Serializable data class PodcastDetail(val feedUrl: String) : CadenceRoute
     @Serializable data object Search : CadenceRoute
     @Serializable data object Playlists : CadenceRoute
     @Serializable data class Settings(val initialCategory: String = "") : CadenceRoute

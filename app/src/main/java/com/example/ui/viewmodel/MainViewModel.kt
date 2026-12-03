@@ -317,6 +317,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val playbackState = container.playerConnection.uiState
     val playbackProgress = container.playerConnection.progressState
+    val streamController: StreamController by lazy(LazyThreadSafetyMode.NONE) {
+        StreamController(
+            application = getApplication(),
+            scope = viewModelScope,
+            repository = container.streamRepository,
+            scheduler = container.streamBackgroundScheduler,
+            settingsFlow = settings,
+            playerConnection = container.playerConnection,
+            showMessage = ::showMessage
+        )
+    }
     private val _demoModeUiState = MutableStateFlow(DemoModeUiState())
     val demoModeUiState: StateFlow<DemoModeUiState> = _demoModeUiState.asStateFlow()
     val lyricsSyncState by lazy(LazyThreadSafetyMode.NONE) { container.lyricsSyncEngine.state }
@@ -1661,6 +1672,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(track: TrackEntity) {
+        if (track.id <= -10_000L) {
+            streamController.toggleFavoriteFromTransientTrack(track)
+            return
+        }
         val next = !track.isFavorite
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().setFavorite(track.id, next)
@@ -2440,7 +2455,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
         viewModelScope.launch(Dispatchers.IO) {
+            val prev = settings.value
             container.settingsRepository.updateSettings(transform)
+            val next = container.settingsRepository.currentSettings()
+            if (
+                prev.streamBatterySaverEnabled != next.streamBatterySaverEnabled ||
+                prev.streamBatterySaverThresholdPct != next.streamBatterySaverThresholdPct ||
+                prev.podcastBackgroundSyncEnabled != next.podcastBackgroundSyncEnabled ||
+                prev.podcastSyncIntervalHours != next.podcastSyncIntervalHours ||
+                prev.podcastAutoDownloadNewEpisodes != next.podcastAutoDownloadNewEpisodes ||
+                prev.podcastAutoDownloadScheduleMode != next.podcastAutoDownloadScheduleMode ||
+                prev.podcastAutoDownloadHour != next.podcastAutoDownloadHour ||
+                prev.podcastAutoDownloadMinute != next.podcastAutoDownloadMinute ||
+                prev.podcastDownloadWifiOnly != next.podcastDownloadWifiOnly ||
+                prev.podcastDownloadOnlyWhenCharging != next.podcastDownloadOnlyWhenCharging
+            ) {
+                container.streamBackgroundScheduler.syncSchedule(next)
+                streamController.refreshPolicyStatus()
+            }
         }
     }
 

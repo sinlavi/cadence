@@ -333,7 +333,12 @@ class PlayerConnection(
 
     private var transientTracksByUri: Map<String, TrackEntity> = emptyMap()
 
-    fun playTracks(tracks: List<TrackEntity>, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playTracks(
+        tracks: List<TrackEntity>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        startPositionMs: Long? = null
+    ) {
         if (tracks.isEmpty()) return
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         if (tracks[idx].isDemoTrack()) {
@@ -373,13 +378,18 @@ class PlayerConnection(
             return
         }
         demoQueueTracks = emptyList()
+        val effectiveStartPosMs = startPositionMs ?: if (tracks[idx].id <= 0L && tracks[idx].lastResumePosMs > 0L) {
+            tracks[idx].lastResumePosMs
+        } else {
+            0L
+        }
         withConnectedController { mc ->
             transientTracksByUri = tracks.filter { it.id <= 0L }.associateBy { it.contentUri }
             if (tracks[idx].id <= 0L) {
                 _uiState.value = _uiState.value.copy(currentTrack = tracks[idx])
             }
             mc.shuffleModeEnabled = shuffle
-            mc.setMediaItems(tracks.map { it.toMediaItem() }, idx, 0L)
+            mc.setMediaItems(tracks.map { it.toMediaItem() }, idx, effectiveStartPosMs)
             mc.prepare()
             mc.play()
             val validIds = tracks.map { it.id }.filter { it > 0L }
@@ -1021,6 +1031,17 @@ class PlayerConnection(
             putString("stemPath", stemPath.orEmpty())
         }
         controller?.sendCustomCommand(SessionCommand(CadenceMediaService.CMD_APPLY_AI_STEM, Bundle.EMPTY), args)
+    }
+
+    fun updateTransientFavorite(trackId: Long, isFavorite: Boolean) {
+        if (trackId > 0L) return
+        transientTracksByUri = transientTracksByUri.mapValues { (_, tr) ->
+            if (tr.id == trackId) tr.copy(isFavorite = isFavorite) else tr
+        }
+        val cur = _uiState.value.currentTrack
+        if (cur != null && cur.id == trackId) {
+            _uiState.value = _uiState.value.copy(currentTrack = cur.copy(isFavorite = isFavorite))
+        }
     }
 
     fun refreshCurrentTrackFromDb(syncMediaMetadata: Boolean = false) {

@@ -196,6 +196,7 @@ import com.example.ui.screens.LyricFetcherScreen
 import com.example.ui.screens.LyricsScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaybackSpeedScreen
+import com.example.ui.screens.PodcastDetailScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
@@ -203,6 +204,7 @@ import com.example.ui.screens.ShortcutsSettingsScreen
 import com.example.ui.screens.SleepTimerScreen
 import com.example.ui.screens.SmartRuleEditorScreen
 import com.example.ui.screens.SmartSearchScreen
+import com.example.ui.screens.StreamScreen
 import com.example.ui.screens.TabBarEditorScreen
 import com.example.ui.screens.TagEditorScreen
 import com.example.ui.screens.TagFixerScreen
@@ -280,6 +282,7 @@ private fun isLibraryLikeDestination(dest: NavDestination?): Boolean {
 private fun isTopLevelNavDestination(dest: NavDestination?): Boolean {
     if (dest == null) return false
     return dest.hasRoute<CadenceRoute.Home>() ||
+        dest.hasRoute<CadenceRoute.Stream>() ||
         dest.hasRoute<CadenceRoute.Search>() ||
         dest.hasRoute<CadenceRoute.Settings>() ||
         dest.hasRoute<CadenceRoute.ToolsHub>() ||
@@ -877,6 +880,7 @@ fun CadenceApp(
     val isPrimaryTopLevel = currentDest?.let { dest ->
         dest.hasRoute<CadenceRoute.Home>() ||
             isLibraryLikeDestination(dest) ||
+            dest.hasRoute<CadenceRoute.Stream>() ||
             dest.hasRoute<CadenceRoute.Search>() ||
             (toolsPinnedInBar && dest.hasRoute<CadenceRoute.ToolsHub>()) ||
             (settingsPinnedInBar && dest.hasRoute<CadenceRoute.Settings>())
@@ -949,6 +953,7 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.ToolLyricFetcher>() -> "tools::lyric_fetcher" to "Lyric Fetcher"
             dest.hasRoute<CadenceRoute.ToolTrimmer>() -> "tools::trimmer" to "Audio Trimmer"
             dest.hasRoute<CadenceRoute.ToolMerger>() -> "tools::merger" to "Audio Merger"
+            dest.hasRoute<CadenceRoute.Stream>() -> "stream::stream" to "Stream"
             dest.hasRoute<CadenceRoute.Search>() -> "search::search" to "Search"
             dest.hasRoute<CadenceRoute.Settings>() -> "settings::settings" to "Settings"
             dest.hasRoute<CadenceRoute.Queue>() -> "queue::queue" to "Queue"
@@ -1674,6 +1679,7 @@ fun CadenceApp(
                             NavDestinationKey.SMART_VIEWS -> CadenceRoute.SmartViews
                             NavDestinationKey.TOOLS -> CadenceRoute.ToolsHub
                             NavDestinationKey.LIBRARY -> CadenceRoute.Library(activeLibraryTab.name)
+                            NavDestinationKey.STREAM -> CadenceRoute.Stream
                             NavDestinationKey.SEARCH -> CadenceRoute.Search
                             NavDestinationKey.SETTINGS -> CadenceRoute.Settings()
                         }
@@ -1710,6 +1716,7 @@ fun CadenceApp(
                                     dest.hasRoute<CadenceRoute.ToolMerger>()
                                 NavDestinationKey.LIBRARY -> isLibraryLikeDestination(dest) &&
                                     (activeLibraryTab.toNavDestination() !in visibleTopItems)
+                                NavDestinationKey.STREAM -> dest.hasRoute<CadenceRoute.Stream>()
                                 NavDestinationKey.SEARCH -> dest.hasRoute<CadenceRoute.Search>()
                                 NavDestinationKey.SETTINGS -> dest.hasRoute<CadenceRoute.Settings>()
                             }
@@ -1805,6 +1812,7 @@ fun CadenceApp(
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
+                                "stream" -> navController.navigate(CadenceRoute.Stream)
                                 "search" -> navController.navigate(CadenceRoute.Search)
                                 "settings" -> navController.navigate(CadenceRoute.Settings())
                                 "queue" -> navController.navigate(CadenceRoute.Queue)
@@ -1979,6 +1987,7 @@ fun CadenceApp(
                                         val titleText = when {
                                             isNavSelected(NavDestinationKey.HOME) -> "Home"
                                             isLibraryDest -> activeLibraryTab.label
+                                            isNavSelected(NavDestinationKey.STREAM) -> "Stream"
                                             isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
                                             isNavSelected(NavDestinationKey.SEARCH) -> "Search"
                                             else -> "Cadence"
@@ -2493,7 +2502,13 @@ fun CadenceApp(
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { alb -> openCollectionSheet(CollectionSheetTarget.Album(alb)) },
                                                 onPlaylistMore = { pl -> openCollectionSheet(CollectionSheetTarget.Playlist(pl)) },
-                                                onCollectionMore = ::openCollectionSheet
+                                                onCollectionMore = ::openCollectionSheet,
+                                                onOpenPodcastDetail = { feedUrl ->
+                                                    navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
+                                                },
+                                                onOpenStream = {
+                                                    navigateToTopLevel(NavDestinationKey.STREAM)
+                                                }
                                             )
                                         }
 
@@ -2514,6 +2529,27 @@ fun CadenceApp(
                                                 runCatching { SmartViewCategory.valueOf(raw) }.getOrNull()
                                             }
                                             RenderUnifiedLibrary(tab, smartView)
+                                        }
+
+                                        composable<CadenceRoute.Stream> {
+                                            StreamScreen(
+                                                viewModel = viewModel,
+                                                onOpenPodcastDetail = { feedUrl ->
+                                                    navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
+                                                },
+                                                onOpenSettings = {
+                                                    navController.navigate(CadenceRoute.Settings(initialCategory = "STREAM_PODCASTS"))
+                                                }
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.PodcastDetail> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.PodcastDetail>()
+                                            PodcastDetailScreen(
+                                                feedUrl = route.feedUrl,
+                                                viewModel = viewModel,
+                                                onBack = { navController.popBackStack() }
+                                            )
                                         }
 
                                         composable<CadenceRoute.Search> {

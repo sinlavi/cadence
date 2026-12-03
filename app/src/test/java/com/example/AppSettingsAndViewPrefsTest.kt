@@ -381,13 +381,14 @@ class AppSettingsAndViewPrefsTest {
     }
 
     @Test
-    fun `navbar presets default to Main four-tab layout and include Essential three-tab layout`() {
+    fun `navbar presets default to Main five-tab layout and include Essential three-tab layout`() {
         val defaults = AppSettingsSnapshot()
         val defaultVisible = defaults.navOrder.filter { it !in defaults.hiddenNavItems }
         assertEquals(
             listOf(
                 NavDestinationKey.HOME,
                 NavDestinationKey.LIBRARY,
+                NavDestinationKey.STREAM,
                 NavDestinationKey.SEARCH,
                 NavDestinationKey.SETTINGS
             ),

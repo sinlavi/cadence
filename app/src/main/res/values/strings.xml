@@ -45,4 +45,8 @@
     <string name="shortcut_search_long">Search Offline Library</string>
     <string name="open_with_trimmer">Cadence Audio Trimmer</string>
     <string name="open_with_merger">Cadence Audio Merger</string>
+    <string name="tab_stream">Stream</string>
+    <string name="stream_search_placeholder">Search podcasts, radio, or paste stream / RSS URL…</string>
+    <string name="stream_add_url">Add stream or podcast URL</string>
+    <string name="stream_live_badge">LIVE</string>
 </resources>
