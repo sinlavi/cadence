@@ -257,7 +257,9 @@ fun computeIsLiteSpeedDevice(context: Context): Boolean {
     return computed
 }
 
-fun isVocalRemoverSupportedDevice(context: Context): Boolean = !computeIsLiteSpeedDevice(context)
+fun isVocalRemoverSupportedDevice(context: Context): Boolean =
+    AdaptivePerformanceMonitor.isVocalRemoverUnlocked() ||
+        !AdaptivePerformanceMonitor.isSimulatedOrHardwareLiteDevice(context)
 
 object AdaptivePerformanceMonitor {
     private val _isRuntimeThrottled = MutableStateFlow(false)
@@ -266,16 +268,110 @@ object AdaptivePerformanceMonitor {
     private val _isPowerSaveMode = MutableStateFlow(false)
     val isPowerSaveMode: StateFlow<Boolean> = _isPowerSaveMode.asStateFlow()
 
+    private val _developerUnlockAllLowModeFeatures = MutableStateFlow(false)
+    val developerUnlockAllLowModeFeatures: StateFlow<Boolean> = _developerUnlockAllLowModeFeatures.asStateFlow()
+
+    private val _developerForceEnableVocalRemover = MutableStateFlow(false)
+    val developerForceEnableVocalRemover: StateFlow<Boolean> = _developerForceEnableVocalRemover.asStateFlow()
+
+    private val _developerForceFullGraphics = MutableStateFlow(false)
+    val developerForceFullGraphics: StateFlow<Boolean> = _developerForceFullGraphics.asStateFlow()
+
+    private val _developerForceHighResArtwork = MutableStateFlow(false)
+    val developerForceHighResArtwork: StateFlow<Boolean> = _developerForceHighResArtwork.asStateFlow()
+
+    private val _developerRemoveLowModeLimits = MutableStateFlow(false)
+    val developerRemoveLowModeLimits: StateFlow<Boolean> = _developerRemoveLowModeLimits.asStateFlow()
+
+    private val _developerSimulateLowEndDevice = MutableStateFlow(false)
+    val developerSimulateLowEndDevice: StateFlow<Boolean> = _developerSimulateLowEndDevice.asStateFlow()
+
+    private val _developerOverridesVersion = MutableStateFlow(0)
+    val developerOverridesVersion: StateFlow<Int> = _developerOverridesVersion.asStateFlow()
+
     @Volatile
     private var slowFrameStreak = 0
 
     @Volatile
     private var fastFrameStreak = 0
 
+    fun syncDeveloperOverrides(
+        unlockAll: Boolean = _developerUnlockAllLowModeFeatures.value,
+        forceVocalRemover: Boolean = _developerForceEnableVocalRemover.value,
+        forceFullGraphics: Boolean = _developerForceFullGraphics.value,
+        forceHighResArtwork: Boolean = _developerForceHighResArtwork.value,
+        removeLowModeLimits: Boolean = _developerRemoveLowModeLimits.value,
+        simulateLowEnd: Boolean = _developerSimulateLowEndDevice.value
+    ) {
+        var changed = false
+        if (_developerUnlockAllLowModeFeatures.value != unlockAll) {
+            _developerUnlockAllLowModeFeatures.value = unlockAll
+            changed = true
+        }
+        if (_developerForceEnableVocalRemover.value != forceVocalRemover) {
+            _developerForceEnableVocalRemover.value = forceVocalRemover
+            changed = true
+        }
+        if (_developerForceFullGraphics.value != forceFullGraphics) {
+            _developerForceFullGraphics.value = forceFullGraphics
+            changed = true
+        }
+        if (_developerForceHighResArtwork.value != forceHighResArtwork) {
+            _developerForceHighResArtwork.value = forceHighResArtwork
+            changed = true
+        }
+        if (_developerRemoveLowModeLimits.value != removeLowModeLimits) {
+            _developerRemoveLowModeLimits.value = removeLowModeLimits
+            changed = true
+        }
+        if (_developerSimulateLowEndDevice.value != simulateLowEnd) {
+            _developerSimulateLowEndDevice.value = simulateLowEnd
+            changed = true
+        }
+        if (changed) {
+            _developerOverridesVersion.value += 1
+        }
+    }
+
+    fun isSimulatedOrHardwareLiteDevice(context: Context): Boolean =
+        computeIsLiteSpeedDevice(context) || _developerSimulateLowEndDevice.value
+
+    fun isVocalRemoverUnlocked(): Boolean =
+        _developerUnlockAllLowModeFeatures.value || _developerForceEnableVocalRemover.value
+
+    fun isFullGraphicsForced(): Boolean =
+        _developerUnlockAllLowModeFeatures.value || _developerForceFullGraphics.value
+
+    fun isHighResArtworkForced(): Boolean =
+        _developerUnlockAllLowModeFeatures.value || _developerForceHighResArtwork.value
+
+    fun isLowModeLimitsRemoved(): Boolean =
+        _developerUnlockAllLowModeFeatures.value || _developerRemoveLowModeLimits.value
+
+    fun shouldUseLowMemoryArtwork(context: Context): Boolean =
+        if (isHighResArtworkForced()) {
+            false
+        } else {
+            isSimulatedOrHardwareLiteDevice(context) || _isRuntimeThrottled.value
+        }
+
+    fun shouldCapLowModePerformance(context: Context): Boolean =
+        if (isLowModeLimitsRemoved()) {
+            false
+        } else {
+            isSimulatedOrHardwareLiteDevice(context) || _isRuntimeThrottled.value || _isPowerSaveMode.value
+        }
+
     fun setPowerSaveMode(active: Boolean) {
         if (_isPowerSaveMode.value != active) {
             _isPowerSaveMode.value = active
         }
+    }
+
+    fun resetRuntimeThrottle() {
+        slowFrameStreak = 0
+        fastFrameStreak = 0
+        _isRuntimeThrottled.value = false
     }
 
     fun reportFrameDurationNs(durationNs: Long) {
@@ -307,10 +403,11 @@ object AdaptivePerformanceMonitor {
         }
     }
 
-    fun isEffectiveLiteSpeed(context: Context, mode: PerformanceMode): Boolean = when (mode) {
-        PerformanceMode.LITESPEED -> true
-        PerformanceMode.STANDARD -> false
-        PerformanceMode.AUTO -> computeIsLiteSpeedDevice(context) || _isRuntimeThrottled.value || _isPowerSaveMode.value
+    fun isEffectiveLiteSpeed(context: Context, mode: PerformanceMode): Boolean = when {
+        isFullGraphicsForced() -> false
+        mode == PerformanceMode.LITESPEED -> true
+        mode == PerformanceMode.STANDARD -> false
+        else -> isSimulatedOrHardwareLiteDevice(context) || _isRuntimeThrottled.value || _isPowerSaveMode.value
     }
 
     fun resolveMotionTier(
@@ -319,6 +416,7 @@ object AdaptivePerformanceMonitor {
         powerSaveMode: Boolean = _isPowerSaveMode.value
     ): MotionTier = when {
         reducedMotion -> MotionTier.REDUCED
+        isFullGraphicsForced() -> MotionTier.FULL
         isLiteSpeed || powerSaveMode -> MotionTier.LITE
         else -> MotionTier.FULL
     }
@@ -329,6 +427,13 @@ object AdaptivePerformanceMonitor {
         fastFrameStreak = 0
         _isRuntimeThrottled.value = false
         _isPowerSaveMode.value = false
+        _developerUnlockAllLowModeFeatures.value = false
+        _developerForceEnableVocalRemover.value = false
+        _developerForceFullGraphics.value = false
+        _developerForceHighResArtwork.value = false
+        _developerRemoveLowModeLimits.value = false
+        _developerSimulateLowEndDevice.value = false
+        _developerOverridesVersion.value = 0
     }
 }
 
@@ -626,12 +731,9 @@ fun CadenceTheme(
     val isAmoled = themeConfig.baseMode == ThemeBaseMode.AMOLED_BLACK
     val isRuntimeThrottled by AdaptivePerformanceMonitor.isRuntimeThrottled.collectAsStateWithLifecycle()
     val isPowerSave by AdaptivePerformanceMonitor.isPowerSaveMode.collectAsStateWithLifecycle()
-    val isLiteSpeed = remember(performanceMode, isRuntimeThrottled, isPowerSave) {
-        when (performanceMode) {
-            PerformanceMode.LITESPEED -> true
-            PerformanceMode.STANDARD -> false
-            PerformanceMode.AUTO -> computeIsLiteSpeedDevice(context) || isRuntimeThrottled || isPowerSave
-        }
+    val overridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val isLiteSpeed = remember(performanceMode, isRuntimeThrottled, isPowerSave, overridesVersion) {
+        AdaptivePerformanceMonitor.isEffectiveLiteSpeed(context, performanceMode)
     }
 
     val tonal = remember(

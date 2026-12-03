@@ -146,6 +146,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -156,6 +157,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -216,6 +218,7 @@ import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.components.rememberCoverArtController
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.ArtworkPaletteColors
 import com.example.ui.theme.COVER_THEME_DARK_MODE_L
 import com.example.ui.theme.COVER_THEME_LIGHT_MODE_L
@@ -290,7 +293,8 @@ fun NowPlayingScreen(
     var showAbLoopBar by remember { mutableStateOf(false) }
     val isFetchingKaraokeLyrics by viewModel.isFetchingKaraokeLyrics.collectAsStateWithLifecycle()
     val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
-    val vocalRemoverSupported = remember { isVocalRemoverSupportedDevice(context) }
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val vocalRemoverSupported = remember(context, devOverridesVersion) { isVocalRemoverSupportedDevice(context) }
     val isKaraokeBuffering = playback.isBuffering || (vocalRemoverSupported && settings.karaokeEnabled &&
         vocalStemStatus.isBufferingForSegment &&
         vocalStemStatus.trackId == track?.id)
@@ -2189,24 +2193,57 @@ fun NowPlayingScreen(
                         }
                     } else {
                         val maxArtW = maxWidth - (CadenceSpacing.lg * 2)
-                        val maxArtH = maxHeight * 0.42f
+                        val maxArtH = maxHeight * if (isTightHeight) 0.40f else 0.45f
                         val artSize = min(maxArtW, maxArtH).coerceAtLeast(150.dp)
-                        Column(
+                        val minCoverVerticalPadding = ((maxHeight - 420.dp) * 0.075f).coerceIn(10.dp, 36.dp)
+                        val availableHeight = maxHeight
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(vertical = CadenceSpacing.md),
-                            horizontalAlignment = Alignment.Start
                         ) {
-                            Box(
+                            Layout(
                                 modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                SquareCoverBlock(artSize, fullWidthForLyrics = true)
-                            }
-                            Spacer(Modifier.height(if (isTightHeight) CadenceSpacing.md else CadenceSpacing.lg))
-                            Box(modifier = Modifier.fillMaxWidth().padding(horizontal = CadenceSpacing.lg)) {
-                                MetadataAndControlsSection(compactVertical = isTightHeight)
+                                content = {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = minCoverVerticalPadding),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        SquareCoverBlock(artSize, fullWidthForLyrics = true)
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = CadenceSpacing.lg)
+                                    ) {
+                                        MetadataAndControlsSection(compactVertical = isTightHeight)
+                                    }
+                                }
+                            ) { measurables, constraints ->
+                                val width = constraints.maxWidth
+                                val viewportHeightPx = availableHeight.roundToPx()
+                                val itemConstraints = constraints.copy(
+                                    minWidth = width,
+                                    maxWidth = width,
+                                    minHeight = 0,
+                                    maxHeight = Constraints.Infinity
+                                )
+                                val coverPlaceable = measurables[0].measure(itemConstraints)
+                                val controlsPlaceable = measurables[1].measure(itemConstraints)
+
+                                val coverSectionHeight = maxOf(
+                                    coverPlaceable.height,
+                                    viewportHeightPx - controlsPlaceable.height
+                                )
+                                val totalHeight = coverSectionHeight + controlsPlaceable.height
+
+                                layout(width, totalHeight) {
+                                    val coverY = ((coverSectionHeight - coverPlaceable.height) / 2).coerceAtLeast(0)
+                                    coverPlaceable.placeRelative(0, coverY)
+                                    controlsPlaceable.placeRelative(0, coverSectionHeight)
+                                }
                             }
                         }
                     }

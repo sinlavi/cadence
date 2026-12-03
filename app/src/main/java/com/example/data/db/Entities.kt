@@ -6,6 +6,10 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+const val DEMO_URI_PREFIX = "cadence-demo://"
+
+fun TrackEntity.isDemoTrack(): Boolean = contentUri.startsWith(DEMO_URI_PREFIX)
+
 @Entity(
     tableName = "tracks",
     indices = [

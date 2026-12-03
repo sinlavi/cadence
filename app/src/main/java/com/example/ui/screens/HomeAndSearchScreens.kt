@@ -192,6 +192,7 @@ fun HomeScreen(
     onOpenSmartView: (SmartViewCategory) -> Unit = {},
     onOpenListeningReview: (Boolean, String) -> Unit = { _, _ -> },
     onOpenScanSettings: () -> Unit = {},
+    onOpenDeveloperTools: () -> Unit = {},
     onOpenNowPlaying: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSearch: () -> Unit = {},
@@ -467,7 +468,9 @@ fun HomeScreen(
     val pullRefreshState = rememberPullRefreshState(
         refreshing = scanState.isScanning,
         onRefresh = {
-            if (hasAudioPermission) {
+            if (settings.developerDemoModeEnabled) {
+                viewModel.refreshDemoLibraryFromItunes()
+            } else if (hasAudioPermission) {
                 viewModel.triggerLibraryScan(forceRefresh = false)
             } else {
                 onRequestAudioPermission()
@@ -506,7 +509,51 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = homeBottomPad)
             ) {
-            if (!hasAudioPermission) {
+            if (settings.developerDemoModeEnabled) {
+                item(key = "home_demo_mode_banner") {
+                    Surface(
+                        color = ext.primaryContainer.copy(alpha = 0.35f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_demo_mode_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                AppIcons.CloudDownload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colors.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(CadenceSpacing.sm))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Demo Mode Active",
+                                    style = MaterialTheme.typography.subtitle2,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Showing random iTunes metadata catalog (no local files).",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
+                            }
+                            TextButton(
+                                onClick = onOpenDeveloperTools,
+                                modifier = Modifier.testTag("home_demo_open_dev_tools_btn")
+                            ) {
+                                SingleLineButtonLabel("DEV TOOLS")
+                            }
+                        }
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
+            }
+            if (!hasAudioPermission && !settings.developerDemoModeEnabled) {
                 item(key = "home_permission") {
                     Column(
                         modifier = Modifier

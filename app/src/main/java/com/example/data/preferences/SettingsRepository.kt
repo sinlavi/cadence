@@ -37,6 +37,7 @@ import com.example.core.model.SearchFabAction
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeConfig
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -226,7 +227,16 @@ data class AppSettingsSnapshot(
     val artistPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
     val albumPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
     val playlistPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY,
-    val mixesPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY
+    val mixesPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY,
+    // Developer Tools / Demo Mode
+    val developerDemoModeEnabled: Boolean = false,
+    val developerDemoSavedUnavailableIds: Set<Long> = emptySet(),
+    val developerUnlockAllLowModeFeatures: Boolean = false,
+    val developerForceEnableVocalRemover: Boolean = false,
+    val developerForceFullGraphics: Boolean = false,
+    val developerForceHighResArtwork: Boolean = false,
+    val developerRemoveLowModeLimits: Boolean = false,
+    val developerSimulateLowEndDevice: Boolean = false
 ) {
     fun playShuffleFabActionFor(page: PlayShuffleFabPage): PlayShuffleFabAction = when (page) {
         PlayShuffleFabPage.HOME -> homePlayFabAction
@@ -390,7 +400,16 @@ class SettingsRepository(private val context: Context) {
             playbackPitch = prefs[Keys.PLAYBACK_PITCH] ?: base.playbackPitch,
             lastVisitedPageKey = prefs[Keys.LAST_VISITED_KEY] ?: base.lastVisitedPageKey,
             lastVisitedPageLabel = prefs[Keys.LAST_VISITED_LABEL] ?: base.lastVisitedPageLabel
-        )
+        ).also { snapshot ->
+            AdaptivePerformanceMonitor.syncDeveloperOverrides(
+                unlockAll = snapshot.developerUnlockAllLowModeFeatures,
+                forceVocalRemover = snapshot.developerForceEnableVocalRemover,
+                forceFullGraphics = snapshot.developerForceFullGraphics,
+                forceHighResArtwork = snapshot.developerForceHighResArtwork,
+                removeLowModeLimits = snapshot.developerRemoveLowModeLimits,
+                simulateLowEnd = snapshot.developerSimulateLowEndDevice
+            )
+        }
     }
 
     val settingsFlow: Flow<AppSettingsSnapshot> = context.dataStore.data.map { prefs ->
@@ -518,6 +537,14 @@ class SettingsRepository(private val context: Context) {
         lastSavedPosMs = Long.MIN_VALUE
         context.dataStore.edit { it.clear() }
         context.playbackStateDataStore.edit { it.clear() }
+        AdaptivePerformanceMonitor.syncDeveloperOverrides(
+            unlockAll = false,
+            forceVocalRemover = false,
+            forceFullGraphics = false,
+            forceHighResArtwork = false,
+            removeLowModeLimits = false,
+            simulateLowEnd = false
+        )
     }
 
     fun resolveDiscogsToken(snapshot: AppSettingsSnapshot): String {

@@ -238,6 +238,38 @@ interface TrackDao {
     @Query("DELETE FROM tracks WHERE isAvailable = 0")
     suspend fun purgeUnavailableTracks()
 
+    @Query("SELECT id FROM tracks WHERE isAvailable = 0 AND contentUri NOT LIKE 'cadence-demo://%'")
+    suspend fun getUnavailableNonDemoTrackIds(): List<Long>
+
+    @Query("UPDATE tracks SET isAvailable = :available WHERE contentUri NOT LIKE 'cadence-demo://%'")
+    suspend fun setAvailabilityForNonDemo(available: Boolean)
+
+    @Query("SELECT COUNT(*) FROM tracks WHERE isAvailable = 1 AND contentUri LIKE 'cadence-demo://%'")
+    suspend fun getAvailableDemoTrackCount(): Int
+
+    @Query("DELETE FROM tracks WHERE contentUri LIKE 'cadence-demo://%'")
+    suspend fun deleteDemoTracks()
+
+    @Transaction
+    suspend fun activateDemoTracks(demoTracks: List<TrackEntity>) {
+        setAvailabilityForNonDemo(false)
+        deleteDemoTracks()
+        if (demoTracks.isNotEmpty()) {
+            upsertTracks(demoTracks)
+        }
+    }
+
+    @Transaction
+    suspend fun deactivateDemoTracks(restoreUnavailableIds: Set<Long>) {
+        deleteDemoTracks()
+        setAvailabilityForNonDemo(true)
+        if (restoreUnavailableIds.isNotEmpty()) {
+            restoreUnavailableIds.toList().chunked(400).forEach { chunk ->
+                markUnavailableByIds(chunk)
+            }
+        }
+    }
+
     @Query("UPDATE tracks SET playCount = 0, skipCount = 0, totalListenMs = 0, lastPlayedAt = 0")
     suspend fun resetListeningStatistics()
 }

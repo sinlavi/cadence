@@ -69,8 +69,18 @@ class LibraryScanner(
             permissionModeLabel = permStatus.summaryLabel
         )
         runCatching {
-            val dirCache = ScanDirectoryCache()
             val settings = settingsRepository.settingsFlow.first()
+            if (settings.developerDemoModeEnabled) {
+                _scanState.value = ScanProgressState(
+                    isScanning = false,
+                    scannedCount = 0,
+                    updatedCount = 0,
+                    statusText = "Demo Mode is active — local library scan paused.",
+                    permissionModeLabel = permStatus.summaryLabel
+                )
+                return@runCatching 0
+            }
+            val dirCache = ScanDirectoryCache()
             val scanFolders = db.customizationAndCacheDao().getScanFoldersOnce()
             val excludedPaths = scanFolders.filter { it.isExcluded }.map { normalizeFolderRule(it.uriOrPath) }
             val includedSafFolders = scanFolders.filter { it.isTreeUri && !it.isExcluded }

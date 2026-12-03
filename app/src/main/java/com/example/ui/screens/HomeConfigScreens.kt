@@ -79,6 +79,7 @@ import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -847,7 +848,8 @@ fun ShortcutsSettingsScreen(
                     Divider(color = ext.dividerColor)
                     val stripUrls = LocalDisplayTextPrefs.current.stripUrlsFromTags
                     val shortcutContext = LocalContext.current
-                    val vocalRemoverSupported = remember { isVocalRemoverSupportedDevice(shortcutContext) }
+                    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+                    val vocalRemoverSupported = remember(shortcutContext, devOverridesVersion) { isVocalRemoverSupportedDevice(shortcutContext) }
                     val entries: List<Triple<String, String, String>> = remember(
                         selectedKind,
                         playlists,

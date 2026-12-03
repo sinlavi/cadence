@@ -78,12 +78,14 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.LibraryTabKey
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
+import com.example.core.model.SearchFabAction
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
@@ -115,6 +117,7 @@ import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.ScreenFooterShortcutsSection
+import com.example.ui.components.SearchFilterEditableFab
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SortAndFilterDialog
 import com.example.ui.components.TrackArtwork
@@ -607,11 +610,19 @@ fun LibraryScreen(
         )
 
         val gesturePrefs = LocalGesturePrefs.current
+        val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN &&
+            selectedTrackIds.isEmpty() &&
+            selectedCollectionKeys.isEmpty()
+        var playlistsTabFabVisible by remember { mutableStateOf(false) }
+        val listFabBottomPad = if (showLibrarySearchFab) 96.dp else CadenceSpacing.xl
+        val gridFabBottomPad = if (showLibrarySearchFab) 96.dp else hPad
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = if (ext.isLiteSpeed) 0 else 1,
             userScrollEnabled = gesturePrefs.swipeLibraryTabs,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
         ) { page ->
             when (tabs[page]) {
                 LibraryTabKey.SONGS -> {
@@ -718,7 +729,7 @@ fun LibraryScreen(
                             LazyVerticalGrid(
                                 state = songsGridState,
                                 columns = songGridCols,
-                                contentPadding = PaddingValues(hPad),
+                                contentPadding = PaddingValues(start = hPad, top = hPad, end = hPad, bottom = gridFabBottomPad),
                                 verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                                 horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                                 modifier = Modifier
@@ -762,7 +773,11 @@ fun LibraryScreen(
                             }
                         } else {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                LazyColumn(state = songsListState, modifier = Modifier.fillMaxSize()) {
+                                LazyColumn(
+                                    state = songsListState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = listFabBottomPad)
+                                ) {
                                     itemsIndexed(filteredSongs, key = { _, t -> "lib_song_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(
@@ -882,7 +897,7 @@ fun LibraryScreen(
                             LazyVerticalGrid(
                                 state = albumsGridState,
                                 columns = albumGridCols,
-                                contentPadding = PaddingValues(hPad),
+                                contentPadding = PaddingValues(start = hPad, top = hPad, end = hPad, bottom = gridFabBottomPad),
                                 verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                                 horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                                 modifier = Modifier
@@ -932,7 +947,11 @@ fun LibraryScreen(
                                 }
                             }
                         } else {
-                            LazyColumn(state = albumsListState, modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = albumsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listFabBottomPad)
+                            ) {
                                 items(filteredAlbums, key = { "albl_${it.album}_${it.albumArtist}" }, contentType = { "collection_album" }) { album ->
                                     val key = "${album.album}::${album.albumArtist}"
                                     val isSelected = key in selectedCollectionKeys
@@ -999,12 +1018,15 @@ fun LibraryScreen(
                     onOpen = { onOpenArtist(it.artist, false) },
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
                     onOpenShortcut = onOpenShortcut,
-                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
+                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
                 )
 
                 LibraryTabKey.PLAYLISTS -> PlaylistsLibraryPane(
                     viewModel = viewModel,
                     externalQuery = filterQuery,
+                    hasOverlaySearchFab = showLibrarySearchFab,
+                    onPlayFabVisibleChange = { playlistsTabFabVisible = it },
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenSmartPlaylist = onOpenSmartPlaylist,
                     onPlaylistMore = onPlaylistMore,
@@ -1073,7 +1095,11 @@ fun LibraryScreen(
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         } else {
-                            LazyColumn(state = foldersListState, modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = foldersListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listFabBottomPad)
+                            ) {
                                 items(filteredFolders, key = { "fld_${it.folderPath}" }, contentType = { "collection_folder" }) { folder ->
                                     val isSelected = folder.folderPath in selectedCollectionKeys
                                     CollectionListRow(
@@ -1127,7 +1153,8 @@ fun LibraryScreen(
                     onOpen = { onOpenArtist(it.artist, true) },
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, true)) },
                     onOpenShortcut = onOpenShortcut,
-                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
+                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
                 )
 
                 LibraryTabKey.GENRES -> {
@@ -1180,7 +1207,11 @@ fun LibraryScreen(
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         } else {
-                            LazyColumn(state = genresListState, modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = genresListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listFabBottomPad)
+                            ) {
                                 items(filteredGenres, key = { "genre_${it.genre}" }, contentType = { "collection_genre" }) { g: GenreSummary ->
                                     val isSelected = g.genre in selectedCollectionKeys
                                     CollectionListRow(
@@ -1234,7 +1265,8 @@ fun LibraryScreen(
                     onOpen = { onOpenArtist(it.artist, false) },
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
                     onOpenShortcut = onOpenShortcut,
-                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null
+                    onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
+                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
                 )
 
                 LibraryTabKey.YEARS -> {
@@ -1287,7 +1319,11 @@ fun LibraryScreen(
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         } else {
-                            LazyColumn(state = yearsListState, modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = yearsListState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listFabBottomPad)
+                            ) {
                                 items(filteredYears, key = { "yr_${it.year}" }, contentType = { "collection_year" }) { y ->
                                     val k = y.year.toString()
                                     val isSelected = k in selectedCollectionKeys
@@ -1360,7 +1396,10 @@ fun LibraryScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor)
-                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listFabBottomPad)
+                            ) {
                                 items(filteredSmartViews, key = { it.name }, contentType = { "smart_view_row" }) { cat ->
                                     val haptic = LocalHapticFeedback.current
                                     val icon = when (cat) {
@@ -1514,7 +1553,10 @@ fun LibraryScreen(
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                             } else {
-                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = listFabBottomPad)
+                                ) {
                                     itemsIndexed(filteredSmartViewTracks, key = { _, t -> "sv_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(
@@ -1550,6 +1592,45 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
+        if (showLibrarySearchFab) {
+            val stackAbovePlaylistsFab = selectedTab == LibraryTabKey.PLAYLISTS && playlistsTabFabVisible
+            SearchFilterEditableFab(
+                action = settings.searchSmartFabAction,
+                hasQuery = filterQuery.isNotBlank(),
+                onOpenSmartSearch = onOpenSmartSearch,
+                onShuffleAction = {
+                    val pool = when {
+                        selectedTab == LibraryTabKey.SONGS -> filteredSongs
+                        selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks
+                        normFilter.isNotBlank() -> viewModel.allTracks.value.filter {
+                            val hay = it.normalizedSearch.ifBlank {
+                                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
+                            }
+                            hay.contains(normFilter)
+                        }
+                        else -> viewModel.allTracks.value
+                    }
+                    viewModel.executePlayShuffleFabAction(
+                        action = PlayShuffleFabAction.SHUFFLE,
+                        tracks = pool,
+                        emptyMessage = "No tracks available to shuffle."
+                    )
+                },
+                onClearQuery = {
+                    if (filterQuery.isNotBlank()) filterQuery = "" else onOpenSmartSearch()
+                },
+                onChangeDefaultAction = { act ->
+                    viewModel.updateSearchFabAction(act)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 16.dp,
+                        bottom = if (stackAbovePlaylistsFab) 84.dp else 16.dp
+                    )
+            )
+        }
         }
     }
 }
@@ -1611,7 +1692,8 @@ private fun ArtistListPane(
     onOpen: (ArtistSummary) -> Unit,
     onMore: (ArtistSummary) -> Unit,
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
-    onOpenScanSettings: (() -> Unit)? = null
+    onOpenScanSettings: (() -> Unit)? = null,
+    extraBottomPad: Dp = 0.dp
 ) {
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -1690,7 +1772,12 @@ private fun ArtistListPane(
             LazyVerticalGrid(
                 state = artistGridState,
                 columns = gridCols,
-                contentPadding = PaddingValues(hPad),
+                contentPadding = PaddingValues(
+                    start = hPad,
+                    top = hPad,
+                    end = hPad,
+                    bottom = if (extraBottomPad > 0.dp) extraBottomPad else hPad
+                ),
                 verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                 modifier = Modifier
@@ -1727,7 +1814,11 @@ private fun ArtistListPane(
                 }
             }
         } else {
-            LazyColumn(state = artistListState, modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = artistListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = if (extraBottomPad > 0.dp) extraBottomPad else CadenceSpacing.xl)
+            ) {
                 items(items, key = { "art_${isAlbumArtist}_${it.artist}" }, contentType = { "collection_artist" }) { artist ->
                     val isSelected = artist.artist in selectedKeys
                     ArtistRowItem(

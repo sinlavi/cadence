@@ -219,7 +219,6 @@ import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.cadenceSurfaceElevation
-import com.example.ui.theme.computeIsLiteSpeedDevice
 import com.example.ui.theme.extractArtworkPalette
 import com.example.ui.viewmodel.MainViewModel
 import kotlin.math.abs
@@ -375,9 +374,10 @@ fun CadenceApp(
         storageStatus.hasDirectFileWrite,
         settingsLoaded,
         statsLoaded,
-        settings.hasCompletedFirstSetup
+        settings.hasCompletedFirstSetup,
+        settings.developerDemoModeEnabled
     ) {
-        if (!settingsLoaded || !statsLoaded || !settings.hasCompletedFirstSetup) return@LaunchedEffect
+        if (!settingsLoaded || !statsLoaded || !settings.hasCompletedFirstSetup || settings.developerDemoModeEnabled) return@LaunchedEffect
         if (storageStatus.canScanLibrary) {
             if (storageStatus.hasMediaReadPermission &&
                 !storageStatus.hasDirectFileWrite &&
@@ -433,12 +433,10 @@ fun CadenceApp(
     }
 
     val isRuntimeThrottled by AdaptivePerformanceMonitor.isRuntimeThrottled.collectAsStateWithLifecycle()
-    val isLiteSpeedRuntime = remember(settings.performanceMode, isRuntimeThrottled) {
-        when (settings.performanceMode) {
-            PerformanceMode.LITESPEED -> true
-            PerformanceMode.STANDARD -> false
-            PerformanceMode.AUTO -> computeIsLiteSpeedDevice(context) || isRuntimeThrottled
-        }
+    val isPowerSaveMode by AdaptivePerformanceMonitor.isPowerSaveMode.collectAsStateWithLifecycle()
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val isLiteSpeedRuntime = remember(settings.performanceMode, isRuntimeThrottled, isPowerSaveMode, devOverridesVersion) {
+        AdaptivePerformanceMonitor.isEffectiveLiteSpeed(context, settings.performanceMode)
     }
 
     val startupReady = settingsLoaded && statsLoaded
@@ -2188,7 +2186,7 @@ fun CadenceApp(
                                                             0.14f
                                                         }
                                                     }
-                                                    val vocalRemoverSupported = remember(context) {
+                                                    val vocalRemoverSupported = remember(context, devOverridesVersion) {
                                                         com.example.ui.theme.isVocalRemoverSupportedDevice(context)
                                                     }
                                                     val isMiniVocalBuffering = vocalRemoverSupported &&
@@ -2488,6 +2486,9 @@ fun CadenceApp(
                                                 },
                                                 onOpenScanSettings = {
                                                     navController.navigate(CadenceRoute.Settings(initialCategory = "LIBRARY"))
+                                                },
+                                                onOpenDeveloperTools = {
+                                                    navController.navigate(CadenceRoute.Settings(initialCategory = "DEVELOPER_TOOLS"))
                                                 },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { alb -> openCollectionSheet(CollectionSheetTarget.Album(alb)) },

@@ -222,9 +222,18 @@ class CadenceApplication : Application(), ImageLoaderFactory {
         }
     }
 
+    fun clearImageMemoryCaches() {
+        appImageLoader?.memoryCache?.clear()
+        com.example.ui.components.ArtworkBitmapMemoryCache.clear()
+        com.example.ui.components.NoEmbeddedArtUriCache.clearAll()
+        com.example.ui.components.FailedArtworkUriCache.clearAll()
+        com.example.ui.components.ArtworkRevisionRegistry.bump(null, null)
+    }
+
     override fun newImageLoader(): ImageLoader {
         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val isLowRam = com.example.ui.theme.computeIsLiteSpeedDevice(this) || am?.isLowRamDevice == true
+        val isLowRam = com.example.ui.theme.AdaptivePerformanceMonitor.shouldUseLowMemoryArtwork(this) ||
+            (am?.isLowRamDevice == true && !com.example.ui.theme.AdaptivePerformanceMonitor.isHighResArtworkForced())
         return ImageLoader.Builder(this)
             .components {
                 add(com.example.ui.components.EmbeddedAudioArtworkKeyer())

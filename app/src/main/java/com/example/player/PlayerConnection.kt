@@ -16,6 +16,7 @@ import com.example.core.model.SortField
 import com.example.data.db.QueueDao
 import com.example.data.db.TrackDao
 import com.example.data.db.TrackEntity
+import com.example.data.db.isDemoTrack
 import com.example.data.preferences.SettingsRepository
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
@@ -89,6 +90,31 @@ class PlayerConnection(
 
     private val _progressState = MutableStateFlow(PlaybackProgressState())
     val progressState: StateFlow<PlaybackProgressState> = _progressState.asStateFlow()
+
+    private val _demoModeNotice = MutableStateFlow<String?>(null)
+    val demoModeNotice: StateFlow<String?> = _demoModeNotice.asStateFlow()
+
+    private var demoQueueTracks: List<TrackEntity> = emptyList()
+
+    fun dismissDemoModeNotice() {
+        _demoModeNotice.value = null
+    }
+
+    fun clearDemoPlaybackStateIfActive() {
+        if (demoQueueTracks.isEmpty() && _uiState.value.currentTrack?.isDemoTrack() != true) return
+        demoQueueTracks = emptyList()
+        _uiState.value = _uiState.value.copy(
+            currentTrack = null,
+            isPlaying = false,
+            isBuffering = false,
+            playWhenReady = false,
+            currentMediaIndex = 0,
+            queueSize = 0,
+            abLoopStartMs = null,
+            abLoopEndMs = null
+        )
+        _progressState.value = PlaybackProgressState()
+    }
 
     fun setUiForegroundActive(active: Boolean) {
         if (uiForegroundActive == active) return
@@ -309,8 +335,45 @@ class PlayerConnection(
 
     fun playTracks(tracks: List<TrackEntity>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        val idx = startIndex.coerceIn(0, tracks.lastIndex)
+        if (tracks[idx].isDemoTrack()) {
+            val orderedDemo = if (shuffle && tracks.size > 1) {
+                val chosen = tracks[idx]
+                listOf(chosen) + (tracks.take(idx) + tracks.drop(idx + 1)).shuffled()
+            } else {
+                tracks
+            }
+            val effectiveIdx = if (shuffle && tracks.size > 1) 0 else idx
+            val target = orderedDemo[effectiveIdx]
+            demoQueueTracks = orderedDemo
+            controller?.let { mc ->
+                mc.stop()
+                mc.clearMediaItems()
+            }
+            _uiState.value = _uiState.value.copy(
+                currentTrack = target,
+                isPlaying = false,
+                isBuffering = false,
+                playWhenReady = false,
+                shuffleEnabled = shuffle,
+                currentMediaIndex = effectiveIdx,
+                queueSize = orderedDemo.size,
+                abLoopStartMs = null,
+                abLoopEndMs = null
+            )
+            _progressState.value = PlaybackProgressState(positionMs = 0L, durationMs = target.durationMs.coerceAtLeast(0L))
+            _demoModeNotice.value = "Demo mode: \"${target.title}\" is metadata-only (no local audio file)."
+            val validIds = orderedDemo.map { it.id }.filter { it > 0L }
+            scope.launch(Dispatchers.IO) {
+                if (validIds.isNotEmpty()) {
+                    queueDao.replaceQueue(validIds)
+                }
+                settingsRepository.updateSettings { it.copy(shuffleEnabled = shuffle) }
+            }
+            return
+        }
+        demoQueueTracks = emptyList()
         withConnectedController { mc ->
-            val idx = startIndex.coerceIn(0, tracks.lastIndex)
             transientTracksByUri = tracks.filter { it.id <= 0L }.associateBy { it.contentUri }
             if (tracks[idx].id <= 0L) {
                 _uiState.value = _uiState.value.copy(currentTrack = tracks[idx])
@@ -455,6 +518,20 @@ class PlayerConnection(
     }
 
     fun playTrackFromQueueIndex(index: Int) {
+        if (demoQueueTracks.isNotEmpty()) {
+            if (index in demoQueueTracks.indices) {
+                val target = demoQueueTracks[index]
+                _uiState.value = _uiState.value.copy(
+                    currentTrack = target,
+                    isPlaying = false,
+                    currentMediaIndex = index,
+                    queueSize = demoQueueTracks.size
+                )
+                _progressState.value = PlaybackProgressState(0L, target.durationMs.coerceAtLeast(0L))
+                _demoModeNotice.value = "Demo mode: \"${target.title}\" is metadata-only (no local audio file)."
+            }
+            return
+        }
         val mc = controller ?: return
         if (index in 0 until mc.mediaItemCount) {
             mc.seekTo(index, 0L)
@@ -464,6 +541,12 @@ class PlayerConnection(
     }
 
     fun togglePlayPause() {
+        val current = _uiState.value.currentTrack
+        if (demoQueueTracks.isNotEmpty() || current?.isDemoTrack() == true) {
+            val title = current?.title ?: "This track"
+            _demoModeNotice.value = "Demo mode: \"$title\" has no local audio file to play."
+            return
+        }
         withConnectedController { mc ->
             if (mc.isPlaying) {
                 mc.pause()
@@ -560,6 +643,13 @@ class PlayerConnection(
     }
 
     fun next() {
+        if (demoQueueTracks.isNotEmpty()) {
+            val nextIdx = _uiState.value.currentMediaIndex + 1
+            if (nextIdx in demoQueueTracks.indices) {
+                playTrackFromQueueIndex(nextIdx)
+            }
+            return
+        }
         withConnectedController { mc ->
             if (mc.hasNextMediaItem()) {
                 mc.seekToNextMediaItem()
@@ -570,6 +660,13 @@ class PlayerConnection(
     }
 
     fun previous() {
+        if (demoQueueTracks.isNotEmpty()) {
+            val prevIdx = _uiState.value.currentMediaIndex - 1
+            if (prevIdx in demoQueueTracks.indices) {
+                playTrackFromQueueIndex(prevIdx)
+            }
+            return
+        }
         withConnectedController { mc ->
             if (mc.currentPosition > 3500L) {
                 mc.seekTo(0L)
@@ -771,14 +868,18 @@ class PlayerConnection(
     }
 
     fun clearQueue(): Boolean {
-        val mc = controller ?: return false
-        mc.stop()
-        mc.clearMediaItems()
+        val hadDemo = demoQueueTracks.isNotEmpty() || _uiState.value.currentTrack?.isDemoTrack() == true
+        clearDemoPlaybackStateIfActive()
+        val mc = controller
+        if (mc != null) {
+            mc.stop()
+            mc.clearMediaItems()
+            syncStateFromController(mc)
+        }
         scope.launch(Dispatchers.IO) {
             queueDao.clearQueue()
         }
-        syncStateFromController(mc)
-        return true
+        return hadDemo || mc != null
     }
 
     fun clearUpNext(): Boolean {

@@ -75,6 +75,10 @@ import com.example.player.DownloadedModelInfo
 import com.example.player.LyricsOverlayService
 import com.example.player.ModelDownloadStatus
 import com.example.player.NeuralSeparationState
+import com.example.ui.components.ArtworkBitmapMemoryCache
+import com.example.ui.components.ArtworkRevisionRegistry
+import com.example.ui.components.FailedArtworkUriCache
+import com.example.ui.components.NoEmbeddedArtUriCache
 import com.example.ui.components.invalidateTrackArtworkCache
 import com.example.ui.components.loadOriginalArtworkBytes
 import com.example.ui.components.loadTrackArtworkBitmap
@@ -100,6 +104,7 @@ import com.example.data.db.PlaylistEntity
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
+import com.example.data.db.isDemoTrack
 import com.example.data.tagger.AudioSnippetTrimmer
 import com.example.data.db.YearSummary
 import com.example.data.preferences.AppSettingsSnapshot
@@ -280,6 +285,13 @@ data class PostCreatePlaylistTrackPickerState(
     val preselectedTrackIds: List<Long> = emptyList()
 )
 
+data class DemoModeUiState(
+    val isLoading: Boolean = false,
+    val statusText: String = "",
+    val errorText: String? = null,
+    val demoTrackCount: Int = 0
+)
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val container = (application as CadenceApplication).container
@@ -305,6 +317,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val playbackState = container.playerConnection.uiState
     val playbackProgress = container.playerConnection.progressState
+    private val _demoModeUiState = MutableStateFlow(DemoModeUiState())
+    val demoModeUiState: StateFlow<DemoModeUiState> = _demoModeUiState.asStateFlow()
     val lyricsSyncState by lazy(LazyThreadSafetyMode.NONE) { container.lyricsSyncEngine.state }
     val scanState by lazy(LazyThreadSafetyMode.NONE) { container.libraryScanner.scanState }
     val eqState by lazy(LazyThreadSafetyMode.NONE) { container.audioEffectsController.state }
@@ -833,6 +847,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage(event.message)
             }
         }
+        viewModelScope.launch {
+            container.playerConnection.demoModeNotice.collect { notice ->
+                if (!notice.isNullOrBlank()) {
+                    showMessage(notice)
+                    container.playerConnection.dismissDemoModeNotice()
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val demoCount = db.trackDao().getAvailableDemoTrackCount()
+            if (demoCount > 0) {
+                _demoModeUiState.value = _demoModeUiState.value.copy(
+                    demoTrackCount = demoCount,
+                    statusText = "Loaded $demoCount random tracks from iTunes Search API."
+                )
+            }
+        }
     }
 
     fun observeTrackById(trackId: Long): Flow<TrackEntity?> = db.trackDao().observeTrackById(trackId)
@@ -1134,6 +1165,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoEnrichJob: Job? = null
 
     fun triggerLibraryScan(forceRefresh: Boolean = false) {
+        if (settings.value.developerDemoModeEnabled) {
+            showMessage("Demo Mode is active. Disable Demo Mode in Developer Tools to scan local files.")
+            return
+        }
         viewModelScope.launch {
             val res = container.libraryScanner.scanAll(forceRefresh)
             res.onSuccess { count ->
@@ -1156,7 +1191,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!wantTags && !wantLyrics) return
         autoEnrichJob?.cancel()
         autoEnrichJob = viewModelScope.launch(Dispatchers.IO) {
-            val maxTargets = if (AdaptivePerformanceMonitor.isEffectiveLiteSpeed(getApplication(), currentSettings.performanceMode)) 20 else 60
+            val maxTargets = if (AdaptivePerformanceMonitor.shouldCapLowModePerformance(getApplication())) 20 else 60
             val targets = newlyAddedUris.take(maxTargets)
             val threshold = currentSettings.autoMatchConfidenceThreshold
             val activePlayingId = playbackState.value.currentTrack?.id
@@ -4806,6 +4841,184 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("Added ${tracks.size} track(s) to queue.")
             }
             PlayShuffleFabAction.HIDDEN -> Unit
+        }
+    }
+
+    fun setDeveloperDemoMode(enabled: Boolean) {
+        if (_demoModeUiState.value.isLoading) return
+        if (enabled) {
+            fetchAndApplyDemoLibrary(isRefresh = false)
+        } else {
+            clearDemoLibraryAndRestoreLocal()
+        }
+    }
+
+    fun refreshDemoLibraryFromItunes() {
+        if (_demoModeUiState.value.isLoading) return
+        fetchAndApplyDemoLibrary(isRefresh = true)
+    }
+
+    private fun fetchAndApplyDemoLibrary(isRefresh: Boolean) {
+        viewModelScope.launch {
+            _demoModeUiState.value = _demoModeUiState.value.copy(
+                isLoading = true,
+                errorText = null,
+                statusText = "Fetching random music catalog from iTunes Search API..."
+            )
+            val result = withContext(Dispatchers.IO) {
+                container.metadataRepository.fetchRandomDemoLibraryFromItunes(
+                    batchCount = 6,
+                    perQueryLimit = 30
+                )
+            }
+            result.onSuccess { fetchedTracks ->
+                val curSettings = container.settingsRepository.currentSettings()
+                val hadRealPlayback = playbackState.value.currentTrack != null &&
+                    playbackState.value.currentTrack?.isDemoTrack() != true
+                container.playerConnection.clearDemoPlaybackStateIfActive()
+                if (hadRealPlayback || !isRefresh) {
+                    container.playerConnection.clearQueue()
+                }
+                val savedUnavailableIds = withContext(Dispatchers.IO) {
+                    val preservedUnavailable = if (curSettings.developerDemoModeEnabled) {
+                        curSettings.developerDemoSavedUnavailableIds
+                    } else {
+                        db.trackDao().getUnavailableNonDemoTrackIds().toSet()
+                    }
+                    db.trackDao().activateDemoTracks(fetchedTracks)
+                    preservedUnavailable
+                }
+                container.settingsRepository.updateSettings {
+                    it.copy(
+                        developerDemoModeEnabled = true,
+                        developerDemoSavedUnavailableIds = savedUnavailableIds
+                    )
+                }
+                container.playerConnection.notifyServiceSettingsChanged()
+                _demoModeUiState.value = DemoModeUiState(
+                    isLoading = false,
+                    statusText = "Loaded ${fetchedTracks.size} random iTunes metadata tracks (metadata only).",
+                    errorText = null,
+                    demoTrackCount = fetchedTracks.size
+                )
+                showMessage("Demo Mode active: loaded ${fetchedTracks.size} iTunes tracks.")
+            }.onFailure { err ->
+                val msg = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Failed to fetch random catalog from iTunes API."
+                _demoModeUiState.value = _demoModeUiState.value.copy(
+                    isLoading = false,
+                    statusText = "iTunes demo catalog fetch failed.",
+                    errorText = msg
+                )
+                showMessage("Demo Mode error: $msg")
+            }
+        }
+    }
+
+    fun clearDemoLibraryAndRestoreLocal() {
+        if (_demoModeUiState.value.isLoading) return
+        viewModelScope.launch {
+            _demoModeUiState.value = _demoModeUiState.value.copy(
+                isLoading = true,
+                errorText = null,
+                statusText = "Clearing demo catalog and restoring local library..."
+            )
+            val isDemoActiveInPlayer = playbackState.value.currentTrack?.isDemoTrack() == true
+            container.playerConnection.clearDemoPlaybackStateIfActive()
+            if (isDemoActiveInPlayer) {
+                container.playerConnection.clearQueue()
+            }
+            val curSettings = container.settingsRepository.currentSettings()
+            withContext(Dispatchers.IO) {
+                db.trackDao().deactivateDemoTracks(curSettings.developerDemoSavedUnavailableIds)
+                if (isDemoActiveInPlayer) {
+                    db.queueDao().clearQueue()
+                }
+            }
+            container.settingsRepository.updateSettings {
+                it.copy(
+                    developerDemoModeEnabled = false,
+                    developerDemoSavedUnavailableIds = emptySet()
+                )
+            }
+            container.playerConnection.notifyServiceSettingsChanged()
+            _demoModeUiState.value = DemoModeUiState(
+                isLoading = false,
+                statusText = "Demo Mode off — local library restored.",
+                errorText = null,
+                demoTrackCount = 0
+            )
+            showMessage("Demo Mode disabled and local library restored.")
+        }
+    }
+
+    fun updateDeveloperOverrideSettings(transform: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
+        viewModelScope.launch {
+            container.settingsRepository.updateSettings(transform)
+            container.playerConnection.notifyServiceSettingsChanged()
+        }
+    }
+
+    fun resetDeveloperRuntimeThrottle() {
+        AdaptivePerformanceMonitor.resetRuntimeThrottle()
+        showMessage("Reset runtime frame-drop throttle.")
+    }
+
+    fun clearDeveloperArtworkAndSearchCaches() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                container.database.customizationAndCacheDao().clearMetadataCache()
+            }
+            clearSearchHistory()
+            TextNormalizer.clearCaches()
+            (getApplication<Application>() as? com.example.CadenceApplication)?.clearImageMemoryCaches() ?: run {
+                ArtworkBitmapMemoryCache.clear()
+                NoEmbeddedArtUriCache.clearAll()
+                FailedArtworkUriCache.clearAll()
+                ArtworkRevisionRegistry.bump(null, null)
+            }
+            showMessage("Cleared artwork, metadata, and search caches.")
+        }
+    }
+
+    fun clearPlaybackDiagnosticsLog() {
+        container.playbackDiagnostics.clearAll()
+        showMessage("Cleared playback diagnostic logs.")
+    }
+
+    fun resetDeveloperOverridesToDefault() {
+        viewModelScope.launch {
+            container.settingsRepository.updateSettings {
+                it.copy(
+                    developerUnlockAllLowModeFeatures = false,
+                    developerForceEnableVocalRemover = false,
+                    developerForceFullGraphics = false,
+                    developerForceHighResArtwork = false,
+                    developerRemoveLowModeLimits = false,
+                    developerSimulateLowEndDevice = false
+                )
+            }
+            AdaptivePerformanceMonitor.resetRuntimeThrottle()
+            container.playerConnection.notifyServiceSettingsChanged()
+            showMessage("Reset all developer overrides to defaults.")
+        }
+    }
+
+    fun resetAllSettingsCleanly() {
+        viewModelScope.launch {
+            val curSettings = container.settingsRepository.currentSettings()
+            if (curSettings.developerDemoModeEnabled || playbackState.value.currentTrack?.isDemoTrack() == true) {
+                container.playerConnection.clearDemoPlaybackStateIfActive()
+                container.playerConnection.clearQueue()
+                withContext(Dispatchers.IO) {
+                    db.trackDao().deactivateDemoTracks(curSettings.developerDemoSavedUnavailableIds)
+                    db.queueDao().clearQueue()
+                }
+                _demoModeUiState.value = DemoModeUiState()
+            }
+            container.settingsRepository.resetAllSettings()
+            container.playerConnection.notifyServiceSettingsChanged()
+            showMessage("All settings reset to defaults.")
         }
     }
 }

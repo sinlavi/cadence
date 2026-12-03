@@ -90,6 +90,7 @@ import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SmartKaraokeControlsBody
 import com.example.ui.components.TrackArtwork
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -115,7 +116,8 @@ fun VocalRemoverScreen(
     val ext = LocalCadenceTheme.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isSupported = remember { isVocalRemoverSupportedDevice(context) }
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val isSupported = remember(context, devOverridesVersion) { isVocalRemoverSupportedDevice(context) }
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val accent = MaterialTheme.colors.primary

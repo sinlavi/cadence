@@ -75,9 +75,9 @@ import coil.size.Precision
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.example.core.model.ArtistArtworkStyle
 import com.example.core.util.TextNormalizer
+import com.example.data.db.DEMO_URI_PREFIX
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.LocalCadenceTheme
-import com.example.ui.theme.computeIsLiteSpeedDevice
 import com.example.ui.theme.contrastOnColor
 import com.kyant.taglib.TagLib
 import kotlinx.coroutines.CompletableDeferred
@@ -347,10 +347,13 @@ fun TrackArtwork(
         mutableStateOf(NoEmbeddedArtUriCache.hasKnownMissing(contentUri))
     }
 
+    val isDemoUri = contentUri?.startsWith(DEMO_URI_PREFIX) == true
+
     // Android's MediaStore albumart content provider often returns blurry low-res thumbnails (256-512px).
     // For full-res surfaces, extract embedded audio artwork first when available and fall back to MediaStore URI.
     val preferEmbeddedForHighRes = effectiveHighRes &&
         useEmbeddedFallback &&
+        !isDemoUri &&
         !contentUri.isNullOrBlank() &&
         !embeddedFailed &&
         artworkUri?.startsWith("content://media/") == true
@@ -363,14 +366,15 @@ fun TrackArtwork(
         effectiveHighRes,
         embeddedFailed,
         artRevision,
-        preferEmbeddedForHighRes
+        preferEmbeddedForHighRes,
+        isDemoUri
     ) {
         when {
             preferEmbeddedForHighRes -> {
                 EmbeddedAudioArtworkModel(contentUri = contentUri, highRes = true, revision = artRevision)
             }
             primaryModel != null && !primaryFailed -> primaryModel
-            useEmbeddedFallback && !contentUri.isNullOrBlank() && !embeddedFailed -> {
+            useEmbeddedFallback && !isDemoUri && !contentUri.isNullOrBlank() && !embeddedFailed -> {
                 EmbeddedAudioArtworkModel(contentUri = contentUri, highRes = effectiveHighRes, revision = artRevision)
             }
             else -> null
@@ -677,7 +681,7 @@ class EmbeddedAudioArtworkFetcher(
             NoEmbeddedArtUriCache.markMissing(model.contentUri)
             return@withContext null
         }
-        val isLegacyOrLowRam = computeIsLiteSpeedDevice(context) || AdaptivePerformanceMonitor.isRuntimeThrottled.value
+        val isLegacyOrLowRam = AdaptivePerformanceMonitor.shouldUseLowMemoryArtwork(context)
         val sampleSize = if (model.highRes) 1 else 2
         val maxDim = when {
             model.highRes && isLegacyOrLowRam -> 960
@@ -712,7 +716,7 @@ suspend fun loadTrackArtworkBitmap(
     artworkUri: String?,
     contentUri: String?,
     maxDimPx: Int = 256,
-    preferRgb565: Boolean = computeIsLiteSpeedDevice(context)
+    preferRgb565: Boolean = AdaptivePerformanceMonitor.shouldUseLowMemoryArtwork(context)
 ): Bitmap? = withContext(Dispatchers.IO) {
     if (!artworkUri.isNullOrBlank()) {
         runCatching {
@@ -799,7 +803,7 @@ private suspend fun extractEmbeddedPictureBytesShared(context: Context, contentU
     val deferred = CompletableDeferred<ByteArray?>()
     val racer = inFlightEmbeddedExtractions.putIfAbsent(contentUri, deferred)
     if (racer != null) return racer.await()
-    val semaphore = if (computeIsLiteSpeedDevice(context) || AdaptivePerformanceMonitor.isRuntimeThrottled.value) {
+    val semaphore = if (AdaptivePerformanceMonitor.shouldUseLowMemoryArtwork(context)) {
         liteEmbeddedExtractSemaphore
     } else {
         standardEmbeddedExtractSemaphore
@@ -821,6 +825,7 @@ private suspend fun extractEmbeddedPictureBytesShared(context: Context, contentU
 }
 
 private fun extractEmbeddedPictureBytes(context: Context, contentUri: String): ByteArray? {
+    if (contentUri.startsWith(DEMO_URI_PREFIX)) return null
     val uri = Uri.parse(contentUri)
     val isLocalPath = uri.scheme == "file" || contentUri.startsWith("/")
     // TagLib C++ header parse avoids Binder/MediaExtractor IPC overhead for embedded APIC/covr tags.
@@ -916,7 +921,10 @@ suspend fun loadOriginalArtworkBytes(
     artworkUri: String?,
     contentUri: String?
 ): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
-    val embedded = if (!contentUri.isNullOrBlank() && !NoEmbeddedArtUriCache.hasKnownMissing(contentUri)) {
+    val embedded = if (!contentUri.isNullOrBlank() &&
+        !contentUri.startsWith(DEMO_URI_PREFIX) &&
+        !NoEmbeddedArtUriCache.hasKnownMissing(contentUri)
+    ) {
         extractEmbeddedPictureBytesShared(context, contentUri)
     } else null
     if (embedded != null && embedded.isNotEmpty()) {

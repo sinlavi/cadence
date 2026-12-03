@@ -163,6 +163,7 @@ import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceQuickDoubleTap
 import com.example.ui.components.cadenceSliderDoubleTapReset
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.ArtworkPaletteColors
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
@@ -205,7 +206,8 @@ fun EqualizerScreen(
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     val eqContext = LocalContext.current
-    val vocalRemoverSupported = remember { isVocalRemoverSupportedDevice(eqContext) }
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val vocalRemoverSupported = remember(eqContext, devOverridesVersion) { isVocalRemoverSupportedDevice(eqContext) }
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val eqCtrl = viewModel.container.audioEffectsController
@@ -1915,6 +1917,7 @@ private enum class SettingsCategory(
     LYRICS_PROVIDERS("Lyrics & Online Providers", "LRCLIB, iTunes US, provider priority & API keys", "lyrics lrc lrclib itunes deezer musicbrainz discogs acoustid musixmatch api", AppIcons.Key),
     BACKUP_STORAGE("Backup, Restore & Export", "Full ZIP backup, restore & library CSV export", "backup restore zip csv export import", AppIcons.Backup),
     PRIVACY_DIAGNOSTICS("Insights, Cache & Diagnostics", "Listening charts, decoder inspector & error logs", "stats statistics insights cache history decoder logs", AppIcons.TableChart),
+    DEVELOPER_TOOLS("Developer Tools", "Demo mode, low-mode overrides, diagnostics & caches", "developer tools demo mode itunes random mock metadata test library low mode litespeed override unlock vocal remover graphics artwork throttle cache simulate", AppIcons.Tune),
     ABOUT("About & Reset", "App logo, version, architecture & factory reset", "about version reset defaults", Icons.Default.Info)
 }
 
@@ -1957,6 +1960,7 @@ fun SettingsScreen(
     val stats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
     val playbackErrors by viewModel.playbackErrors.collectAsStateWithLifecycle()
+    val demoModeState by viewModel.demoModeUiState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -2087,9 +2091,8 @@ fun SettingsScreen(
                 Button(
                     elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
                     onClick = {
-                        scope.launch { viewModel.container.settingsRepository.resetAllSettings() }
+                        viewModel.resetAllSettingsCleanly()
                         showResetConfirm = false
-                        viewModel.showMessage("All settings reset to defaults.")
                     }
                 ) { SingleLineButtonLabel("RESET") }
             },
@@ -2198,6 +2201,27 @@ fun SettingsScreen(
                                 SettingsCategory.LYRICS_PROVIDERS -> if (settings.networkLookupsEnabled) "Online allowed • ${settings.lyricsStorageMode.label}" else "Strictly Offline"
                                 SettingsCategory.BACKUP_STORAGE -> "ZIP archive & CSV metadata export"
                                 SettingsCategory.PRIVACY_DIAGNOSTICS -> "${playbackErrors.size} playback diagnostic(s)"
+                                SettingsCategory.DEVELOPER_TOOLS -> {
+                                    val overrideCount = listOf(
+                                        settings.developerUnlockAllLowModeFeatures,
+                                        settings.developerForceEnableVocalRemover,
+                                        settings.developerForceFullGraphics,
+                                        settings.developerForceHighResArtwork,
+                                        settings.developerRemoveLowModeLimits,
+                                        settings.developerSimulateLowEndDevice
+                                    ).count { it }
+                                    buildString {
+                                        if (settings.developerDemoModeEnabled) {
+                                            val demoCount = demoModeState.demoTrackCount.takeIf { it > 0 } ?: (stats?.totalTracks ?: 0)
+                                            append("Demo Mode ($demoCount)")
+                                        } else {
+                                            append("Demo Mode off")
+                                        }
+                                        if (overrideCount > 0) {
+                                            append(" • $overrideCount override(s)")
+                                        }
+                                    }
+                                }
                                 SettingsCategory.ABOUT -> "Cadence v${BuildConfig.VERSION_NAME}"
                             }
                             val isSelectedInRail = twoPane && selectedCategoryForPane == cat
@@ -2676,7 +2700,9 @@ fun SettingsScreen(
                 } else {
                     LazyColumn(
                         state = detailListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("settings_detail_list"),
                         contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
                     ) {
                         when (detailCategory) {
@@ -4061,6 +4087,317 @@ fun SettingsScreen(
                                             ) { SingleLineButtonLabel("CLEAR CACHE") }
                                         }
                                     }
+                                }
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+                    }
+
+                    SettingsCategory.DEVELOPER_TOOLS -> {
+                        item {
+                            val activeDemoCount = demoModeState.demoTrackCount.takeIf { it > 0 }
+                                ?: if (settings.developerDemoModeEnabled) (stats?.totalTracks ?: 0) else 0
+                            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    FullWidthSectionHeader(
+                                        "Developer Demo Mode",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+                                    if (demoModeState.isLoading) {
+                                        LinearProgressIndicator(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("dev_demo_loading_indicator")
+                                        )
+                                    }
+                                    if (demoModeState.statusText.isNotBlank() || !demoModeState.errorText.isNullOrBlank()) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = hPad, vertical = CadenceSpacing.xs),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            if (demoModeState.statusText.isNotBlank()) {
+                                                Text(
+                                                    text = demoModeState.statusText,
+                                                    style = MaterialTheme.typography.caption,
+                                                    color = ext.subtleText,
+                                                    modifier = Modifier.testTag("dev_demo_status_text")
+                                                )
+                                            }
+                                            demoModeState.errorText?.takeIf { it.isNotBlank() }?.let { errMsg ->
+                                                Text(
+                                                    text = errMsg,
+                                                    style = MaterialTheme.typography.caption,
+                                                    color = MaterialTheme.colors.error,
+                                                    modifier = Modifier.testTag("dev_demo_error_text")
+                                                )
+                                            }
+                                        }
+                                    }
+                                    SettingSwitchRow(
+                                        title = "Demo Mode (iTunes Random Library)",
+                                        subtitle = if (settings.developerDemoModeEnabled && stats != null) {
+                                            "Active • $activeDemoCount tracks, ${stats!!.totalAlbums} albums, ${stats!!.totalArtists} artists"
+                                        } else {
+                                            "Populate library with random iTunes metadata without local audio files"
+                                        },
+                                        checked = settings.developerDemoModeEnabled,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.CloudDownload,
+                                        modifier = Modifier.testTag("dev_demo_mode_switch")
+                                    ) { enabled ->
+                                        if (!demoModeState.isLoading) {
+                                            viewModel.setDeveloperDemoMode(enabled)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = if (settings.developerDemoModeEnabled) {
+                                            "Generate New Random iTunes Library"
+                                        } else {
+                                            "Load Random iTunes Demo Library"
+                                        },
+                                        subtitle = "Fetch fresh random tracks, albums, artists & artwork from iTunes API",
+                                        trailingText = if (settings.developerDemoModeEnabled && activeDemoCount > 0) "$activeDemoCount" else null,
+                                        icon = Icons.Default.Refresh,
+                                        showChevron = false,
+                                        enabled = !demoModeState.isLoading,
+                                        onClick = { viewModel.refreshDemoLibraryFromItunes() },
+                                        modifier = Modifier.testTag("dev_refresh_demo_library_btn")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Clear Demo Library & Restore Local",
+                                        subtitle = "Remove demo metadata items and restore your local indexed library",
+                                        icon = Icons.Default.Delete,
+                                        iconTint = MaterialTheme.colors.error,
+                                        showChevron = false,
+                                        enabled = !demoModeState.isLoading && (settings.developerDemoModeEnabled || activeDemoCount > 0),
+                                        onClick = { viewModel.clearDemoLibraryAndRestoreLocal() },
+                                        modifier = Modifier.testTag("dev_clear_demo_library_btn")
+                                    )
+                                }
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Spacer(Modifier.height(CadenceSpacing.sm))
+                        }
+
+                        item {
+                            val masterUnlocked = settings.developerUnlockAllLowModeFeatures
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    FullWidthSectionHeader(
+                                        "Low-Mode Feature Overrides",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+                                    SettingSwitchRow(
+                                        title = "Unlock All Low-Mode Features",
+                                        subtitle = "Bypass all low-RAM, legacy Android, Battery Saver & frame-throttle restrictions",
+                                        checked = settings.developerUnlockAllLowModeFeatures,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.LockOpen,
+                                        modifier = Modifier.testTag("dev_unlock_all_low_mode_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerUnlockAllLowModeFeatures = v)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Force Enable Vocal Remover & Karaoke",
+                                        subtitle = buildString {
+                                            append("Allow AI stem separation & live vocal removal even on low-end devices")
+                                            if (masterUnlocked && !settings.developerForceEnableVocalRemover) {
+                                                append(" (Unlocked by Unlock All)")
+                                            }
+                                        },
+                                        checked = settings.developerForceEnableVocalRemover,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Mic,
+                                        modifier = Modifier.testTag("dev_force_vocal_remover_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerForceEnableVocalRemover = v)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Force Full Graphics & Animations",
+                                        subtitle = buildString {
+                                            append("Enable shadows, ambient backdrop, palette extraction & full motion tier")
+                                            if (masterUnlocked && !settings.developerForceFullGraphics) {
+                                                append(" (Unlocked by Unlock All)")
+                                            }
+                                        },
+                                        checked = settings.developerForceFullGraphics,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.AutoAwesome,
+                                        modifier = Modifier.testTag("dev_force_full_graphics_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerForceFullGraphics = v)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Force High-Res Artwork Decoding",
+                                        subtitle = buildString {
+                                            append("Use full-resolution 1440px cover decoding & higher extraction concurrency")
+                                            if (masterUnlocked && !settings.developerForceHighResArtwork) {
+                                                append(" (Unlocked by Unlock All)")
+                                            }
+                                        },
+                                        checked = settings.developerForceHighResArtwork,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.HighQuality,
+                                        modifier = Modifier.testTag("dev_force_highres_art_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerForceHighResArtwork = v)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Remove Low-Mode Batch & Engine Caps",
+                                        subtitle = buildString {
+                                            append("Unlock full ExoPlayer buffer budgets, ONNX threads & tag enrichment caps")
+                                            if (masterUnlocked && !settings.developerRemoveLowModeLimits) {
+                                                append(" (Unlocked by Unlock All)")
+                                            }
+                                        },
+                                        checked = settings.developerRemoveLowModeLimits,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.Bolt,
+                                        modifier = Modifier.testTag("dev_remove_low_mode_limits_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerRemoveLowModeLimits = v)
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Simulate Low-End Device (QA)",
+                                        subtitle = "Emulate low-RAM / LiteSpeed hardware gating for testing overrides",
+                                        checked = settings.developerSimulateLowEndDevice,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.PhoneAndroid,
+                                        modifier = Modifier.testTag("dev_simulate_low_end_switch")
+                                    ) { v ->
+                                        viewModel.updateDeveloperOverrideSettings {
+                                            it.copy(developerSimulateLowEndDevice = v)
+                                        }
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Spacer(Modifier.height(CadenceSpacing.sm))
+                        }
+
+                        item {
+                            val isRuntimeThrottled by AdaptivePerformanceMonitor.isRuntimeThrottled.collectAsStateWithLifecycle()
+                            val isPowerSave by AdaptivePerformanceMonitor.isPowerSaveMode.collectAsStateWithLifecycle()
+                            val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+                            val isHardwareLite = remember(context) {
+                                com.example.ui.theme.computeIsLiteSpeedDevice(context)
+                            }
+                            val vocalSupportedNow = remember(context, devOverridesVersion) {
+                                isVocalRemoverSupportedDevice(context)
+                            }
+                            val effectiveLiteNow = remember(
+                                settings.performanceMode,
+                                isRuntimeThrottled,
+                                isPowerSave,
+                                devOverridesVersion
+                            ) {
+                                AdaptivePerformanceMonitor.isEffectiveLiteSpeed(context, settings.performanceMode)
+                            }
+                            val motionTierNow = remember(
+                                effectiveLiteNow,
+                                settings.themeConfig.reducedMotion,
+                                isPowerSave,
+                                devOverridesVersion
+                            ) {
+                                AdaptivePerformanceMonitor.resolveMotionTier(
+                                    isLiteSpeed = effectiveLiteNow,
+                                    reducedMotion = settings.themeConfig.reducedMotion,
+                                    powerSaveMode = isPowerSave
+                                )
+                            }
+
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    FullWidthSectionHeader(
+                                        "Runtime Diagnostics & Developer Actions",
+                                        Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                    )
+                                    SettingsActionRow(
+                                        title = "Runtime Capability Snapshot",
+                                        subtitle = "SDK ${Build.VERSION.SDK_INT} • HW Lite: $isHardwareLite • Vocal Remover: ${if (vocalSupportedNow) "Unlocked" else "Locked"} • Motion: ${motionTierNow.name} • Throttle: $isRuntimeThrottled • Battery Saver: $isPowerSave",
+                                        trailingText = if (effectiveLiteNow) "LITE" else "FULL",
+                                        icon = AppIcons.Speed,
+                                        showChevron = false,
+                                        onClick = {
+                                            viewModel.showMessage(
+                                                "Runtime: Motion=${motionTierNow.name}, Vocal=${if (vocalSupportedNow) "Unlocked" else "Locked"}, Lite=$effectiveLiteNow"
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("dev_runtime_snapshot_row")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Reset Runtime Frame Throttle",
+                                        subtitle = if (isRuntimeThrottled) {
+                                            "Throttle active from slow frames or trim-memory — tap to clear"
+                                        } else {
+                                            "No runtime frame-drop throttle active"
+                                        },
+                                        trailingText = if (isRuntimeThrottled) "ACTIVE" else "OK",
+                                        icon = AppIcons.Bolt,
+                                        showChevron = false,
+                                        onClick = { viewModel.resetDeveloperRuntimeThrottle() },
+                                        modifier = Modifier.testTag("dev_reset_throttle_btn")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Clear Artwork, Metadata & Search Caches",
+                                        subtitle = "Evict image memory caches, embedded-art cache & recent search history",
+                                        icon = AppIcons.Storage,
+                                        showChevron = false,
+                                        onClick = { viewModel.clearDeveloperArtworkAndSearchCaches() },
+                                        modifier = Modifier.testTag("dev_clear_caches_btn")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Clear Playback Diagnostic Logs",
+                                        subtitle = "${playbackErrors.size} recorded decoder or playback diagnostic(s)",
+                                        trailingText = "${playbackErrors.size}",
+                                        icon = AppIcons.Hearing,
+                                        showChevron = false,
+                                        enabled = playbackErrors.isNotEmpty(),
+                                        onClick = { viewModel.clearPlaybackDiagnosticsLog() },
+                                        modifier = Modifier.testTag("dev_clear_diagnostics_btn")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Launch First-Time Setup Wizard",
+                                        subtitle = "Preview onboarding folders, theme & playback setup",
+                                        icon = AppIcons.Tune,
+                                        onClick = onOpenSetupWizard,
+                                        modifier = Modifier.testTag("dev_launch_setup_wizard_btn")
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingsActionRow(
+                                        title = "Reset All Developer Overrides",
+                                        subtitle = "Restore default hardware low-mode gating & QA flags",
+                                        icon = AppIcons.Restore,
+                                        iconTint = MaterialTheme.colors.error,
+                                        showChevron = false,
+                                        onClick = { viewModel.resetDeveloperOverridesToDefault() },
+                                        modifier = Modifier.testTag("dev_reset_overrides_btn")
+                                    )
                                 }
                             }
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)

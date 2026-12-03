@@ -107,6 +107,7 @@ import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.rememberStorageWritePermissionHelper
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -132,7 +133,8 @@ fun ToolsHubScreen(
 ) {
     val ext = LocalCadenceTheme.current
     val context = LocalContext.current
-    val vocalRemoverSupported = remember { isVocalRemoverSupportedDevice(context) }
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val vocalRemoverSupported = remember(context, devOverridesVersion) { isVocalRemoverSupportedDevice(context) }
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val stats by viewModel.libraryStats.collectAsStateWithLifecycle()

@@ -3,10 +3,12 @@ package com.example.data.metadata
 import com.example.core.model.MetadataCandidate
 import com.example.core.model.ProviderId
 import com.example.core.util.TextNormalizer
+import com.example.data.db.DEMO_URI_PREFIX
 import com.example.data.db.MetadataCacheDaoHelper
 import com.example.data.db.TrackEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.preferences.SettingsRepository
+import kotlin.random.Random
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -572,6 +574,54 @@ class MetadataRepository(
         return runCatching { cacheJson.decodeFromString<List<MetadataCandidate>>(raw) }.getOrNull()
     }
 
+    suspend fun fetchRandomDemoLibraryFromItunes(
+        batchCount: Int = 6,
+        perQueryLimit: Int = 30
+    ): Result<List<TrackEntity>> = withContext(Dispatchers.IO) {
+        val random = Random(System.currentTimeMillis())
+        val selectedTerms = DEMO_SEED_TERMS.shuffled(random).take(batchCount.coerceIn(1, DEMO_SEED_TERMS.size))
+        val collected = mutableListOf<ItunesTrackItem>()
+        var lastError: Throwable? = null
+        var hadSuccessfulCall = false
+
+        for (term in selectedTerms) {
+            runCatching {
+                val resp = itunesApi.searchTracks(
+                    term = term,
+                    country = "US",
+                    media = "music",
+                    entity = "song",
+                    limit = perQueryLimit.coerceIn(10, 50)
+                )
+                if (resp.isSuccessful) {
+                    hadSuccessfulCall = true
+                    collected.addAll(resp.body()?.results.orEmpty())
+                } else {
+                    lastError = IllegalStateException("iTunes API HTTP ${resp.code()}")
+                }
+            }.onFailure { err ->
+                lastError = err
+            }
+        }
+
+        val mapped = buildDemoLibraryFromItunesItems(
+            items = collected,
+            nowMs = System.currentTimeMillis(),
+            random = random
+        )
+        if (mapped.isEmpty()) {
+            val msg = if (!hadSuccessfulCall) {
+                lastError?.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Could not reach iTunes Search API. Check your internet connection."
+            } else {
+                "iTunes Search API returned no music tracks for the random seed queries."
+            }
+            Result.failure(IllegalStateException(msg, lastError))
+        } else {
+            Result.success(mapped)
+        }
+    }
+
     private suspend fun writeCachedList(key: String, provider: ProviderId, items: List<MetadataCandidate>) {
         val json = cacheJson.encodeToString(items)
         cacheHelper.putJson(key, provider.name, json)
@@ -579,5 +629,125 @@ class MetadataRepository(
 
     companion object {
         private const val LrcLibApiUserAgent = "CadenceMusicPlayer/1.0.0 (cadence-player.local)"
+
+        private val DEMO_SEED_TERMS = listOf(
+            "indie pop", "electronic", "synthwave", "jazz", "rock", "ambient",
+            "acoustic", "neo soul", "alternative", "classical", "hip hop", "lo-fi",
+            "blues", "funk", "disco", "folk", "r&b", "soundtrack",
+            "midnight", "dream", "summer", "neon", "echo", "horizon"
+        )
+
+        private val ARTWORK_DIM_REGEX = Regex("\\d+x\\d+bb")
+
+        fun upscaleItunesArtworkUrl(rawUrl: String?): String? {
+            val clean = rawUrl?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val https = if (clean.startsWith("http://", ignoreCase = true)) {
+                "https://" + clean.substring(7)
+            } else clean
+            return https.replace(ARTWORK_DIM_REGEX, "600x600bb")
+        }
+
+        fun mapItunesItemToDemoTrack(
+            item: ItunesTrackItem,
+            index: Int,
+            nowMs: Long = System.currentTimeMillis(),
+            random: Random = Random.Default
+        ): TrackEntity? {
+            val title = item.trackName?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val artist = item.artistName?.trim()?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+            val album = item.collectionName?.trim()?.takeIf { it.isNotBlank() } ?: "$title - Single"
+            val albumArtist = item.collectionArtistName?.trim()?.takeIf { it.isNotBlank() } ?: artist
+            val genre = item.primaryGenreName?.trim().orEmpty()
+            val releaseDate = item.releaseDate?.trim()?.take(10).orEmpty()
+            val year = releaseDate.take(4).toIntOrNull()?.coerceIn(1900, 2100) ?: 0
+            val durationMs = (item.trackTimeMillis ?: 195_000L).coerceIn(15_000L, 3_600_000L)
+            val extId = item.trackId?.takeIf { it > 0L }
+                ?: abs("${title.lowercase()}|${artist.lowercase()}|${album.lowercase()}".hashCode().toLong()).coerceAtLeast(1L)
+            val contentUri = "${DEMO_URI_PREFIX}itunes/$extId"
+            val artworkUri = upscaleItunesArtworkUrl(item.artworkUrl100)
+            val albumId = abs("${album.lowercase()}||${albumArtist.lowercase()}".hashCode().toLong()).coerceAtLeast(1L)
+
+            val nowSec = nowMs / 1000L
+            val dateAddedSec = nowSec - (index.toLong() * 3_600L) - random.nextLong(60L, 3_600L)
+            val roll = random.nextFloat()
+            val isFavorite = roll < 0.16f
+            val rating = when {
+                isFavorite -> random.nextInt(4, 6)
+                roll < 0.28f -> random.nextInt(3, 6)
+                else -> 0
+            }
+            val hasPlays = roll < 0.34f
+            val playCount = if (hasPlays) random.nextInt(1, 18) else 0
+            val totalListenMs = if (playCount > 0) durationMs * playCount else 0L
+            val lastPlayedAt = if (playCount > 0) {
+                nowMs - random.nextLong(10L * 60_000L, 7L * 24L * 3_600_000L)
+            } else 0L
+            val lastResumePosMs = if (durationMs > 120_000L && random.nextFloat() < 0.10f) {
+                (durationMs / 3L).coerceAtLeast(20_000L)
+            } else 0L
+
+            val normSearch = TextNormalizer.normalizeForSearch("$title $artist $album $albumArtist $genre")
+            return TrackEntity(
+                mediaStoreId = null,
+                contentUri = contentUri,
+                filePath = "",
+                fileName = "$artist - $title.m4a",
+                folderPath = "",
+                folderName = "iTunes Demo Catalog",
+                title = title,
+                artist = artist,
+                album = album,
+                albumArtist = albumArtist,
+                genre = genre,
+                releaseDate = releaseDate,
+                year = year,
+                trackNumber = item.trackNumber ?: ((index % 12) + 1),
+                totalTracks = item.trackCount ?: 0,
+                discNumber = item.discNumber ?: 1,
+                durationMs = durationMs,
+                fileSizeBytes = 0L,
+                dateAddedSec = dateAddedSec,
+                dateModifiedSec = dateAddedSec,
+                format = "M4A",
+                codec = "AAC",
+                bitrateKbps = 256,
+                sampleRateHz = 44100,
+                bitDepth = 16,
+                channels = 2,
+                albumId = albumId,
+                artworkUri = artworkUri,
+                hasEmbeddedArtwork = false,
+                hasLyrics = false,
+                isFavorite = isFavorite,
+                rating = rating,
+                playCount = playCount,
+                totalListenMs = totalListenMs,
+                lastPlayedAt = lastPlayedAt,
+                lastResumePosMs = lastResumePosMs,
+                normalizedSearch = normSearch,
+                isAvailable = true,
+                lastScannedAt = nowMs
+            )
+        }
+
+        fun buildDemoLibraryFromItunesItems(
+            items: List<ItunesTrackItem>,
+            nowMs: Long = System.currentTimeMillis(),
+            random: Random = Random.Default
+        ): List<TrackEntity> {
+            val seenIds = HashSet<Long>()
+            val seenPairs = HashSet<String>()
+            val deduped = items.filter { item ->
+                val titleKey = item.trackName?.trim()?.lowercase().orEmpty()
+                val artistKey = item.artistName?.trim()?.lowercase().orEmpty()
+                if (titleKey.isBlank()) return@filter false
+                val tid = item.trackId
+                if (tid != null && tid > 0L && !seenIds.add(tid)) return@filter false
+                seenPairs.add("$titleKey\u0000$artistKey")
+            }
+            return deduped.shuffled(random).mapIndexedNotNull { idx, item ->
+                mapItunesItemToDemoTrack(item, idx, nowMs, random)
+            }
+        }
     }
 }

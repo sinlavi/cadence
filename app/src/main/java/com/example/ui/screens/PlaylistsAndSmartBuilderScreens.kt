@@ -149,6 +149,8 @@ import java.util.UUID
 fun PlaylistsLibraryPane(
     viewModel: MainViewModel,
     externalQuery: String? = null,
+    hasOverlaySearchFab: Boolean = false,
+    onPlayFabVisibleChange: (Boolean) -> Unit = {},
     onOpenPlaylist: (Long) -> Unit,
     onOpenSmartPlaylist: (Long) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
@@ -429,6 +431,19 @@ fun PlaylistsLibraryPane(
         val showPlaylistsFab = selectedPlaylistIds.isEmpty() &&
             settings.playlistPlayFabAction != PlayShuffleFabAction.HIDDEN &&
             ((selectedTab == 0 && filteredPlaylists.isNotEmpty()) || (selectedTab == 1 && filteredSmartPlaylists.isNotEmpty()))
+        LaunchedEffect(showPlaylistsFab) {
+            onPlayFabVisibleChange(showPlaylistsFab)
+        }
+        val listBottomPad = when {
+            showPlaylistsFab && hasOverlaySearchFab -> 152.dp
+            showPlaylistsFab || hasOverlaySearchFab -> 96.dp
+            else -> CadenceSpacing.xl
+        }
+        val gridBottomPad = when {
+            showPlaylistsFab && hasOverlaySearchFab -> 152.dp
+            showPlaylistsFab || hasOverlaySearchFab -> 96.dp
+            else -> hPad
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         val animEnabled = !(ext.config.reducedMotion || ext.isLiteSpeed)
@@ -565,7 +580,7 @@ fun PlaylistsLibraryPane(
                         start = hPad,
                         top = hPad,
                         end = hPad,
-                        bottom = if (showPlaylistsFab) 96.dp else hPad
+                        bottom = gridBottomPad
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
@@ -604,7 +619,7 @@ fun PlaylistsLibraryPane(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = if (showPlaylistsFab) 96.dp else CadenceSpacing.xl)
+                    contentPadding = PaddingValues(bottom = listBottomPad)
                 ) {
                     items(filteredPlaylists, key = { "pl_${it.id}" }, contentType = { "playlist_row" }) { pl ->
                         val isSelected = pl.id in selectedPlaylistIds
@@ -750,7 +765,7 @@ fun PlaylistsLibraryPane(
                         start = hPad,
                         top = hPad,
                         end = hPad,
-                        bottom = if (showPlaylistsFab) 96.dp else hPad
+                        bottom = gridBottomPad
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
@@ -777,7 +792,7 @@ fun PlaylistsLibraryPane(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = if (showPlaylistsFab) 96.dp else CadenceSpacing.xl)
+                    contentPadding = PaddingValues(bottom = listBottomPad)
                 ) {
                     items(filteredSmartPlaylists, key = { "sp_${it.id}" }, contentType = { "smart_row" }) { sp ->
                         CollectionListRow(

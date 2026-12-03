@@ -18,7 +18,7 @@ import com.example.data.db.TrackDao
 import com.example.data.db.TrackEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.data.tagger.TagEditorEngine
-import com.example.ui.theme.computeIsLiteSpeedDevice
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -342,7 +342,7 @@ class NeuralVocalSeparator(
 
                     val spec = KaraokeAiModels.byId(modelId)
                     val baseConfig = modelManager.getResolvedConfig(spec)
-                    val isLite = computeIsLiteSpeedDevice(context)
+                    val isLite = AdaptivePerformanceMonitor.shouldCapLowModePerformance(context)
                     val cpuCount = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
                     val threads = if (isLite) minOf(4, cpuCount) else minOf(6, cpuCount)
 

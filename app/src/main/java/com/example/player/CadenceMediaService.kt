@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.QueueHistoryEntity
 import com.example.data.db.TrackEntity
+import com.example.data.db.isDemoTrack
 import com.example.widget.CadenceWidgetUpdater
 import java.io.File
 import kotlin.math.roundToInt
@@ -502,7 +503,7 @@ class CadenceMediaService : MediaLibraryService() {
                     }
                     CadenceWidgetUpdater.ACTION_SHUFFLE_PLAY_ALL -> {
                         val all = withContext(Dispatchers.IO) {
-                            container.database.trackDao().getAllAvailableTracks()
+                            container.database.trackDao().getAllAvailableTracks().filter { !it.isDemoTrack() }
                         }.shuffled()
                         if (all.isNotEmpty()) {
                             player.shuffleModeEnabled = true
@@ -621,7 +622,7 @@ class CadenceMediaService : MediaLibraryService() {
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
 
-        val isLiteDevice = com.example.ui.theme.computeIsLiteSpeedDevice(this)
+        val isLiteDevice = com.example.ui.theme.AdaptivePerformanceMonitor.shouldCapLowModePerformance(this)
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 if (isLiteDevice) 4_000 else 8_000,
@@ -812,6 +813,10 @@ class CadenceMediaService : MediaLibraryService() {
                             }
                         }
                     }
+                    return
+                }
+                if (currentTrackContentUri?.startsWith(com.example.data.db.DEMO_URI_PREFIX) == true) {
+                    player.stop()
                     return
                 }
                 container.playbackDiagnostics.recordError(
@@ -1007,11 +1012,11 @@ class CadenceMediaService : MediaLibraryService() {
                         val initPitch = KaraokeAudioProcessor.effectivePlaybackPitch(settings.playbackPitch, settings)
                         player.playbackParameters = PlaybackParameters(settings.playbackSpeed, initPitch)
 
-                        // Restore persisted queue on startup
+                        // Restore persisted queue on startup (skip metadata-only demo items)
                         val queueIds = container.database.queueDao().getQueueTrackIdsOnce()
-                        if (queueIds.isNotEmpty()) {
+                        if (queueIds.isNotEmpty() && !settings.developerDemoModeEnabled) {
                             val tracksById = container.database.trackDao().getTracksByIds(queueIds).associateBy { it.id }
-                            val ordered = queueIds.mapNotNull { tracksById[it] }
+                            val ordered = queueIds.mapNotNull { tracksById[it] }.filter { !it.isDemoTrack() }
                             if (ordered.isNotEmpty()) {
                                 val (savedTrackId, savedPosMs) = container.settingsRepository.getLastPlaybackPosition()
                                 val targetTrackId = if (savedTrackId > 0L) savedTrackId else settings.lastPlayedTrackId
@@ -1723,7 +1728,7 @@ class CadenceMediaService : MediaLibraryService() {
         if (intent?.action == CadenceWidgetUpdater.ACTION_SHUFFLE_PLAY_ALL) {
             serviceScope.launch {
                 val all = withContext(Dispatchers.IO) {
-                    container.database.trackDao().getAllAvailableTracks()
+                    container.database.trackDao().getAllAvailableTracks().filter { !it.isDemoTrack() }
                 }.shuffled()
                 if (all.isNotEmpty() && ::player.isInitialized) {
                     player.shuffleModeEnabled = true
@@ -2005,9 +2010,9 @@ class CadenceMediaService : MediaLibraryService() {
                 val result = runCatching {
                     val settings = container.settingsRepository.currentSettings()
                     val queueIds = container.database.queueDao().getQueueTrackIdsOnce()
-                    if (queueIds.isNotEmpty()) {
+                    if (queueIds.isNotEmpty() && !settings.developerDemoModeEnabled) {
                         val tracksById = container.database.trackDao().getTracksByIds(queueIds).associateBy { it.id }
-                        val ordered = queueIds.mapNotNull { tracksById[it] }
+                        val ordered = queueIds.mapNotNull { tracksById[it] }.filter { !it.isDemoTrack() }
                         if (ordered.isNotEmpty()) {
                             val (savedTrackId, savedPosMs) = container.settingsRepository.getLastPlaybackPosition()
                             val targetTrackId = if (savedTrackId > 0L) savedTrackId else settings.lastPlayedTrackId
@@ -2022,8 +2027,12 @@ class CadenceMediaService : MediaLibraryService() {
                         } else {
                             MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
                         }
+                    } else if (settings.developerDemoModeEnabled) {
+                        MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L)
                     } else {
-                        val fallback = container.database.trackDao().getAllAvailableTracks().take(50)
+                        val fallback = container.database.trackDao().getAllAvailableTracks()
+                            .filter { !it.isDemoTrack() }
+                            .take(50)
                         MediaSession.MediaItemsWithStartPosition(
                             fallback.map { it.toMediaItem() },
                             0,
