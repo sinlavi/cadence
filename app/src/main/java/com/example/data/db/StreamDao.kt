@@ -127,6 +127,12 @@ interface StreamDao {
     @Query("UPDATE podcast_episodes SET isPlayed = 1 WHERE feedUrl = :feedUrl AND publishedAtMs <= :beforePublishedAtMs")
     suspend fun markOlderEpisodesPlayed(feedUrl: String, beforePublishedAtMs: Long)
 
+    @Query("UPDATE podcast_episodes SET isPlayed = :isPlayed, resumePositionMs = CASE WHEN :isPlayed = 1 THEN 0 ELSE resumePositionMs END WHERE feedUrl = :feedUrl")
+    suspend fun setAllEpisodesPlayed(feedUrl: String, isPlayed: Boolean)
+
+    @Query("UPDATE podcast_episodes SET autoDownloadQueued = 1, scheduledDownloadAtMs = :scheduledAtMs WHERE feedUrl = :feedUrl AND isPlayed = 0 AND downloadStatus != 'DOWNLOADED'")
+    suspend fun queueUnplayedEpisodesAutoDownload(feedUrl: String, scheduledAtMs: Long): Int
+
     @Query(
         """
         SELECT * FROM podcast_episodes

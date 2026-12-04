@@ -791,7 +791,22 @@ fun LibraryScreen(
                                                 title = "Liked Podcast Episodes",
                                                 subtitle = "Tap to view inside Favorites collection",
                                                 trailingMeta = "${likedEpisodes.size} ep.",
-                                                leadingIcon = AppIcons.Podcasts,
+                                                customLeading = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(if (isCompact) 44.dp else 48.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(ext.primaryContainer.copy(alpha = 0.65f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = AppIcons.Podcasts,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colors.primary,
+                                                            modifier = Modifier.size(22.dp)
+                                                        )
+                                                    }
+                                                },
                                                 onClick = {
                                                     activeSmartView = SmartViewCategory.FAVORITES
                                                     onTabSelected(LibraryTabKey.COLLECTIONS)
@@ -1630,7 +1645,8 @@ fun LibraryScreen(
                                                 onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
                                                 onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
                                                 onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
-                                                onShowNotes = { viewModel.streamController.playEpisode(ep, null, filteredLikedEpisodes) }
+                                                onShowNotes = { onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle)) },
+                                                onMoreClick = { onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle)) }
                                             )
                                         }
                                     }

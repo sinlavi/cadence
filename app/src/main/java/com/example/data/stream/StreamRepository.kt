@@ -57,6 +57,13 @@ data class RadioCategoryTag(
     val stationCount: Int
 )
 
+data class OpmlImportSummary(
+    val totalFound: Int,
+    val importedCount: Int,
+    val alreadySubscribedCount: Int,
+    val failedCount: Int
+)
+
 val ITUNES_PODCAST_GENRES = listOf(
     ItunesGenreOption(null, "All Charts"),
     ItunesGenreOption(1318, "Technology"),
@@ -125,6 +132,22 @@ class StreamRepository(
 
     suspend fun getPodcast(feedUrl: String): PodcastEntity? = withContext(Dispatchers.IO) {
         streamDao.getPodcast(feedUrl)
+    }
+
+    suspend fun getEpisode(episodeKey: String): PodcastEpisodeEntity? = withContext(Dispatchers.IO) {
+        streamDao.getEpisode(episodeKey)
+    }
+
+    suspend fun getEpisodesForPodcastOnce(feedUrl: String): List<PodcastEpisodeEntity> = withContext(Dispatchers.IO) {
+        streamDao.getEpisodesForPodcastOnce(feedUrl)
+    }
+
+    suspend fun getRadioStation(stationKey: String): RadioStationEntity? = withContext(Dispatchers.IO) {
+        streamDao.getRadioStation(stationKey)
+    }
+
+    suspend fun getStreamHistory(streamUrl: String): StreamHistoryEntity? = withContext(Dispatchers.IO) {
+        streamDao.getStreamHistory(streamUrl)
     }
 
     suspend fun searchItunesPodcasts(
@@ -450,6 +473,52 @@ class StreamRepository(
         updated
     }
 
+    suspend fun importOpmlFeeds(opmlXml: String): OpmlImportSummary = withContext(Dispatchers.IO) {
+        val entries = RssFeedParser.parseOpmlFeedUrls(opmlXml)
+        if (entries.isEmpty()) {
+            return@withContext OpmlImportSummary(0, 0, 0, 0)
+        }
+        val existingFeeds = streamDao.getSubscribedPodcastsOnce()
+            .map { RssFeedParser.normalizeUrl(it.feedUrl) }
+            .toHashSet()
+        val alreadyCount = entries.count { it.xmlUrl in existingFeeds }
+        val toImport = entries.filter { it.xmlUrl !in existingFeeds }
+        var imported = 0
+        var failed = 0
+        coroutineScope {
+            toImport.chunked(4).forEach { chunk ->
+                val outcomes = chunk.map { entry ->
+                    async {
+                        val res = fetchAndSavePodcastFeed(entry.xmlUrl, subscribe = true)
+                        if (res.isFailure) {
+                            // Still save lightweight subscription entry if feed was temporarily unreachable
+                            val fallbackShow = PodcastEntity(
+                                feedUrl = entry.xmlUrl,
+                                title = entry.title,
+                                author = "Podcast",
+                                websiteUrl = entry.htmlUrl,
+                                isSubscribed = true,
+                                subscribedAtMs = System.currentTimeMillis()
+                            )
+                            streamDao.upsertPodcast(fallbackShow)
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                }.awaitAll()
+                imported += outcomes.size
+                failed += outcomes.count { !it }
+            }
+        }
+        OpmlImportSummary(
+            totalFound = entries.size,
+            importedCount = imported,
+            alreadySubscribedCount = alreadyCount,
+            failedCount = failed
+        )
+    }
+
     suspend fun setPodcastSubscribed(feedUrl: String, subscribed: Boolean) = withContext(Dispatchers.IO) {
         streamDao.setPodcastSubscribed(feedUrl, subscribed)
     }
@@ -501,6 +570,38 @@ class StreamRepository(
 
     suspend fun markOlderEpisodesPlayed(feedUrl: String, beforePublishedAtMs: Long) = withContext(Dispatchers.IO) {
         streamDao.markOlderEpisodesPlayed(feedUrl, beforePublishedAtMs)
+    }
+
+    suspend fun setAllEpisodesPlayed(feedUrl: String, played: Boolean) = withContext(Dispatchers.IO) {
+        streamDao.setAllEpisodesPlayed(feedUrl, played)
+    }
+
+    suspend fun queueUnplayedEpisodesAutoDownload(feedUrl: String, scheduledAtMs: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
+        streamDao.queueUnplayedEpisodesAutoDownload(feedUrl, scheduledAtMs)
+    }
+
+    suspend fun downloadUnplayedEpisodes(feedUrl: String, limit: Int = 5): Int = withContext(Dispatchers.IO) {
+        val podcast = streamDao.getPodcast(feedUrl)
+        val candidates = streamDao.getNewAutoDownloadCandidates(feedUrl, limit.coerceIn(1, 20))
+        candidates.forEach { ep ->
+            startEpisodeDownload(ep, podcast?.title.orEmpty())
+        }
+        candidates.size
+    }
+
+    suspend fun deleteAllDownloadsForPodcast(feedUrl: String): Int = withContext(Dispatchers.IO) {
+        val episodes = streamDao.getEpisodesForPodcastOnce(feedUrl)
+        var cleared = 0
+        episodes.forEach { ep ->
+            cancelDownload(ep.episodeKey)
+            val hadFile = !ep.localFilePath.isNullOrBlank() || ep.downloadStatus != StreamDownloadStatus.NONE.name
+            ep.localFilePath?.let { path -> runCatching { File(path).delete() } }
+            if (hadFile) {
+                streamDao.updateEpisodeDownloadState(ep.episodeKey, StreamDownloadStatus.NONE.name, null, 0L, 0L)
+                cleared++
+            }
+        }
+        cleared
     }
 
     suspend fun toggleEpisodeLiked(episodeKey: String): Boolean = withContext(Dispatchers.IO) {
@@ -922,83 +1023,14 @@ class StreamRepository(
         }.getOrDefault(url)
     }
 
-    fun episodeToTrackEntity(episode: PodcastEpisodeEntity, podcast: PodcastEntity? = null): TrackEntity {
-        val offlineFile = episode.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-        val effectiveUri = if (offlineFile != null) Uri.fromFile(offlineFile).toString() else episode.audioUrl
-        val ext = inferAudioExtension(effectiveUri, episode.mimeType).uppercase(Locale.US)
-        val tags = buildString {
-            append(STREAM_KIND_TAG_PREFIX).append(StreamMediaKind.PODCAST_EPISODE.name)
-            append("|").append(STREAM_KEY_TAG_PREFIX).append(episode.episodeKey)
-            append("|").append(STREAM_FEED_TAG_PREFIX).append(episode.feedUrl)
-        }
-        return TrackEntity(
-            id = transientTrackIdForKey(episode.episodeKey),
-            contentUri = effectiveUri,
-            filePath = offlineFile?.absolutePath.orEmpty(),
-            fileName = episode.title,
-            title = episode.title,
-            artist = podcast?.title ?: podcast?.author?.ifBlank { "Podcast" } ?: "Podcast",
-            album = podcast?.author?.takeIf { it.isNotBlank() } ?: if (offlineFile != null) "Offline Podcast" else "Podcast Stream",
-            genre = podcast?.category?.ifBlank { "Podcast" } ?: "Podcast",
-            durationMs = episode.durationMs,
-            fileSizeBytes = offlineFile?.length() ?: episode.fileSizeBytes,
-            format = if (offlineFile != null) "$ext (Offline)" else ext.ifBlank { "PODCAST" },
-            codec = ext.ifBlank { "STREAM" },
-            artworkUri = episode.artworkUrl ?: podcast?.artworkUrl,
-            lastResumePosMs = episode.resumePositionMs,
-            isFavorite = episode.isLiked,
-            customTags = tags
-        )
-    }
+    fun episodeToTrackEntity(episode: PodcastEpisodeEntity, podcast: PodcastEntity? = null): TrackEntity =
+        episodeToTransientTrack(episode, podcast)
 
-    fun radioToTrackEntity(station: RadioStationEntity): TrackEntity {
-        val playUrl = station.resolvedStreamUrl?.takeIf { it.isNotBlank() } ?: station.streamUrl
-        val metaParts = listOf(
-            station.country,
-            station.genre,
-            station.codec,
-            if (station.bitrateKbps > 0) "${station.bitrateKbps} kbps" else ""
-        ).filter { it.isNotBlank() }
-        val tags = "${STREAM_KIND_TAG_PREFIX}${StreamMediaKind.RADIO.name}|${STREAM_KEY_TAG_PREFIX}${station.stationKey}"
-        return TrackEntity(
-            id = transientTrackIdForKey(station.stationKey),
-            contentUri = playUrl,
-            fileName = station.name,
-            title = station.name,
-            artist = metaParts.joinToString(" • ").ifBlank { "Internet Radio" },
-            album = "Live Radio",
-            genre = station.genre.ifBlank { "Radio" },
-            durationMs = 0L,
-            format = station.codec.ifBlank { "LIVE" },
-            codec = station.codec.ifBlank { "STREAM" },
-            bitrateKbps = station.bitrateKbps,
-            artworkUri = station.artworkUrl,
-            isFavorite = station.isFavorite,
-            customTags = tags
-        )
-    }
+    fun radioToTrackEntity(station: RadioStationEntity): TrackEntity =
+        radioToTransientTrack(station)
 
-    fun streamHistoryToTrackEntity(item: StreamHistoryEntity): TrackEntity {
-        val offlineFile = item.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-        val uri = if (offlineFile != null) Uri.fromFile(offlineFile).toString() else item.streamUrl
-        val ext = inferAudioExtension(uri, null).uppercase(Locale.US)
-        val tags = "${STREAM_KIND_TAG_PREFIX}${item.kind}|${STREAM_KEY_TAG_PREFIX}${item.streamUrl}"
-        return TrackEntity(
-            id = transientTrackIdForKey(item.streamUrl),
-            contentUri = uri,
-            filePath = offlineFile?.absolutePath.orEmpty(),
-            fileName = item.title,
-            title = item.title,
-            artist = item.subtitle.ifBlank { if (offlineFile != null) "Offline Stream" else "Web Stream" },
-            album = if (offlineFile != null) "Offline Downloads" else "Stream URL",
-            durationMs = 0L,
-            fileSizeBytes = offlineFile?.length() ?: item.totalBytes,
-            format = if (offlineFile != null) "$ext (Offline)" else ext.ifBlank { "STREAM" },
-            codec = ext.ifBlank { "STREAM" },
-            artworkUri = item.artworkUrl,
-            customTags = tags
-        )
-    }
+    fun streamHistoryToTrackEntity(item: StreamHistoryEntity): TrackEntity =
+        streamHistoryToTransientTrack(item)
 
     companion object {
         private const val USER_AGENT = "CadenceAudioPlayer/1.0 (Android; Media3)"
@@ -1008,6 +1040,92 @@ class StreamRepository(
             "https://fi1.api.radio-browser.info",
             "https://nl1.api.radio-browser.info"
         )
+
+        fun episodeToTransientTrack(
+            episode: PodcastEpisodeEntity,
+            podcast: PodcastEntity? = null,
+            podcastTitleFallback: String = ""
+        ): TrackEntity {
+            val offlineFile = episode.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            val effectiveUri = if (offlineFile != null) Uri.fromFile(offlineFile).toString() else episode.audioUrl
+            val ext = inferAudioExtension(effectiveUri, episode.mimeType).uppercase(Locale.US)
+            val tags = buildString {
+                append(STREAM_KIND_TAG_PREFIX).append(StreamMediaKind.PODCAST_EPISODE.name)
+                append("|").append(STREAM_KEY_TAG_PREFIX).append(episode.episodeKey)
+                append("|").append(STREAM_FEED_TAG_PREFIX).append(episode.feedUrl)
+            }
+            val showArtist = podcast?.title?.takeIf { it.isNotBlank() }
+                ?: podcastTitleFallback.takeIf { it.isNotBlank() }
+                ?: podcast?.author?.ifBlank { "Podcast" }
+                ?: "Podcast"
+            return TrackEntity(
+                id = transientTrackIdForKey(episode.episodeKey),
+                contentUri = effectiveUri,
+                filePath = offlineFile?.absolutePath.orEmpty(),
+                fileName = episode.title,
+                title = episode.title,
+                artist = showArtist,
+                album = podcast?.author?.takeIf { it.isNotBlank() } ?: if (offlineFile != null) "Offline Podcast" else "Podcast Stream",
+                genre = podcast?.category?.ifBlank { "Podcast" } ?: "Podcast",
+                durationMs = episode.durationMs,
+                fileSizeBytes = offlineFile?.length() ?: episode.fileSizeBytes,
+                format = if (offlineFile != null) "$ext (Offline)" else ext.ifBlank { "PODCAST" },
+                codec = ext.ifBlank { "STREAM" },
+                artworkUri = episode.artworkUrl ?: podcast?.artworkUrl,
+                lastResumePosMs = episode.resumePositionMs,
+                isFavorite = episode.isLiked,
+                customTags = tags
+            )
+        }
+
+        fun radioToTransientTrack(station: RadioStationEntity): TrackEntity {
+            val playUrl = station.resolvedStreamUrl?.takeIf { it.isNotBlank() } ?: station.streamUrl
+            val metaParts = listOf(
+                station.country,
+                station.genre,
+                station.codec,
+                if (station.bitrateKbps > 0) "${station.bitrateKbps} kbps" else ""
+            ).filter { it.isNotBlank() }
+            val tags = "${STREAM_KIND_TAG_PREFIX}${StreamMediaKind.RADIO.name}|${STREAM_KEY_TAG_PREFIX}${station.stationKey}"
+            return TrackEntity(
+                id = transientTrackIdForKey(station.stationKey),
+                contentUri = playUrl,
+                fileName = station.name,
+                title = station.name,
+                artist = metaParts.joinToString(" • ").ifBlank { "Internet Radio" },
+                album = "Live Radio",
+                genre = station.genre.ifBlank { "Radio" },
+                durationMs = 0L,
+                format = station.codec.ifBlank { "LIVE" },
+                codec = station.codec.ifBlank { "STREAM" },
+                bitrateKbps = station.bitrateKbps,
+                artworkUri = station.artworkUrl,
+                isFavorite = station.isFavorite,
+                customTags = tags
+            )
+        }
+
+        fun streamHistoryToTransientTrack(item: StreamHistoryEntity): TrackEntity {
+            val offlineFile = item.localFilePath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+            val uri = if (offlineFile != null) Uri.fromFile(offlineFile).toString() else item.streamUrl
+            val ext = inferAudioExtension(uri, null).uppercase(Locale.US)
+            val tags = "${STREAM_KIND_TAG_PREFIX}${item.kind}|${STREAM_KEY_TAG_PREFIX}${item.streamUrl}"
+            return TrackEntity(
+                id = transientTrackIdForKey(item.streamUrl),
+                contentUri = uri,
+                filePath = offlineFile?.absolutePath.orEmpty(),
+                fileName = item.title,
+                title = item.title,
+                artist = item.subtitle.ifBlank { if (offlineFile != null) "Offline Stream" else "Web Stream" },
+                album = if (offlineFile != null) "Offline Downloads" else "Stream URL",
+                durationMs = 0L,
+                fileSizeBytes = offlineFile?.length() ?: item.totalBytes,
+                format = if (offlineFile != null) "$ext (Offline)" else ext.ifBlank { "STREAM" },
+                codec = ext.ifBlank { "STREAM" },
+                artworkUri = item.artworkUrl,
+                customTags = tags
+            )
+        }
 
         fun parseItunesSearchJson(bodyStr: String): List<DiscoveredPodcast> {
             val json = JSONObject(bodyStr)

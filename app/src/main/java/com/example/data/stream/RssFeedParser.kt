@@ -498,4 +498,96 @@ object RssFeedParser {
         "published",
         "updated"
     )
+
+    data class OpmlFeedEntry(
+        val title: String,
+        val xmlUrl: String,
+        val htmlUrl: String? = null
+    )
+
+    fun parseOpmlFeedUrls(opmlXml: String): List<OpmlFeedEntry> {
+        if (opmlXml.isBlank()) return emptyList()
+        val entries = mutableListOf<OpmlFeedEntry>()
+        val seenUrls = hashSetOf<String>()
+        runCatching {
+            val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
+            val parser = factory.newPullParser().apply {
+                setInput(StringReader(opmlXml.trim().trimStart('\uFEFF')))
+            }
+            var eventType = parser.eventType
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG && parser.name.equals("outline", ignoreCase = true)) {
+                    var xmlUrlRaw = ""
+                    var titleRaw = ""
+                    var textRaw = ""
+                    var htmlUrlRaw: String? = null
+                    for (i in 0 until parser.attributeCount) {
+                        val attrName = parser.getAttributeName(i).orEmpty()
+                        val attrVal = parser.getAttributeValue(i).orEmpty().trim()
+                        when {
+                            attrName.equals("xmlUrl", ignoreCase = true) -> xmlUrlRaw = attrVal
+                            attrName.equals("title", ignoreCase = true) -> titleRaw = attrVal
+                            attrName.equals("text", ignoreCase = true) -> textRaw = attrVal
+                            attrName.equals("htmlUrl", ignoreCase = true) -> if (attrVal.isNotBlank()) htmlUrlRaw = attrVal
+                        }
+                    }
+                    val normalizedXml = normalizeUrl(xmlUrlRaw)
+                    if (normalizedXml.isNotBlank() && seenUrls.add(normalizedXml)) {
+                        val title = titleRaw.ifBlank { textRaw }
+                            .replace("\r\n", " ")
+                            .replace('\n', ' ')
+                            .trim()
+                            .ifBlank { normalizedXml.substringAfter("://").substringBefore('/') }
+                        entries += OpmlFeedEntry(
+                            title = title,
+                            xmlUrl = normalizedXml,
+                            htmlUrl = htmlUrlRaw?.let(::normalizeUrl)?.takeIf { it.isNotBlank() }
+                        )
+                    }
+                }
+                eventType = parser.next()
+            }
+        }
+        return entries
+    }
+
+    fun generateOpmlXml(podcasts: List<PodcastEntity>): String {
+        val dateStr = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US).format(java.util.Date())
+        return buildString {
+            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+            appendLine("""<opml version="2.0">""")
+            appendLine("""  <head>""")
+            appendLine("""    <title>Cadence Podcast Subscriptions</title>""")
+            appendLine("""    <dateCreated>${escapeXml(dateStr)}</dateCreated>""")
+            appendLine("""  </head>""")
+            appendLine("""  <body>""")
+            appendLine("""    <outline text="Podcasts">""")
+            podcasts.distinctBy { normalizeUrl(it.feedUrl) }.forEach { pod ->
+                val feed = normalizeUrl(pod.feedUrl)
+                if (feed.isNotBlank()) {
+                    val label = escapeXml(pod.title.ifBlank { feed })
+                    val htmlAttr = pod.websiteUrl?.takeIf { it.isNotBlank() }
+                        ?.let { """ htmlUrl="${escapeXml(it)}"""" }
+                        .orEmpty()
+                    appendLine("""      <outline type="rss" text="$label" title="$label" xmlUrl="${escapeXml(feed)}"$htmlAttr/>""")
+                }
+            }
+            appendLine("""    </outline>""")
+            appendLine("""  </body>""")
+            append("""</opml>""")
+        }
+    }
+
+    private fun escapeXml(raw: String): String = buildString(raw.length) {
+        raw.forEach { ch ->
+            when (ch) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(ch)
+            }
+        }
+    }
 }

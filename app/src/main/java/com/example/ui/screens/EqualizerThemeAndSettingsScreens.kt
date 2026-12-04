@@ -2088,6 +2088,43 @@ fun SettingsScreen(
         if (uri != null) viewModel.exportLibraryCsv(uri)
     }
 
+    val opmlImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val xml = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    }.getOrDefault("")
+                }
+                if (xml.isBlank()) {
+                    viewModel.showMessage("Could not read selected OPML file.")
+                } else {
+                    viewModel.streamController.importOpmlXml(xml)
+                }
+            }
+        }
+    }
+
+    val opmlExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/x-opml")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val xml = viewModel.streamController.buildSubscribedOpmlXml()
+                val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(xml.toByteArray(Charsets.UTF_8))
+                        } != null
+                    }.getOrDefault(false)
+                }
+                viewModel.showMessage(if (ok) "Exported podcast OPML subscriptions." else "Failed to write OPML file.")
+            }
+        }
+    }
+
     fun update(block: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
         scope.launch {
             viewModel.container.settingsRepository.updateSettings(block)
@@ -4914,6 +4951,28 @@ fun SettingsScreen(
                                                 showClearOfflineConfirm = true
                                             }
                                         }
+                                    )
+
+                                    SettingsActionRow(
+                                        title = "Import Podcast Subscriptions (OPML)",
+                                        subtitle = "Import RSS podcast feeds from any OPML / XML backup file",
+                                        icon = AppIcons.FileOpen,
+                                        trailingText = "Import",
+                                        onClick = {
+                                            opmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "text/x-opml", "*/*"))
+                                        },
+                                        modifier = Modifier.testTag("setting_import_opml_row")
+                                    )
+
+                                    SettingsActionRow(
+                                        title = "Export Podcast Subscriptions (OPML)",
+                                        subtitle = "Save your followed podcast feeds as an OPML 2.0 file",
+                                        icon = AppIcons.SaveAlt,
+                                        trailingText = "Export",
+                                        onClick = {
+                                            opmlExportLauncher.launch("cadence-podcasts.opml")
+                                        },
+                                        modifier = Modifier.testTag("setting_export_opml_row")
                                     )
                                 }
                             }

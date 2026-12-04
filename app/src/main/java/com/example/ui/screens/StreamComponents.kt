@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
-import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
@@ -42,6 +41,8 @@ import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Slider
+import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Surface
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
@@ -67,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,14 +87,20 @@ import com.example.data.db.StreamHistoryEntity
 import com.example.data.stream.RssFeedParser
 import com.example.data.stream.StreamBackgroundPolicyStatus
 import com.example.data.stream.StreamDownloadProgress
+import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceButtonDefaults
+import com.example.ui.components.CadenceCollectionCard
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceStringTabStrip
+import com.example.ui.components.CollectionListRow
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.SheetActionRow
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
+import com.example.ui.components.TrackCardGridItem
+import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.CadenceRadius
@@ -104,6 +112,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val EPISODE_DATE_FORMAT = SimpleDateFormat("MMM d, yyyy", Locale.US)
 
@@ -249,73 +258,49 @@ internal fun StreamBatteryPolicyBanner(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PodcastShowRow(
     title: String,
     subtitle: String,
     artworkUrl: String?,
     isSubscribed: Boolean,
+    unreadCount: Int = 0,
+    cardMode: Boolean = false,
     onClick: () -> Unit,
     onToggleSubscribe: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val ext = LocalCadenceTheme.current
-    val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colors.surface)
-                .combinedClickable(onClick = onClick)
-                .padding(start = CadenceSpacing.lg, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TrackArtwork(
-                artworkUri = artworkUrl,
-                contentUri = null,
-                contentDescription = title,
-                placeholderKind = ArtworkKind.ALBUM,
-                modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(CadenceRadius.sm))
-            )
-            Spacer(Modifier.width(CadenceSpacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.subtitle1,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.caption,
-                    color = ext.subtleText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onToggleSubscribe,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("podcast_subscribe_icon_btn")
-            ) {
-                Icon(
-                    imageVector = if (isSubscribed) AppIcons.Bookmark else AppIcons.BookmarkAdd,
-                    contentDescription = if (isSubscribed) "Unsubscribe from $title" else "Subscribe to $title",
-                    tint = if (isSubscribed) MaterialTheme.colors.primary else ext.subtleText
-                )
-            }
-        }
-        Divider(
-            color = ext.dividerColor,
-            thickness = 0.6.dp,
-            modifier = Modifier.padding(start = 78.dp)
+    val badge = when {
+        unreadCount > 0 -> "$unreadCount new"
+        isSubscribed -> "Following"
+        else -> null
+    }
+    if (cardMode) {
+        CadenceCollectionCard(
+            title = title,
+            subtitle = subtitle,
+            artworkUri = artworkUrl,
+            placeholderKind = ArtworkKind.ALBUM,
+            badgeText = badge,
+            isHighlighted = isSubscribed,
+            onClick = onClick,
+            onLongClick = { (onLongClick ?: onMoreClick)?.invoke() ?: onToggleSubscribe() },
+            onMoreClick = { onMoreClick?.invoke() ?: onToggleSubscribe() },
+            modifier = modifier
+        )
+    } else {
+        CollectionListRow(
+            title = title,
+            subtitle = subtitle,
+            trailingMeta = badge,
+            artworkUri = artworkUrl,
+            placeholderKind = ArtworkKind.ALBUM,
+            onClick = onClick,
+            onLongClick = { (onLongClick ?: onMoreClick)?.invoke() ?: onToggleSubscribe() },
+            onMoreClick = { onMoreClick?.invoke() ?: onToggleSubscribe() },
+            modifier = modifier
         )
     }
 }
@@ -336,11 +321,13 @@ internal fun PodcastEpisodeRow(
     onScheduleDownload: (() -> Unit)? = null,
     onCancelSchedule: (() -> Unit)? = null,
     onShowNotes: () -> Unit,
+    cardMode: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
-    val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    var menuOpen by remember { mutableStateOf(false) }
+    var fallbackMenuOpen by remember { mutableStateOf(false) }
 
     val offlineFileExists = remember(episode.localFilePath, episode.downloadStatus) {
         episode.downloadStatus == StreamDownloadStatus.DOWNLOADED.name &&
@@ -353,176 +340,143 @@ internal fun PodcastEpisodeRow(
         RssFeedParser.decodeChapters(episode.chaptersJson, episode.description).size
     }
 
+    val episodeTrack = remember(episode, podcastTitle, offlineFileExists) {
+        StreamRepository.episodeToTransientTrack(episode, podcastTitleFallback = podcastTitle)
+    }
+
     val metaParts = buildList {
         if (podcastTitle.isNotBlank()) add(podcastTitle)
         formatEpisodeDate(episode.publishedAtMs).takeIf { it.isNotBlank() }?.let { add(it) }
         if (episode.durationMs > 0L) add(TextNormalizer.formatDuration(episode.durationMs))
         if (chapterCount > 0) add("$chapterCount ch.")
-        if (offlineFileExists) add("Offline")
-        else if (episode.autoDownloadQueued) add("Scheduled")
-        if (episode.isPlayed) add("Played")
+    }
+    val subtitleLine = metaParts.joinToString(" • ").ifBlank { "Podcast Episode" }
+
+    val badgeText = when {
+        offlineFileExists -> "OFFLINE"
+        episode.autoDownloadQueued -> "SCHED."
+        episode.isPlayed -> "PLAYED"
+        episode.resumePositionMs <= 2_000L -> "NEW"
+        else -> null
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(if (isPlayingCurrent) ext.primaryContainer.copy(alpha = 0.42f) else MaterialTheme.colors.surface)
-            .clickable(onClick = onPlay)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = CadenceSpacing.lg, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TrackArtwork(
-                artworkUri = episode.artworkUrl,
-                contentUri = null,
-                contentDescription = episode.title,
-                placeholderKind = ArtworkKind.TRACK,
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(CadenceRadius.sm))
+    val progressFrac: Float? = when {
+        isDownloading && (downloadProgress?.fraction ?: -1f) >= 0f -> downloadProgress?.fraction
+        !isDownloading && episode.resumePositionMs > 2_000L && episode.durationMs > 0L && !episode.isPlayed ->
+            (episode.resumePositionMs.toFloat() / episode.durationMs.toFloat()).coerceIn(0.02f, 1f)
+        else -> null
+    }
+    val isIndeterminate = isDownloading && (downloadProgress?.fraction ?: -1f) < 0f
+
+    val triggerMore: () -> Unit = {
+        if (onMoreClick != null) {
+            onMoreClick()
+        } else {
+            fallbackMenuOpen = true
+        }
+    }
+
+    Box(modifier = modifier) {
+        if (cardMode) {
+            TrackCardGridItem(
+                track = episodeTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                subtitleOverride = subtitleLine,
+                statusBadge = badgeText,
+                progressFraction = progressFrac,
+                isIndeterminateProgress = isIndeterminate,
+                dimContent = episode.isPlayed,
+                placeholderKind = ArtworkKind.TRACK
             )
-            Spacer(Modifier.width(CadenceSpacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = episode.title,
-                    style = MaterialTheme.typography.subtitle1,
-                    fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isPlayingCurrent) MaterialTheme.colors.primary
-                    else if (episode.isPlayed) ext.subtleText
-                    else MaterialTheme.colors.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = metaParts.joinToString(" • ").ifBlank { "Podcast Episode" },
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = ext.subtleText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isDownloading) {
-                    Spacer(Modifier.height(4.dp))
-                    val frac = downloadProgress?.fraction ?: -1f
-                    if (frac >= 0f) {
-                        LinearProgressIndicator(
-                            progress = frac,
-                            color = MaterialTheme.colors.primary,
-                            backgroundColor = ext.dividerColor,
-                            modifier = Modifier.fillMaxWidth().height(3.dp)
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            color = MaterialTheme.colors.primary,
-                            backgroundColor = ext.dividerColor,
-                            modifier = Modifier.fillMaxWidth().height(3.dp)
-                        )
-                    }
-                } else if (episode.resumePositionMs > 2_000L && episode.durationMs > 0L && !episode.isPlayed) {
-                    Spacer(Modifier.height(4.dp))
-                    val resumeFrac = (episode.resumePositionMs.toFloat() / episode.durationMs.toFloat()).coerceIn(0.02f, 1f)
-                    LinearProgressIndicator(
-                        progress = resumeFrac,
-                        color = MaterialTheme.colors.primary,
-                        backgroundColor = ext.dividerColor,
-                        modifier = Modifier.fillMaxWidth().height(2.5.dp)
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.minimumInteractiveComponentSize().testTag("episode_like_btn")
-            ) {
-                Icon(
-                    imageVector = if (episode.isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = if (episode.isLiked) "Remove episode from Library" else "Like episode & add to Library",
-                    tint = if (episode.isLiked) MaterialTheme.colors.primary else ext.subtleText
-                )
-            }
-
-            if (isDownloading) {
-                IconButton(
-                    onClick = onCancelDownload,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = MaterialTheme.colors.error)
-                }
-            } else if (offlineFileExists) {
-                IconButton(
-                    onClick = onDeleteDownload,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(AppIcons.CloudDone, contentDescription = "Downloaded offline (tap to remove)", tint = MaterialTheme.colors.primary)
-                }
-            } else if (episode.autoDownloadQueued && onCancelSchedule != null) {
-                IconButton(
-                    onClick = onCancelSchedule,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(AppIcons.Schedule, contentDescription = "Scheduled for auto-download (tap to cancel)", tint = MaterialTheme.colors.primary)
-                }
-            } else {
-                IconButton(
-                    onClick = onDownload,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(AppIcons.FileDownload, contentDescription = "Download episode", tint = ext.subtleText)
-                }
-            }
-
-            Box {
-                IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Episode actions", tint = ext.subtleText)
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(onClick = { menuOpen = false; onPlay() }) {
-                        Text(if (episode.resumePositionMs > 2_000L) "Resume Playback" else "Play Episode")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onShowNotes() }) {
-                        Text("Open Episode Reader")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onQueueNext() }) {
-                        Text("Play Next")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onToggleFavorite() }) {
-                        Text(if (episode.isLiked) "Remove Like (Library)" else "Like & Add to Library")
-                    }
-                    if (!offlineFileExists && !isDownloading) {
-                        DropdownMenuItem(onClick = { menuOpen = false; onDownload() }) {
-                            Text("Download Now")
-                        }
-                        if (!episode.autoDownloadQueued && onScheduleDownload != null) {
-                            DropdownMenuItem(onClick = { menuOpen = false; onScheduleDownload() }) {
-                                Text("Schedule Auto-Download…")
-                            }
-                        } else if (episode.autoDownloadQueued && onCancelSchedule != null) {
-                            DropdownMenuItem(onClick = { menuOpen = false; onCancelSchedule() }) {
-                                Text("Cancel Scheduled Download")
-                            }
+        } else {
+            TrackListItem(
+                track = episodeTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                onToggleFavorite = onToggleFavorite,
+                onSwipePlayNext = onQueueNext,
+                subtitleOverride = subtitleLine,
+                statusBadge = badgeText,
+                progressFraction = progressFrac,
+                isIndeterminateProgress = isIndeterminate,
+                dimContent = episode.isPlayed,
+                placeholderKind = ArtworkKind.TRACK,
+                trailingExtraContent = {
+                    if (isDownloading) {
+                        IconButton(
+                            onClick = onCancelDownload,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = MaterialTheme.colors.error, modifier = Modifier.size(19.dp))
                         }
                     } else if (offlineFileExists) {
-                        DropdownMenuItem(onClick = { menuOpen = false; onDeleteDownload() }) {
-                            Text("Delete Offline File")
+                        IconButton(
+                            onClick = onDeleteDownload,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(AppIcons.CloudDone, contentDescription = "Downloaded offline", tint = MaterialTheme.colors.primary, modifier = Modifier.size(19.dp))
+                        }
+                    } else if (episode.autoDownloadQueued && onCancelSchedule != null) {
+                        IconButton(
+                            onClick = onCancelSchedule,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(AppIcons.Schedule, contentDescription = "Scheduled download", tint = MaterialTheme.colors.primary, modifier = Modifier.size(19.dp))
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onDownload,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(AppIcons.FileDownload, contentDescription = "Download episode", tint = ext.subtleText, modifier = Modifier.size(19.dp))
                         }
                     }
-                    DropdownMenuItem(onClick = { menuOpen = false; onTogglePlayed() }) {
-                        Text(if (episode.isPlayed) "Mark as Unplayed" else "Mark as Played")
+                }
+            )
+        }
+
+        if (onMoreClick == null && fallbackMenuOpen) {
+            DropdownMenu(expanded = true, onDismissRequest = { fallbackMenuOpen = false }) {
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onPlay() }) {
+                    Text(if (episode.resumePositionMs > 2_000L) "Resume Playback" else "Play Episode")
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onShowNotes() }) {
+                    Text("Open Episode Reader")
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onQueueNext() }) {
+                    Text("Play Next")
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onToggleFavorite() }) {
+                    Text(if (episode.isLiked) "Remove Like (Library)" else "Like & Add to Library")
+                }
+                if (!offlineFileExists && !isDownloading) {
+                    DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDownload() }) {
+                        Text("Download Now")
                     }
+                    if (!episode.autoDownloadQueued && onScheduleDownload != null) {
+                        DropdownMenuItem(onClick = { fallbackMenuOpen = false; onScheduleDownload() }) {
+                            Text("Schedule Auto-Download…")
+                        }
+                    } else if (episode.autoDownloadQueued && onCancelSchedule != null) {
+                        DropdownMenuItem(onClick = { fallbackMenuOpen = false; onCancelSchedule() }) {
+                            Text("Cancel Scheduled Download")
+                        }
+                    }
+                } else if (offlineFileExists) {
+                    DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDeleteDownload() }) {
+                        Text("Delete Offline File")
+                    }
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onTogglePlayed() }) {
+                    Text(if (episode.isPlayed) "Mark as Unplayed" else "Mark as Played")
                 }
             }
         }
-        Divider(
-            color = ext.dividerColor,
-            thickness = 0.6.dp,
-            modifier = Modifier.padding(start = 74.dp)
-        )
     }
 }
 
@@ -534,110 +488,93 @@ internal fun RadioStationRow(
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    cardMode: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
-    val vPad = ext.config.density.rowVerticalPaddingDp.dp
+    val clipboard = LocalClipboardManager.current
+    var fallbackMenuOpen by remember { mutableStateOf(false) }
+
+    val stationWithFav = remember(station, isFavorite) {
+        if (station.isFavorite == isFavorite) station else station.copy(isFavorite = isFavorite)
+    }
+    val stationTrack = remember(stationWithFav) {
+        StreamRepository.radioToTransientTrack(stationWithFav)
+    }
     val meta = listOf(
         station.country,
         station.genre,
         station.codec,
         if (station.bitrateKbps > 0) "${station.bitrateKbps}k" else ""
-    ).filter { it.isNotBlank() }.joinToString(" • ")
+    ).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { station.streamUrl }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(if (isPlayingCurrent) ext.primaryContainer.copy(alpha = 0.42f) else MaterialTheme.colors.surface)
-            .clickable(onClick = onPlay)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = CadenceSpacing.lg, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!station.artworkUrl.isNullOrBlank()) {
-                TrackArtwork(
-                    artworkUri = station.artworkUrl,
-                    contentUri = null,
-                    contentDescription = station.name,
-                    placeholderKind = ArtworkKind.ARTIST,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(CadenceRadius.sm))
-                )
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(CadenceRadius.sm),
-                    color = ext.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(AppIcons.Radio, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(22.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.width(CadenceSpacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = station.name,
-                        style = MaterialTheme.typography.subtitle1,
-                        fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isPlayingCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isPlayingCurrent) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colors.primary
+    val triggerMore: () -> Unit = {
+        if (onMoreClick != null) {
+            onMoreClick()
+        } else {
+            fallbackMenuOpen = true
+        }
+    }
+
+    Box(modifier = modifier) {
+        if (cardMode) {
+            TrackCardGridItem(
+                track = stationTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                subtitleOverride = meta,
+                statusBadge = if (isPlayingCurrent) "LIVE" else "RADIO",
+                placeholderKind = ArtworkKind.ARTIST
+            )
+        } else {
+            TrackListItem(
+                track = stationTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                onToggleFavorite = onToggleFavorite,
+                subtitleOverride = meta,
+                statusBadge = if (isPlayingCurrent) "LIVE" else null,
+                placeholderKind = ArtworkKind.ARTIST,
+                trailingExtraContent = {
+                    if (onDelete != null) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         ) {
-                            Text(
-                                text = "LIVE",
-                                style = MaterialTheme.typography.overline,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colors.onPrimary,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
+                            Icon(Icons.Default.Delete, contentDescription = "Remove station", tint = ext.subtleText, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = meta.ifBlank { station.streamUrl },
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = ext.subtleText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove favorite station" else "Favorite station",
-                    tint = if (isFavorite) MaterialTheme.colors.primary else ext.subtleText
-                )
-            }
-            if (onDelete != null) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove station", tint = ext.subtleText)
+            )
+        }
+
+        if (onMoreClick == null && fallbackMenuOpen) {
+            DropdownMenu(expanded = true, onDismissRequest = { fallbackMenuOpen = false }) {
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onPlay() }) {
+                    Text("Tune Live")
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onToggleFavorite() }) {
+                    Text(if (isFavorite) "Remove Favorite Station" else "Favorite Station")
+                }
+                DropdownMenuItem(onClick = {
+                    fallbackMenuOpen = false
+                    clipboard.setText(AnnotatedString(station.streamUrl))
+                }) {
+                    Text("Copy Stream URL")
+                }
+                if (onDelete != null) {
+                    DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDelete() }) {
+                        Text("Remove Custom Station", color = MaterialTheme.colors.error)
+                    }
                 }
             }
         }
-        Divider(
-            color = ext.dividerColor,
-            thickness = 0.6.dp,
-            modifier = Modifier.padding(start = 72.dp)
-        )
     }
 }
 
@@ -652,11 +589,13 @@ internal fun StreamHistoryRow(
     onDeleteDownload: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
+    cardMode: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
-    val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    var menuOpen by remember { mutableStateOf(false) }
+    var fallbackMenuOpen by remember { mutableStateOf(false) }
 
     val offlineFileExists = remember(item.localFilePath, item.downloadStatus) {
         item.downloadStatus == StreamDownloadStatus.DOWNLOADED.name &&
@@ -666,106 +605,224 @@ internal fun StreamHistoryRow(
     val isDownloading = downloadProgress?.status == StreamDownloadStatus.DOWNLOADING ||
         item.downloadStatus == StreamDownloadStatus.DOWNLOADING.name
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(if (isPlayingCurrent) ext.primaryContainer.copy(alpha = 0.42f) else MaterialTheme.colors.surface)
-            .clickable(onClick = onPlay)
+    val streamTrack = remember(item, offlineFileExists) {
+        StreamRepository.streamHistoryToTransientTrack(item)
+    }
+    val sizeLabel = if (offlineFileExists && item.downloadedBytes > 0L) {
+        "Offline • ${TextNormalizer.formatFileSize(item.downloadedBytes)}"
+    } else {
+        item.streamUrl
+    }
+    val subtitleLine = "${item.subtitle} • $sizeLabel"
+    val badgeText = when {
+        offlineFileExists -> "OFFLINE"
+        item.isPinned -> "PINNED"
+        else -> null
+    }
+    val progressFrac = if (isDownloading && (downloadProgress?.fraction ?: -1f) >= 0f) downloadProgress?.fraction else null
+    val isIndeterminate = isDownloading && (downloadProgress?.fraction ?: -1f) < 0f
+
+    val triggerMore: () -> Unit = {
+        if (onMoreClick != null) {
+            onMoreClick()
+        } else {
+            fallbackMenuOpen = true
+        }
+    }
+
+    Box(modifier = modifier) {
+        if (cardMode) {
+            TrackCardGridItem(
+                track = streamTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                subtitleOverride = subtitleLine,
+                statusBadge = badgeText,
+                progressFraction = progressFrac,
+                isIndeterminateProgress = isIndeterminate,
+                placeholderKind = ArtworkKind.TRACK
+            )
+        } else {
+            TrackListItem(
+                track = streamTrack,
+                isPlayingCurrent = isPlayingCurrent,
+                onClick = onPlay,
+                onLongClick = { (onLongClick ?: triggerMore)() },
+                onMoreClick = triggerMore,
+                subtitleOverride = subtitleLine,
+                statusBadge = badgeText,
+                progressFraction = progressFrac,
+                isIndeterminateProgress = isIndeterminate,
+                placeholderKind = ArtworkKind.TRACK,
+                trailingExtraContent = {
+                    if (isDownloading) {
+                        IconButton(onClick = onCancelDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = MaterialTheme.colors.error, modifier = Modifier.size(19.dp))
+                        }
+                    } else if (!offlineFileExists) {
+                        IconButton(onClick = onDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(AppIcons.FileDownload, contentDescription = "Download stream offline", tint = ext.subtleText, modifier = Modifier.size(19.dp))
+                        }
+                    } else {
+                        IconButton(onClick = onDeleteDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(AppIcons.CloudDone, contentDescription = "Remove offline download", tint = MaterialTheme.colors.primary, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
+            )
+        }
+
+        if (onMoreClick == null && fallbackMenuOpen) {
+            DropdownMenu(expanded = true, onDismissRequest = { fallbackMenuOpen = false }) {
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onPlay() }) {
+                    Text("Play")
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onTogglePin() }) {
+                    Text(if (item.isPinned) "Unpin" else "Pin to Top")
+                }
+                if (!offlineFileExists && !isDownloading) {
+                    DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDownload() }) {
+                        Text("Download Offline")
+                    }
+                } else if (offlineFileExists) {
+                    DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDeleteDownload() }) {
+                        Text("Delete Offline File")
+                    }
+                }
+                DropdownMenuItem(onClick = { fallbackMenuOpen = false; onDelete() }) {
+                    Text("Remove from History", color = MaterialTheme.colors.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PodcastShowContextMenuDialog(
+    title: String,
+    subtitle: String,
+    artworkUrl: String?,
+    feedUrl: String,
+    isSubscribed: Boolean,
+    unreadCount: Int = 0,
+    onOpenShow: () -> Unit,
+    onPlayLatest: () -> Unit,
+    onShuffleUnplayed: () -> Unit,
+    onToggleSubscribe: () -> Unit,
+    onSyncFeed: (() -> Unit)? = null,
+    onOpenShowSettings: (() -> Unit)? = null,
+    onDownloadUnplayed: (() -> Unit)? = null,
+    onQueueUnplayedSchedule: (() -> Unit)? = null,
+    onMarkAllPlayed: (() -> Unit)? = null,
+    onMarkAllUnplayed: (() -> Unit)? = null,
+    onCopyFeedUrl: () -> Unit,
+    onDeleteShowDownloads: (() -> Unit)? = null,
+    onRemovePodcast: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = CadenceSpacing.lg, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .background(MaterialTheme.colors.onSurface.copy(alpha = 0.45f))
+                .clickable(onClick = onDismiss)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter
         ) {
             Surface(
-                shape = RoundedCornerShape(CadenceRadius.sm),
-                color = ext.tonalSurface,
-                modifier = Modifier.size(42.dp)
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = MaterialTheme.colors.surface,
+                contentColor = MaterialTheme.colors.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = false) {}
+                    .testTag("podcast_show_context_sheet")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (offlineFileExists) AppIcons.CloudDone else AppIcons.Link,
-                        contentDescription = null,
-                        tint = if (offlineFileExists || isPlayingCurrent) MaterialTheme.colors.primary else ext.subtleText,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.width(CadenceSpacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.subtitle1,
-                    fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isPlayingCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val sizeLabel = if (offlineFileExists && item.downloadedBytes > 0L) {
-                    "Offline • ${TextNormalizer.formatFileSize(item.downloadedBytes)}"
-                } else {
-                    item.streamUrl
-                }
-                Text(
-                    text = "${item.subtitle} • $sizeLabel",
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = ext.subtleText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isDownloading) {
-                    Spacer(Modifier.height(4.dp))
-                    val frac = downloadProgress?.fraction ?: -1f
-                    if (frac >= 0f) {
-                        LinearProgressIndicator(progress = frac, modifier = Modifier.fillMaxWidth().height(3.dp))
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
-                    }
-                }
-            }
-
-            if (isDownloading) {
-                IconButton(onClick = onCancelDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.Default.Close, contentDescription = "Cancel download", tint = MaterialTheme.colors.error)
-                }
-            } else if (!offlineFileExists) {
-                IconButton(onClick = onDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(AppIcons.FileDownload, contentDescription = "Download stream offline", tint = ext.subtleText)
-                }
-            } else {
-                IconButton(onClick = onDeleteDownload, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(AppIcons.CloudDone, contentDescription = "Remove offline download", tint = MaterialTheme.colors.primary)
-                }
-            }
-
-            Box {
-                IconButton(onClick = { menuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Stream actions", tint = ext.subtleText)
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(onClick = { menuOpen = false; onPlay() }) {
-                        Text("Play")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onTogglePin() }) {
-                        Text(if (item.isPinned) "Unpin" else "Pin to Top")
-                    }
-                    if (!offlineFileExists && !isDownloading) {
-                        DropdownMenuItem(onClick = { menuOpen = false; onDownload() }) {
-                            Text("Download Offline")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = CadenceSpacing.md)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TrackArtwork(
+                            artworkUri = artworkUrl,
+                            contentUri = null,
+                            contentDescription = title,
+                            placeholderKind = ArtworkKind.ALBUM,
+                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(CadenceSpacing.md))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = buildString {
+                                    append(subtitle)
+                                    if (unreadCount > 0) append(" • $unreadCount new")
+                                },
+                                style = MaterialTheme.typography.caption,
+                                color = ext.subtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    } else if (offlineFileExists) {
-                        DropdownMenuItem(onClick = { menuOpen = false; onDeleteDownload() }) {
-                            Text("Delete Offline File")
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
                         }
                     }
-                    DropdownMenuItem(onClick = { menuOpen = false; onDelete() }) {
-                        Text("Remove from History", color = MaterialTheme.colors.error)
+                    Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+
+                    SheetActionRow(AppIcons.Podcasts, "Open Podcast Show") { onOpenShow(); onDismiss() }
+                    SheetActionRow(Icons.Default.PlayArrow, "Play Latest Unplayed") { onPlayLatest(); onDismiss() }
+                    SheetActionRow(AppIcons.Shuffle, "Shuffle Episodes") { onShuffleUnplayed(); onDismiss() }
+                    SheetActionRow(
+                        icon = if (isSubscribed) AppIcons.Bookmark else AppIcons.BookmarkAdd,
+                        label = if (isSubscribed) "Unfollow Podcast" else "Follow Podcast",
+                        tint = if (isSubscribed) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                    ) { onToggleSubscribe(); onDismiss() }
+                    if (onSyncFeed != null) {
+                        SheetActionRow(AppIcons.Sync, "Refresh / Sync RSS Feed") { onSyncFeed(); onDismiss() }
+                    }
+                    if (onOpenShowSettings != null) {
+                        SheetActionRow(AppIcons.Tune, "Show Settings & Speed…") { onOpenShowSettings(); onDismiss() }
+                    }
+                    if (onDownloadUnplayed != null) {
+                        SheetActionRow(AppIcons.FileDownload, "Download Latest Unplayed") { onDownloadUnplayed(); onDismiss() }
+                    }
+                    if (onQueueUnplayedSchedule != null) {
+                        SheetActionRow(AppIcons.Schedule, "Queue Unplayed for Auto-Download") { onQueueUnplayedSchedule(); onDismiss() }
+                    }
+                    if (onMarkAllPlayed != null) {
+                        SheetActionRow(Icons.Default.Check, "Mark All Episodes Played") { onMarkAllPlayed(); onDismiss() }
+                    }
+                    if (onMarkAllUnplayed != null) {
+                        SheetActionRow(AppIcons.Restore, "Mark All Episodes Unplayed") { onMarkAllUnplayed(); onDismiss() }
+                    }
+                    SheetActionRow(AppIcons.ContentCopy, "Copy RSS Feed URL") { onCopyFeedUrl(); onDismiss() }
+                    if (onDeleteShowDownloads != null) {
+                        SheetActionRow(AppIcons.FolderOff, "Clear Offline Files for Show") { onDeleteShowDownloads(); onDismiss() }
+                    }
+                    if (onRemovePodcast != null) {
+                        Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+                        SheetActionRow(Icons.Default.Delete, "Remove Podcast & Downloads", tint = MaterialTheme.colors.error) {
+                            onRemovePodcast()
+                            onDismiss()
+                        }
                     }
                 }
             }
         }
-        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 70.dp))
     }
 }
 
@@ -1377,101 +1434,426 @@ internal fun PodcastEpisodeReaderDialog(
 @Composable
 internal fun PodcastSettingsDialog(
     podcast: PodcastEntity,
+    totalEpisodesCount: Int = 0,
+    unplayedEpisodesCount: Int = 0,
+    downloadedEpisodesCount: Int = 0,
+    policySummary: String = "",
     onSave: (autoDownload: Boolean, customSpeed: Float, skipIntroSec: Int, skipOutroSec: Int) -> Unit,
     onMarkOlderPlayed: () -> Unit,
+    onMarkAllPlayed: (() -> Unit)? = null,
+    onMarkAllUnplayed: (() -> Unit)? = null,
+    onSyncFeed: (() -> Unit)? = null,
+    onDownloadUnplayed: (() -> Unit)? = null,
+    onQueueUnplayedSchedule: (() -> Unit)? = null,
+    onDeleteShowDownloads: (() -> Unit)? = null,
+    onRemovePodcast: (() -> Unit)? = null,
+    onCopyFeedUrl: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val ext = LocalCadenceTheme.current
+    val clipboard = LocalClipboardManager.current
     var autoDownload by remember(podcast.feedUrl) { mutableStateOf(podcast.autoDownload) }
     var customSpeed by remember(podcast.feedUrl) { mutableFloatStateOf(podcast.customSpeed) }
-    var skipIntroSec by remember(podcast.feedUrl) { mutableIntStateOf(podcast.skipIntroSec) }
-    var skipOutroSec by remember(podcast.feedUrl) { mutableIntStateOf(podcast.skipOutroSec) }
+    var skipIntroSec by remember(podcast.feedUrl) { mutableIntStateOf(podcast.skipIntroSec.coerceIn(0, 180)) }
+    var skipOutroSec by remember(podcast.feedUrl) { mutableIntStateOf(podcast.skipOutroSec.coerceIn(0, 180)) }
+    var confirmRemove by remember { mutableStateOf(false) }
 
     val speedChoices = listOf(0f to "Global", 0.85f to "0.85x", 1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x", 1.75f to "1.75x", 2.0f to "2.0x")
     val skipChoices = listOf(0, 10, 15, 30, 45, 60)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text("Show Settings")
-                Text(podcast.title, style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(
+            color = MaterialTheme.colors.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .testTag("podcast_settings_fullscreen_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                CadenceAdaptiveTopBar(
+                    title = {
+                        Column {
+                            Text("Show Settings", style = MaterialTheme.typography.h6)
+                            Text(podcast.title, style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
+                            Icon(Icons.Default.Close, contentDescription = "Close Show Settings")
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                onSave(autoDownload, customSpeed, skipIntroSec, skipOutroSec)
+                                onDismiss()
+                            },
+                            modifier = Modifier.testTag("show_settings_save_top_btn")
+                        ) {
+                            SingleLineButtonLabel("SAVE")
+                        }
+                    }
+                )
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
+                ) {
+                    // Show Identity & RSS Feed Card
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = ext.elevatedSurface,
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TrackArtwork(
+                                    artworkUri = podcast.artworkUrl,
+                                    contentUri = null,
+                                    contentDescription = podcast.title,
+                                    placeholderKind = ArtworkKind.ALBUM,
+                                    modifier = Modifier.size(64.dp).clip(RoundedCornerShape(CadenceRadius.sm))
+                                )
+                                Spacer(Modifier.width(CadenceSpacing.md))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(podcast.title, style = MaterialTheme.typography.subtitle1, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val metaSub = listOfNotNull(
+                                        podcast.author.takeIf { it.isNotBlank() },
+                                        podcast.category.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ")
+                                    if (metaSub.isNotBlank()) {
+                                        Text(metaSub, style = MaterialTheme.typography.caption, color = MaterialTheme.colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (totalEpisodesCount > 0) {
+                                        Text(
+                                            text = "$totalEpisodesCount episodes • $unplayedEpisodesCount unplayed • $downloadedEpisodesCount offline",
+                                            style = MaterialTheme.typography.caption.tabular(),
+                                            color = ext.subtleText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(CadenceRadius.sm))
+                                    .background(MaterialTheme.colors.surface)
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(podcast.feedUrl))
+                                        onCopyFeedUrl?.invoke()
+                                    }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(AppIcons.RssFeed, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(podcast.feedUrl, style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Icon(AppIcons.ContentCopy, contentDescription = "Copy RSS Feed URL", tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                            }
+                            if (onSyncFeed != null) {
+                                OutlinedButton(
+                                    onClick = onSyncFeed,
+                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                    modifier = Modifier.fillMaxWidth().testTag("show_settings_sync_btn")
+                                ) {
+                                    Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineButtonLabel("Refresh / Sync Feed Now")
+                                }
+                            }
+                        }
+                    }
+
+                    // Auto-Download & Scheduling Section
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = MaterialTheme.colors.surface,
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { autoDownload = !autoDownload },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Auto-Download New Episodes", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = policySummary.ifBlank { "Queues new episodes on Wi-Fi and respects Battery Saver" },
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Switch(
+                                    checked = autoDownload,
+                                    onCheckedChange = { autoDownload = it },
+                                    modifier = Modifier.testTag("show_settings_autodl_switch")
+                                )
+                            }
+                            if (onDownloadUnplayed != null || onQueueUnplayedSchedule != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (onDownloadUnplayed != null) {
+                                        OutlinedButton(
+                                            onClick = onDownloadUnplayed,
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(AppIcons.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            SingleLineButtonLabel("Download Unplayed")
+                                        }
+                                    }
+                                    if (onQueueUnplayedSchedule != null) {
+                                        OutlinedButton(
+                                            onClick = onQueueUnplayedSchedule,
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(AppIcons.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            SingleLineButtonLabel("Queue Schedule")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Show Playback Speed Section
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = MaterialTheme.colors.surface,
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    customSpeed = if (customSpeed <= 0f) 1.25f else 0f
+                                },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Use Global Default Speed", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = if (customSpeed <= 0f) "Inheriting global podcast speed setting" else "Show speed locked to ${String.format(Locale.US, "%.2fx", customSpeed)}",
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Switch(
+                                    checked = customSpeed <= 0f,
+                                    onCheckedChange = { useGlobal ->
+                                        customSpeed = if (useGlobal) 0f else 1.25f
+                                    }
+                                )
+                            }
+                            if (customSpeed > 0f) {
+                                Slider(
+                                    value = customSpeed.coerceIn(0.5f, 3.0f),
+                                    onValueChange = { raw ->
+                                        customSpeed = (raw * 20f).roundToInt() / 20f
+                                    },
+                                    valueRange = 0.5f..3.0f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = MaterialTheme.colors.primary,
+                                        activeTrackColor = MaterialTheme.colors.primary
+                                    )
+                                )
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                speedChoices.forEach { (spd, label) ->
+                                    CadenceFilterChip(
+                                        selected = kotlin.math.abs(customSpeed - spd) < 0.02f,
+                                        onClick = { customSpeed = spd },
+                                        label = label
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Trim Intro & Outro Section
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = MaterialTheme.colors.surface,
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("Skip Intro", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { skipIntroSec = (skipIntroSec - 5).coerceAtLeast(0) }) { Text("-5s") }
+                                Text(if (skipIntroSec == 0) "Off" else "${skipIntroSec}s", style = MaterialTheme.typography.subtitle2.tabular(), color = MaterialTheme.colors.primary)
+                                TextButton(onClick = { skipIntroSec = (skipIntroSec + 5).coerceAtMost(180) }) { Text("+5s") }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                skipChoices.forEach { sec ->
+                                    CadenceFilterChip(
+                                        selected = skipIntroSec == sec,
+                                        onClick = { skipIntroSec = sec },
+                                        label = if (sec == 0) "Off" else "${sec}s"
+                                    )
+                                }
+                            }
+
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("Skip Outro", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { skipOutroSec = (skipOutroSec - 5).coerceAtLeast(0) }) { Text("-5s") }
+                                Text(if (skipOutroSec == 0) "Off" else "${skipOutroSec}s", style = MaterialTheme.typography.subtitle2.tabular(), color = MaterialTheme.colors.primary)
+                                TextButton(onClick = { skipOutroSec = (skipOutroSec + 5).coerceAtMost(180) }) { Text("+5s") }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                skipChoices.forEach { sec ->
+                                    CadenceFilterChip(
+                                        selected = skipOutroSec == sec,
+                                        onClick = { skipOutroSec = sec },
+                                        label = if (sec == 0) "Off" else "${sec}s"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Show Library & Cleanup Actions
+                    Surface(
+                        shape = RoundedCornerShape(CadenceRadius.md),
+                        color = MaterialTheme.colors.surface,
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        ) {
+                            Text("Show Episode & Storage Actions", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                            OutlinedButton(
+                                onClick = { onMarkOlderPlayed(); onDismiss() },
+                                contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                SingleLineButtonLabel("Mark Older Episodes as Played")
+                            }
+                            if (onMarkAllPlayed != null || onMarkAllUnplayed != null) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (onMarkAllPlayed != null) {
+                                        OutlinedButton(
+                                            onClick = onMarkAllPlayed,
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            SingleLineButtonLabel("Mark All Played")
+                                        }
+                                    }
+                                    if (onMarkAllUnplayed != null) {
+                                        OutlinedButton(
+                                            onClick = onMarkAllUnplayed,
+                                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            SingleLineButtonLabel("Mark All Unplayed")
+                                        }
+                                    }
+                                }
+                            }
+                            if (onDeleteShowDownloads != null) {
+                                OutlinedButton(
+                                    onClick = onDeleteShowDownloads,
+                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    SingleLineButtonLabel("Clear Offline Episode Files ($downloadedEpisodesCount)")
+                                }
+                            }
+                            if (onRemovePodcast != null) {
+                                OutlinedButton(
+                                    onClick = { confirmRemove = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colors.error),
+                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    SingleLineButtonLabel("Remove Podcast & Offline Files", color = MaterialTheme.colors.error)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { autoDownload = !autoDownload },
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colors.surface)
+                        .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Auto-Download New Episodes", style = MaterialTheme.typography.subtitle2)
-                        Text("Schedules new episodes on Wi-Fi (respects Battery Saver)", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                        SingleLineButtonLabel("Cancel")
                     }
-                    Switch(checked = autoDownload, onCheckedChange = { autoDownload = it })
-                }
-
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                Text("Show Playback Speed", style = MaterialTheme.typography.subtitle2)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    speedChoices.forEach { (spd, label) ->
-                        CadenceFilterChip(
-                            selected = kotlin.math.abs(customSpeed - spd) < 0.02f,
-                            onClick = { customSpeed = spd },
-                            label = label
-                        )
+                    Button(
+                        onClick = {
+                            onSave(autoDownload, customSpeed, skipIntroSec, skipOutroSec)
+                            onDismiss()
+                        },
+                        elevation = cadenceButtonElevation(),
+                        modifier = Modifier.weight(1.4f).testTag("show_settings_save_btn")
+                    ) {
+                        SingleLineButtonLabel("Save Show Settings")
                     }
-                }
-
-                Text("Skip Intro (seconds)", style = MaterialTheme.typography.subtitle2)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    skipChoices.forEach { sec ->
-                        CadenceFilterChip(
-                            selected = skipIntroSec == sec,
-                            onClick = { skipIntroSec = sec },
-                            label = if (sec == 0) "Off" else "${sec}s"
-                        )
-                    }
-                }
-
-                Text("Skip Outro (seconds)", style = MaterialTheme.typography.subtitle2)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    skipChoices.forEach { sec ->
-                        CadenceFilterChip(
-                            selected = skipOutroSec == sec,
-                            onClick = { skipOutroSec = sec },
-                            label = if (sec == 0) "Off" else "${sec}s"
-                        )
-                    }
-                }
-
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                OutlinedButton(
-                    onClick = { onMarkOlderPlayed(); onDismiss() },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SingleLineButtonLabel("Mark Older Episodes as Played")
                 }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(autoDownload, customSpeed, skipIntroSec, skipOutroSec)
-                    onDismiss()
-                },
-                elevation = cadenceButtonElevation()
-            ) {
-                SingleLineButtonLabel("Save")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
+
+    if (confirmRemove && onRemovePodcast != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove Podcast?") },
+            text = { Text("Unsubscribe from \"${podcast.title}\" and delete all of its downloaded offline files?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRemove = false
+                        onRemovePodcast()
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(backgroundColor = MaterialTheme.colors.error, contentColor = MaterialTheme.colors.onError)
+                ) { SingleLineButtonLabel("Remove") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable

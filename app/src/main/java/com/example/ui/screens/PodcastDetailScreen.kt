@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,22 +45,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.db.PodcastEpisodeEntity
 import com.example.data.db.StreamDownloadStatus
+import com.example.data.db.TrackEntity
 import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
@@ -71,11 +77,20 @@ import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.viewmodel.MainViewModel
 
+private enum class PodcastEpisodeSort(val label: String) {
+    NEWEST("Newest"),
+    OLDEST("Oldest"),
+    SHORTEST("Shortest"),
+    LONGEST("Longest")
+}
+
 @Composable
 fun PodcastDetailScreen(
     feedUrl: String,
     viewModel: MainViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onTrackMore: (TrackEntity) -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
 
@@ -89,6 +104,7 @@ fun PodcastDetailScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val policyStatus by streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(feedUrl) {
         streamController.openPodcastAndRefresh(feedUrl)
@@ -99,8 +115,12 @@ fun PodcastDetailScreen(
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
 
     // 0=All, 1=Unplayed, 2=In Progress, 3=Liked, 4=Offline, 5=Scheduled
-    var filterIdx by remember { mutableIntStateOf(0) }
-    var newestFirst by remember { mutableStateOf(true) }
+    var filterIdx by rememberSaveable { mutableIntStateOf(0) }
+    var episodeSortIdx by rememberSaveable { mutableIntStateOf(0) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var episodeQuery by rememberSaveable { mutableStateOf("") }
+    var episodesCardMode by rememberSaveable { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
     var expandDescription by remember { mutableStateOf(false) }
     var readerEpisode by remember { mutableStateOf<PodcastEpisodeEntity?>(null) }
     var scheduleDialogEpisode by remember { mutableStateOf<PodcastEpisodeEntity?>(null) }
@@ -108,8 +128,14 @@ fun PodcastDetailScreen(
     var overflowOpen by remember { mutableStateOf(false) }
     var confirmRemoveDialog by remember { mutableStateOf(false) }
 
-    val filteredEpisodes = remember(allEpisodes, filterIdx, newestFirst) {
-        val base = when (filterIdx) {
+    val activeSort = PodcastEpisodeSort.entries.getOrElse(episodeSortIdx) { PodcastEpisodeSort.NEWEST }
+    val unplayedCount = remember(allEpisodes) { allEpisodes.count { !it.isPlayed } }
+    val downloadedCount = remember(allEpisodes) {
+        allEpisodes.count { it.downloadStatus == StreamDownloadStatus.DOWNLOADED.name }
+    }
+
+    val filteredEpisodes = remember(allEpisodes, filterIdx, activeSort, episodeQuery) {
+        val statusFiltered = when (filterIdx) {
             1 -> allEpisodes.filter { !it.isPlayed }
             2 -> allEpisodes.filter { it.resumePositionMs > 2_000L && !it.isPlayed }
             3 -> allEpisodes.filter { it.isLiked }
@@ -117,7 +143,19 @@ fun PodcastDetailScreen(
             5 -> allEpisodes.filter { it.autoDownloadQueued }
             else -> allEpisodes
         }
-        if (newestFirst) base else base.reversed()
+        val q = episodeQuery.trim()
+        val queried = if (q.isBlank()) statusFiltered else {
+            statusFiltered.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.description.contains(q, ignoreCase = true)
+            }
+        }
+        when (activeSort) {
+            PodcastEpisodeSort.NEWEST -> queried.sortedByDescending { it.publishedAtMs }
+            PodcastEpisodeSort.OLDEST -> queried.sortedBy { it.publishedAtMs }
+            PodcastEpisodeSort.SHORTEST -> queried.sortedBy { if (it.durationMs > 0L) it.durationMs else Long.MAX_VALUE }
+            PodcastEpisodeSort.LONGEST -> queried.sortedByDescending { it.durationMs }
+        }
     }
 
     val showTitle = podcast?.title?.ifBlank { "Podcast" } ?: "Loading Podcast…"
@@ -145,6 +183,15 @@ fun PodcastDetailScreen(
             },
             actions = {
                 IconButton(
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) episodeQuery = ""
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("podcast_search_toggle_btn")
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = "Search Episodes")
+                }
+                IconButton(
                     onClick = { streamController.refreshPodcast(feedUrl) },
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("podcast_refresh_btn")
                 ) {
@@ -168,15 +215,56 @@ fun PodcastDetailScreen(
                             val cur = podcast?.isSubscribed == true
                             streamController.togglePodcastSubscription(feedUrl, cur, showTitle)
                         }) {
-                            Text(if (podcast?.isSubscribed == true) "Unsubscribe" else "Subscribe")
+                            Text(if (podcast?.isSubscribed == true) "Unfollow Podcast" else "Follow Podcast")
                         }
                         if (allEpisodes.isNotEmpty()) {
+                            DropdownMenuItem(onClick = {
+                                overflowOpen = false
+                                val unplayed = allEpisodes.filter { !it.isPlayed }.ifEmpty { allEpisodes }
+                                val map = podcast?.let { mapOf(it.feedUrl to it) }.orEmpty()
+                                streamController.queueEpisodesNext(unplayed.take(20), podcastsByFeed = map)
+                            }) {
+                                Text("Queue Unplayed Next")
+                            }
+                            DropdownMenuItem(onClick = {
+                                overflowOpen = false
+                                streamController.downloadUnplayedEpisodes(feedUrl, limit = 3)
+                            }) {
+                                Text("Download Latest Unplayed")
+                            }
                             DropdownMenuItem(onClick = {
                                 overflowOpen = false
                                 val latest = allEpisodes.firstOrNull()?.publishedAtMs ?: System.currentTimeMillis()
                                 streamController.markOlderEpisodesPlayed(feedUrl, latest)
                             }) {
                                 Text("Mark Older Episodes Played")
+                            }
+                            DropdownMenuItem(onClick = {
+                                overflowOpen = false
+                                streamController.setAllEpisodesPlayed(feedUrl, played = true)
+                            }) {
+                                Text("Mark All Played")
+                            }
+                        }
+                        DropdownMenuItem(onClick = {
+                            overflowOpen = false
+                            onOpenSleepTimer()
+                        }) {
+                            Text("Sleep Timer…")
+                        }
+                        DropdownMenuItem(onClick = {
+                            overflowOpen = false
+                            clipboard.setText(AnnotatedString(feedUrl))
+                            viewModel.showMessage("Copied RSS feed URL.")
+                        }) {
+                            Text("Copy RSS Feed URL")
+                        }
+                        if (downloadedCount > 0) {
+                            DropdownMenuItem(onClick = {
+                                overflowOpen = false
+                                streamController.deleteDownloadsForPodcast(feedUrl, showTitle)
+                            }) {
+                                Text("Clear Show Offline Files ($downloadedCount)")
                             }
                         }
                         DropdownMenuItem(onClick = {
@@ -190,6 +278,21 @@ fun PodcastDetailScreen(
             }
         )
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        if (searchOpen) {
+            CadenceInlineSearchBar(
+                query = episodeQuery,
+                onQueryChange = { episodeQuery = it },
+                placeholder = "Filter episodes by title or notes…",
+                resultCount = if (episodeQuery.isNotBlank()) filteredEpisodes.size else null,
+                onClose = {
+                    episodeQuery = ""
+                    searchOpen = false
+                },
+                autoFocus = true,
+                inputTestTag = "podcast_episode_search_input"
+            )
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
         if (isRefreshing) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
         }
@@ -241,8 +344,9 @@ fun PodcastDetailScreen(
                             Spacer(Modifier.height(4.dp))
                             val speedLabel = podcast?.customSpeed?.takeIf { it > 0.25f }?.let { " • ${String.format("%.2gx", it)}" }.orEmpty()
                             val autoLabel = if (podcast?.autoDownload == true) " • Auto-DL" else ""
+                            val newLabel = if (unplayedCount > 0) " • $unplayedCount new" else ""
                             Text(
-                                text = "${allEpisodes.size} episodes" +
+                                text = "${allEpisodes.size} episodes$newLabel" +
                                     (podcast?.category?.takeIf { it.isNotBlank() }?.let { " • $it" } ?: "") +
                                     speedLabel + autoLabel,
                                 style = MaterialTheme.typography.caption,
@@ -267,7 +371,7 @@ fun PodcastDetailScreen(
                     Spacer(Modifier.height(CadenceSpacing.md))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
@@ -284,7 +388,7 @@ fun PodcastDetailScreen(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel("Play Latest")
+                            SingleLineButtonLabel(if (unplayedCount > 0) "Play Latest" else "Replay")
                         }
                         val isSub = podcast?.isSubscribed == true
                         OutlinedButton(
@@ -294,12 +398,19 @@ fun PodcastDetailScreen(
                         ) {
                             Icon(
                                 imageVector = if (isSub) AppIcons.Bookmark else AppIcons.BookmarkAdd,
-                                contentDescription = if (isSub) "Unsubscribe" else "Subscribe",
+                                contentDescription = if (isSub) "Unfollow" else "Follow",
                                 tint = if (isSub) MaterialTheme.colors.primary else ext.subtleText,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             SingleLineButtonLabel(if (isSub) "Following" else "Follow")
+                        }
+                        IconButton(
+                            onClick = { streamController.playShowLatest(feedUrl, shuffle = true, fallbackArtworkUrl = podcast?.artworkUrl) },
+                            enabled = allEpisodes.isNotEmpty(),
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("podcast_shuffle_btn")
+                        ) {
+                            Icon(AppIcons.Shuffle, contentDescription = "Shuffle Episodes")
                         }
                     }
                 }
@@ -316,16 +427,44 @@ fun PodcastDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CadenceFilterChip(selected = filterIdx == 0, onClick = { filterIdx = 0 }, label = "All (${allEpisodes.size})")
-                    CadenceFilterChip(selected = filterIdx == 1, onClick = { filterIdx = 1 }, label = "Unplayed")
+                    CadenceFilterChip(selected = filterIdx == 1, onClick = { filterIdx = 1 }, label = if (unplayedCount > 0) "New ($unplayedCount)" else "Unplayed")
                     CadenceFilterChip(selected = filterIdx == 2, onClick = { filterIdx = 2 }, label = "In Progress")
                     CadenceFilterChip(selected = filterIdx == 3, onClick = { filterIdx = 3 }, label = "Liked")
                     CadenceFilterChip(selected = filterIdx == 4, onClick = { filterIdx = 4 }, label = "Offline")
                     CadenceFilterChip(selected = filterIdx == 5, onClick = { filterIdx = 5 }, label = "Scheduled")
-                    TextButton(
-                        onClick = { newestFirst = !newestFirst },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    Box {
+                        TextButton(
+                            onClick = { sortMenuOpen = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("podcast_episodes_sort_btn")
+                        ) {
+                            Icon(AppIcons.Sort, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            SingleLineButtonLabel(activeSort.label)
+                        }
+                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                            PodcastEpisodeSort.entries.forEachIndexed { idx, opt ->
+                                DropdownMenuItem(onClick = {
+                                    episodeSortIdx = idx
+                                    sortMenuOpen = false
+                                }) {
+                                    Text(
+                                        text = opt.label,
+                                        fontWeight = if (episodeSortIdx == idx) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (episodeSortIdx == idx) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = { episodesCardMode = !episodesCardMode },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("podcast_episodes_view_toggle")
                     ) {
-                        SingleLineButtonLabel(if (newestFirst) "Newest" else "Oldest")
+                        Icon(
+                            imageVector = if (episodesCardMode) AppIcons.ViewList else AppIcons.GridView,
+                            contentDescription = if (episodesCardMode) "Switch to List View" else "Switch to Card View"
+                        )
                     }
                 }
             }
@@ -334,13 +473,50 @@ fun PodcastDetailScreen(
                 item(key = "episodes_empty") {
                     EmptyStateView(
                         title = if (allEpisodes.isEmpty()) "No Episodes Loaded" else "No Matching Episodes",
-                        subtitle = if (allEpisodes.isEmpty()) "Tap Refresh to fetch episodes from this RSS feed." else "Try switching the episode filter.",
+                        subtitle = if (allEpisodes.isEmpty()) "Tap Refresh to fetch episodes from this RSS feed." else "Try switching the episode filter or search query.",
                         actionLabel = if (allEpisodes.isEmpty()) "Refresh Feed" else "Show All",
                         onAction = {
-                            if (allEpisodes.isEmpty()) streamController.refreshPodcast(feedUrl) else filterIdx = 0
+                            if (allEpisodes.isEmpty()) streamController.refreshPodcast(feedUrl)
+                            else {
+                                filterIdx = 0
+                                episodeQuery = ""
+                            }
                         },
                         icon = AppIcons.Podcasts
                     )
+                }
+            } else if (episodesCardMode) {
+                items(filteredEpisodes.chunked(2), key = { row -> "pod_ep_row_${row.first().episodeKey}" }) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row.forEach { ep ->
+                            val trackId = StreamRepository.transientTrackIdForKey(ep.episodeKey)
+                            PodcastEpisodeRow(
+                                episode = ep,
+                                podcastTitle = "",
+                                isPlayingCurrent = playback.currentTrack?.id == trackId,
+                                downloadProgress = downloadProgress[ep.episodeKey],
+                                onPlay = { streamController.playEpisode(ep, podcast, filteredEpisodes) },
+                                onQueueNext = { streamController.queueEpisodeNext(ep, podcast) },
+                                onDownload = { streamController.downloadEpisode(ep, showTitle) },
+                                onCancelDownload = { streamController.cancelDownload(ep.episodeKey) },
+                                onDeleteDownload = { streamController.deleteEpisodeDownload(ep) },
+                                onTogglePlayed = { streamController.toggleEpisodePlayed(ep) },
+                                onToggleFavorite = { streamController.toggleEpisodeLiked(ep) },
+                                onScheduleDownload = { scheduleDialogEpisode = ep },
+                                onCancelSchedule = { streamController.cancelScheduledAutoDownload(ep) },
+                                onShowNotes = { readerEpisode = ep },
+                                cardMode = true,
+                                onMoreClick = {
+                                    onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcast, showTitle))
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             } else {
                 items(filteredEpisodes, key = { it.episodeKey }) { ep ->
@@ -359,7 +535,10 @@ fun PodcastDetailScreen(
                         onToggleFavorite = { streamController.toggleEpisodeLiked(ep) },
                         onScheduleDownload = { scheduleDialogEpisode = ep },
                         onCancelSchedule = { streamController.cancelScheduledAutoDownload(ep) },
-                        onShowNotes = { readerEpisode = ep }
+                        onShowNotes = { readerEpisode = ep },
+                        onMoreClick = {
+                            onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcast, showTitle))
+                        }
                     )
                 }
             }
@@ -398,8 +577,18 @@ fun PodcastDetailScreen(
     }
 
     if (showPodcastSettingsDialog && podcast != null) {
+        val show = podcast!!
+        val policyText = buildString {
+            append(if (settings.podcastDownloadWifiOnly) "Wi-Fi only" else "Wi-Fi or Mobile")
+            append(" • ${settings.podcastAutoDownloadScheduleMode.label}")
+            if (policyStatus.isBatterySaverPaused) append(" • Battery Saver active")
+        }
         PodcastSettingsDialog(
-            podcast = podcast!!,
+            podcast = show,
+            totalEpisodesCount = allEpisodes.size,
+            unplayedEpisodesCount = unplayedCount,
+            downloadedEpisodesCount = downloadedCount,
+            policySummary = policyText,
             onSave = { autoDl, customSpd, introSec, outroSec ->
                 streamController.updatePodcastSettings(feedUrl, autoDl, customSpd, introSec, outroSec)
             },
@@ -407,6 +596,21 @@ fun PodcastDetailScreen(
                 val latest = allEpisodes.firstOrNull()?.publishedAtMs ?: System.currentTimeMillis()
                 streamController.markOlderEpisodesPlayed(feedUrl, latest)
             },
+            onMarkAllPlayed = {
+                streamController.setAllEpisodesPlayed(feedUrl, played = true)
+            },
+            onMarkAllUnplayed = {
+                streamController.setAllEpisodesPlayed(feedUrl, played = false)
+            },
+            onSyncFeed = { streamController.refreshPodcast(feedUrl) },
+            onDownloadUnplayed = { streamController.downloadUnplayedEpisodes(feedUrl, limit = 3) },
+            onQueueUnplayedSchedule = { streamController.queueUnplayedForAutoDownload(feedUrl) },
+            onDeleteShowDownloads = { streamController.deleteDownloadsForPodcast(feedUrl, showTitle) },
+            onRemovePodcast = {
+                streamController.removePodcastAndDownloads(feedUrl, showTitle)
+                onBack()
+            },
+            onCopyFeedUrl = { viewModel.showMessage("Copied RSS feed URL.") },
             onDismiss = { showPodcastSettingsDialog = false }
         )
     }

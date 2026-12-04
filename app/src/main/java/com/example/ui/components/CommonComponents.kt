@@ -250,9 +250,13 @@ import com.example.data.db.FolderSummary
 import com.example.data.db.GenreSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
+import com.example.data.db.STREAM_FEED_TAG_PREFIX
+import com.example.data.db.STREAM_KIND_TAG_PREFIX
 import com.example.data.db.SmartPlaylistEntity
+import com.example.data.db.StreamMediaKind
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
+import com.example.data.stream.StreamRepository
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.preferences.ScreenSortPreference
 import com.example.player.PlaybackProgressState
@@ -379,6 +383,13 @@ fun TrackListItem(
     showDivider: Boolean = true,
     onSwipePlayNext: (() -> Unit)? = null,
     onSwipeAddToQueue: (() -> Unit)? = null,
+    subtitleOverride: String? = null,
+    statusBadge: String? = null,
+    progressFraction: Float? = null,
+    isIndeterminateProgress: Boolean = false,
+    dimContent: Boolean = false,
+    placeholderKind: ArtworkKind = ArtworkKind.TRACK,
+    trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -499,6 +510,7 @@ fun TrackListItem(
                         artworkUri = track.artworkUri,
                         contentUri = track.contentUri,
                         contentDescription = track.title,
+                        placeholderKind = placeholderKind,
                         modifier = Modifier.size(artSize)
                     )
                     if (isPlayingCurrent) {
@@ -519,26 +531,35 @@ fun TrackListItem(
             val displayTitle = cleanUiTag(track.title)
             val displayArtist = cleanUiTag(track.artist)
             val displayAlbum = cleanUiTag(track.album)
+            val isStreamItem = track.id <= -10_000L
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.subtitle1,
                         fontWeight = if (isPlayingCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isPlayingCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                        color = when {
+                            isPlayingCurrent -> MaterialTheme.colors.primary
+                            dimContent -> ext.subtleText
+                            else -> MaterialTheme.colors.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
                 Spacer(Modifier.height(3.dp))
-                val subText = remember(displayArtist, displayAlbum, hideArtistInSubtitle, hideAlbumInSubtitle, stripUrls) {
-                    val a = if (hideArtistInSubtitle) "" else displayArtist
-                    val b = if (hideAlbumInSubtitle) "" else displayAlbum
-                    when {
-                        a.isNotBlank() && b.isNotBlank() -> "$a • $b"
-                        a.isNotBlank() -> a
-                        else -> b
+                val subText = remember(subtitleOverride, displayArtist, displayAlbum, hideArtistInSubtitle, hideAlbumInSubtitle, stripUrls) {
+                    if (!subtitleOverride.isNullOrBlank()) {
+                        subtitleOverride
+                    } else {
+                        val a = if (hideArtistInSubtitle) "" else displayArtist
+                        val b = if (hideAlbumInSubtitle) "" else displayAlbum
+                        when {
+                            a.isNotBlank() && b.isNotBlank() -> "$a • $b"
+                            a.isNotBlank() -> a
+                            else -> b
+                        }
                     }
                 }
                 if (subText.isNotBlank()) {
@@ -550,14 +571,51 @@ fun TrackListItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (isIndeterminateProgress) {
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colors.primary,
+                        backgroundColor = ext.dividerColor,
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp)
+                    )
+                } else if (progressFraction != null) {
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = progressFraction.coerceIn(0f, 1f),
+                        color = MaterialTheme.colors.primary,
+                        backgroundColor = ext.dividerColor,
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp)
+                    )
+                }
             }
             Spacer(Modifier.width(CadenceSpacing.sm))
-            val qualityBadge = remember(track.format, track.bitDepth, track.sampleRateHz) {
-                val fmt = track.format.uppercase()
-                when {
-                    track.bitDepth >= 24 || track.sampleRateHz >= 88200 -> if (fmt in HI_RES_ROW_FORMATS) "$fmt 24b" else "HI-RES"
-                    fmt in LOSSLESS_ROW_FORMATS -> fmt
-                    else -> null
+            if (!statusBadge.isNullOrBlank()) {
+                val isLive = statusBadge.equals("LIVE", ignoreCase = true)
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = if (isLive && isPlayingCurrent) MaterialTheme.colors.primary else ext.tonalSurface,
+                    border = if (isLive && isPlayingCurrent) null else BorderStroke(0.5.dp, ext.subtleBorder)
+                ) {
+                    Text(
+                        text = statusBadge,
+                        style = MaterialTheme.typography.overline,
+                        fontWeight = if (isLive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isLive && isPlayingCurrent) MaterialTheme.colors.onPrimary else MaterialTheme.colors.primary,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            val qualityBadge = remember(track.format, track.bitDepth, track.sampleRateHz, isStreamItem) {
+                if (isStreamItem) {
+                    null
+                } else {
+                    val fmt = track.format.uppercase()
+                    when {
+                        track.bitDepth >= 24 || track.sampleRateHz >= 88200 -> if (fmt in HI_RES_ROW_FORMATS) "$fmt 24b" else "HI-RES"
+                        fmt in LOSSLESS_ROW_FORMATS -> fmt
+                        else -> null
+                    }
                 }
             }
             if (qualityBadge != null) {
@@ -574,6 +632,9 @@ fun TrackListItem(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
+            }
+            if (trailingExtraContent != null) {
+                trailingExtraContent()
             }
             if (ratingMode == RatingSystemMode.HEARTS && track.isFavorite) {
                 Icon(
@@ -608,11 +669,13 @@ fun TrackListItem(
                 }
                 Spacer(Modifier.width(4.dp))
             }
-            Text(
-                text = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) },
-                style = MaterialTheme.typography.caption.tabular(),
-                color = ext.subtleText
-            )
+            if (track.durationMs > 0L || !isStreamItem) {
+                Text(
+                    text = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) },
+                    style = MaterialTheme.typography.caption.tabular(),
+                    color = ext.subtleText
+                )
+            }
             IconButton(
                 onClick = onMoreClick,
                 modifier = Modifier
@@ -2794,10 +2857,34 @@ fun TrackActionsSheet(
     onShare: () -> Unit,
     onExcludeFolder: () -> Unit,
     onDelete: () -> Unit,
-    onUseCoverColorsAsTheme: (() -> Unit)? = null
+    onUseCoverColorsAsTheme: (() -> Unit)? = null,
+    onOpenPodcastShow: (() -> Unit)? = null,
+    onOpenEpisodeReader: (() -> Unit)? = null,
+    onOpenShowSettings: (() -> Unit)? = null,
+    onToggleEpisodePlayed: (() -> Unit)? = null,
+    episodeIsPlayed: Boolean? = null,
+    onDownloadStream: (() -> Unit)? = null,
+    onCancelStreamDownload: (() -> Unit)? = null,
+    onDeleteStreamDownload: (() -> Unit)? = null,
+    onScheduleStreamDownload: (() -> Unit)? = null,
+    streamIsDownloaded: Boolean = false,
+    streamIsDownloading: Boolean = false,
+    streamIsScheduled: Boolean = false,
+    onCopyStreamUrl: (() -> Unit)? = null,
+    onTogglePinStream: (() -> Unit)? = null,
+    streamIsPinned: Boolean = false,
+    onRemoveStreamEntry: (() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val ratingMode = LocalRatingSystemMode.current
+    val streamKind = remember(track.customTags) {
+        StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
+    }
+    val isTransientStream = track.id <= -10_000L || streamKind != null
+    val isPodcastEpisode = streamKind == StreamMediaKind.PODCAST_EPISODE.name
+    val isRadioStream = streamKind == StreamMediaKind.RADIO.name
+    val hasOfflineLocalFile = !isTransientStream || (track.filePath.isNotBlank() && java.io.File(track.filePath).exists())
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2811,36 +2898,56 @@ fun TrackActionsSheet(
                 .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TrackArtwork(track.artworkUri, track.contentUri, track.title, Modifier.size(48.dp))
+            TrackArtwork(
+                artworkUri = track.artworkUri,
+                contentUri = track.contentUri,
+                contentDescription = track.title,
+                placeholderKind = if (isRadioStream) ArtworkKind.ARTIST else ArtworkKind.TRACK,
+                modifier = Modifier.size(48.dp)
+            )
             Spacer(Modifier.width(CadenceSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(cleanUiTag(track.title), style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${cleanUiTag(track.artist)} • ${cleanUiTag(track.album)}", style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val headerSub = when {
+                    isPodcastEpisode -> "${cleanUiTag(track.artist)} • ${if (streamIsDownloaded) "Offline Podcast" else "Podcast Episode"}"
+                    isRadioStream -> "${cleanUiTag(track.artist)} • Live Radio"
+                    isTransientStream -> "${cleanUiTag(track.artist)} • ${track.album}"
+                    else -> "${cleanUiTag(track.artist)} • ${cleanUiTag(track.album)}"
+                }
+                Text(headerSub, style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
         if (onPlayNow != null) {
-            SheetActionRow(Icons.Default.PlayArrow, "Play Now") { onPlayNow(); onDismiss() }
+            SheetActionRow(Icons.Default.PlayArrow, if (isRadioStream) "Tune Live" else "Play Now") { onPlayNow(); onDismiss() }
         }
         SheetActionRow(AppIcons.PlaylistPlay, "Play Next") { onPlayNext(); onDismiss() }
         SheetActionRow(AppIcons.QueueMusic, "Add to Queue") { onAddToEnd(); onDismiss() }
-        if (onPlaySimilarRadio != null) {
+        if (!isTransientStream && onPlaySimilarRadio != null) {
             SheetActionRow(AppIcons.Radio, "Play Similar Radio") { onPlaySimilarRadio(); onDismiss() }
         }
-        SheetActionRow(AppIcons.PlaylistAdd, "Add to Playlist") { onAddToPlaylist(); onDismiss() }
+        if (!isTransientStream) {
+            SheetActionRow(AppIcons.PlaylistAdd, "Add to Playlist") { onAddToPlaylist(); onDismiss() }
+        }
         if (onRemoveFromPlaylist != null) {
             SheetActionRow(AppIcons.PlaylistRemove, "Remove from Playlist") { onRemoveFromPlaylist(); onDismiss() }
         }
-        if (ratingMode == RatingSystemMode.HEARTS && onToggleFavorite != null) {
+        val canFavoriteStream = isPodcastEpisode || isRadioStream
+        if (onToggleFavorite != null && (canFavoriteStream || (!isTransientStream && ratingMode == RatingSystemMode.HEARTS))) {
+            val favLabel = when {
+                isPodcastEpisode -> if (track.isFavorite) "Remove from Liked Episodes" else "Like & Add to Library"
+                isRadioStream -> if (track.isFavorite) "Remove Favorite Station" else "Save Favorite Station"
+                else -> if (track.isFavorite) "Remove from Favorites" else "Add to Favorites"
+            }
             SheetActionRow(
                 icon = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                label = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
+                label = favLabel,
                 tint = if (track.isFavorite) MaterialTheme.colors.secondary else MaterialTheme.colors.onSurface
             ) {
                 onToggleFavorite()
                 onDismiss()
             }
-        } else if (ratingMode == RatingSystemMode.STARS && onSetRating != null) {
+        } else if (!isTransientStream && ratingMode == RatingSystemMode.STARS && onSetRating != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2872,32 +2979,95 @@ fun TrackActionsSheet(
             }
         }
         Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
-        SheetActionRow(AppIcons.Album, "Go to Album") { onGoToAlbum(); onDismiss() }
-        SheetActionRow(AppIcons.Person, "Go to Artist") { onGoToArtist(); onDismiss() }
-        SheetActionRow(AppIcons.Lyrics, "Lyrics & Sync Studio") { onOpenLyrics(); onDismiss() }
-        SheetActionRow(Icons.Default.Edit, "Edit Tags & Artwork") { onOpenTagEditor(); onDismiss() }
-        SheetActionRow(AppIcons.Label, "User-Defined Tags") { onManageUserTags(); onDismiss() }
-        if (onUseCoverColorsAsTheme != null && (!track.artworkUri.isNullOrBlank() || track.hasEmbeddedArtwork)) {
-            SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
-        }
-        if (onTrimAudio != null) {
-            SheetActionRow(AppIcons.ContentCut, "Trim Audio") { onTrimAudio(); onDismiss() }
-        }
-        if (onMergeAudio != null) {
-            SheetActionRow(AppIcons.MergeType, "Merge Audio") { onMergeAudio(); onDismiss() }
-        }
-        if (onRenameFile != null) {
-            SheetActionRow(AppIcons.DriveFileRenameOutline, "Rename Audio File") { onRenameFile(); onDismiss() }
-        }
-        Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
-        SheetActionRow(Icons.Default.Info, "File & Codec Details") { onShowFileInfo(); onDismiss() }
-        SheetActionRow(Icons.Default.Share, "Share Audio File") { onShare(); onDismiss() }
-        if (track.folderPath.isNotBlank()) {
-            SheetActionRow(AppIcons.FolderOff, "Exclude Folder") { onExcludeFolder(); onDismiss() }
-        }
-        SheetActionRow(Icons.Default.Delete, "Delete File from Device", tint = MaterialTheme.colors.error) {
-            onDelete()
-            onDismiss()
+        if (isTransientStream) {
+            if (onOpenPodcastShow != null) {
+                SheetActionRow(AppIcons.Podcasts, "Go to Podcast Show") { onOpenPodcastShow(); onDismiss() }
+            }
+            if (onOpenEpisodeReader != null) {
+                SheetActionRow(AppIcons.MenuBook, "Open Episode Reader & Chapters") { onOpenEpisodeReader(); onDismiss() }
+            }
+            if (onOpenShowSettings != null) {
+                SheetActionRow(AppIcons.Tune, "Show Settings & Auto-Download") { onOpenShowSettings(); onDismiss() }
+            }
+            if (onToggleEpisodePlayed != null && episodeIsPlayed != null) {
+                SheetActionRow(
+                    icon = Icons.Default.Check,
+                    label = if (episodeIsPlayed) "Mark as Unplayed" else "Mark as Played"
+                ) { onToggleEpisodePlayed(); onDismiss() }
+            }
+            if (streamIsDownloading && onCancelStreamDownload != null) {
+                SheetActionRow(Icons.Default.Close, "Cancel Download", tint = MaterialTheme.colors.error) {
+                    onCancelStreamDownload()
+                    onDismiss()
+                }
+            } else if (streamIsDownloaded && onDeleteStreamDownload != null) {
+                SheetActionRow(AppIcons.CloudDone, "Delete Offline Copy", tint = MaterialTheme.colors.error) {
+                    onDeleteStreamDownload()
+                    onDismiss()
+                }
+            } else if (!isRadioStream) {
+                if (onDownloadStream != null) {
+                    SheetActionRow(AppIcons.FileDownload, "Download Offline") { onDownloadStream(); onDismiss() }
+                }
+                if (onScheduleStreamDownload != null) {
+                    SheetActionRow(
+                        AppIcons.Schedule,
+                        if (streamIsScheduled) "Cancel Scheduled Auto-Download" else "Schedule Auto-Download…"
+                    ) { onScheduleStreamDownload(); onDismiss() }
+                }
+            }
+            if (onTogglePinStream != null) {
+                SheetActionRow(AppIcons.PushPin, if (streamIsPinned) "Unpin from Top" else "Pin to Top") {
+                    onTogglePinStream()
+                    onDismiss()
+                }
+            }
+            if (onCopyStreamUrl != null) {
+                SheetActionRow(AppIcons.ContentCopy, "Copy Stream URL") { onCopyStreamUrl(); onDismiss() }
+            }
+            if (onUseCoverColorsAsTheme != null && !track.artworkUri.isNullOrBlank()) {
+                SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
+            }
+            if (hasOfflineLocalFile && onTrimAudio != null) {
+                SheetActionRow(AppIcons.ContentCut, "Trim Offline Audio") { onTrimAudio(); onDismiss() }
+            }
+            Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+            SheetActionRow(Icons.Default.Info, "Stream & Codec Details") { onShowFileInfo(); onDismiss() }
+            SheetActionRow(Icons.Default.Share, "Share Stream Link") { onShare(); onDismiss() }
+            if (onRemoveStreamEntry != null) {
+                SheetActionRow(Icons.Default.Delete, "Remove", tint = MaterialTheme.colors.error) {
+                    onRemoveStreamEntry()
+                    onDismiss()
+                }
+            }
+        } else {
+            SheetActionRow(AppIcons.Album, "Go to Album") { onGoToAlbum(); onDismiss() }
+            SheetActionRow(AppIcons.Person, "Go to Artist") { onGoToArtist(); onDismiss() }
+            SheetActionRow(AppIcons.Lyrics, "Lyrics & Sync Studio") { onOpenLyrics(); onDismiss() }
+            SheetActionRow(Icons.Default.Edit, "Edit Tags & Artwork") { onOpenTagEditor(); onDismiss() }
+            SheetActionRow(AppIcons.Label, "User-Defined Tags") { onManageUserTags(); onDismiss() }
+            if (onUseCoverColorsAsTheme != null && (!track.artworkUri.isNullOrBlank() || track.hasEmbeddedArtwork)) {
+                SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
+            }
+            if (onTrimAudio != null) {
+                SheetActionRow(AppIcons.ContentCut, "Trim Audio") { onTrimAudio(); onDismiss() }
+            }
+            if (onMergeAudio != null) {
+                SheetActionRow(AppIcons.MergeType, "Merge Audio") { onMergeAudio(); onDismiss() }
+            }
+            if (onRenameFile != null) {
+                SheetActionRow(AppIcons.DriveFileRenameOutline, "Rename Audio File") { onRenameFile(); onDismiss() }
+            }
+            Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+            SheetActionRow(Icons.Default.Info, "File & Codec Details") { onShowFileInfo(); onDismiss() }
+            SheetActionRow(Icons.Default.Share, "Share Audio File") { onShare(); onDismiss() }
+            if (track.folderPath.isNotBlank()) {
+                SheetActionRow(AppIcons.FolderOff, "Exclude Folder") { onExcludeFolder(); onDismiss() }
+            }
+            SheetActionRow(Icons.Default.Delete, "Delete File from Device", tint = MaterialTheme.colors.error) {
+                onDelete()
+                onDismiss()
+            }
         }
     }
 }
@@ -7166,12 +7336,19 @@ fun TrackCardGridItem(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onMoreClick: () -> Unit,
+    subtitleOverride: String? = null,
+    statusBadge: String? = null,
+    progressFraction: Float? = null,
+    isIndeterminateProgress: Boolean = false,
+    dimContent: Boolean = false,
+    placeholderKind: ArtworkKind = ArtworkKind.TRACK,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
     val ratingMode = LocalRatingSystemMode.current
     val displayTitle = cleanUiTag(track.title)
     val displayArtist = cleanUiTag(track.artist)
+    val isStreamItem = track.id <= -10_000L
     val gesturePrefs = LocalGesturePrefs.current
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -7212,6 +7389,7 @@ fun TrackCardGridItem(
                     artworkUri = track.artworkUri,
                     contentUri = track.contentUri,
                     contentDescription = displayTitle,
+                    placeholderKind = placeholderKind,
                     modifier = Modifier.fillMaxSize(),
                     cornerRadius = 0.dp
                 )
@@ -7221,6 +7399,23 @@ fun TrackCardGridItem(
                         onCheckedChange = { onClick() },
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                     )
+                }
+                if (!statusBadge.isNullOrBlank()) {
+                    val isLive = statusBadge.equals("LIVE", ignoreCase = true)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isLive && isPlayingCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.surface.copy(alpha = 0.90f),
+                        elevation = 0.dp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = MaterialTheme.typography.overline,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isLive && isPlayingCurrent) MaterialTheme.colors.onPrimary else MaterialTheme.colors.primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 if (isPlayingCurrent) {
                     Surface(
@@ -7236,6 +7431,26 @@ fun TrackCardGridItem(
                         }
                     }
                 }
+                if (isIndeterminateProgress) {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colors.primary,
+                        backgroundColor = ext.dividerColor,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                } else if (progressFraction != null) {
+                    LinearProgressIndicator(
+                        progress = progressFraction.coerceIn(0f, 1f),
+                        color = MaterialTheme.colors.primary,
+                        backgroundColor = ext.dividerColor,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                    )
+                }
             }
             Row(
                 modifier = Modifier
@@ -7246,13 +7461,22 @@ fun TrackCardGridItem(
                     Text(
                         text = displayTitle,
                         style = MaterialTheme.typography.subtitle2,
-                        color = if (isPlayingCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                        color = when {
+                            isPlayingCurrent -> MaterialTheme.colors.primary
+                            dimContent -> ext.subtleText
+                            else -> MaterialTheme.colors.onSurface
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     val durLabel = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) }
-                    val subtitleLine = remember(displayArtist, durLabel) {
-                        if (displayArtist.isNotBlank()) "$displayArtist • $durLabel" else durLabel
+                    val subtitleLine = remember(subtitleOverride, displayArtist, durLabel, isStreamItem, track.durationMs) {
+                        when {
+                            !subtitleOverride.isNullOrBlank() -> subtitleOverride
+                            isStreamItem && track.durationMs <= 0L -> displayArtist.ifBlank { "Stream" }
+                            displayArtist.isNotBlank() -> "$displayArtist • $durLabel"
+                            else -> durLabel
+                        }
                     }
                     Text(
                         text = subtitleLine,
@@ -7289,6 +7513,109 @@ fun TrackCardGridItem(
                             modifier = Modifier.size(17.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun CadenceCollectionCard(
+    title: String,
+    subtitle: String,
+    artworkUri: String?,
+    placeholderKind: ArtworkKind = ArtworkKind.ALBUM,
+    badgeText: String? = null,
+    isHighlighted: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isHighlighted) ext.primaryContainer.copy(alpha = 0.28f) else MaterialTheme.colors.surface,
+        border = BorderStroke(0.6.dp, if (isHighlighted) MaterialTheme.colors.primary else ext.subtleBorder),
+        elevation = 0.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .cadenceSpringBackFocusZoom(
+                        enabled = gesturePrefs.pinchCoverFocusZoom,
+                        hapticEnabled = gesturePrefs.hapticFeedback
+                    )
+            ) {
+                TrackArtwork(
+                    artworkUri = artworkUri,
+                    contentUri = null,
+                    contentDescription = title,
+                    placeholderKind = placeholderKind,
+                    placeholderSeed = title,
+                    modifier = Modifier.fillMaxSize(),
+                    cornerRadius = 0.dp
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colors.primary,
+                        elevation = 0.dp,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.overline.tabular(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colors.onPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = cleanUiTag(title),
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isHighlighted) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = cleanUiTag(subtitle),
+                        style = MaterialTheme.typography.caption,
+                        color = ext.subtleText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "More actions for $title",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

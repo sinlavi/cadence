@@ -156,6 +156,9 @@ class StreamController(
         var lastEpisodeKey: String? = null
         var lastKnownPosMs = 0L
         var lastKnownDurMs = 0L
+        var cachedSkipFeed: String? = null
+        var cachedSkipOutroSec = 0
+        var outroSkippedEpisodeKey: String? = null
 
         scope.launch {
             playerConnection.uiState
@@ -172,11 +175,22 @@ class StreamController(
                         track.customTags.let { StreamRepository.extractStreamTag(it, STREAM_FEED_TAG_PREFIX) }
                     } else null
 
+                    if (epFeed != null && epFeed != cachedSkipFeed) {
+                        cachedSkipFeed = epFeed
+                        cachedSkipOutroSec = withContext(Dispatchers.IO) {
+                            repository.getPodcast(epFeed)?.skipOutroSec ?: 0
+                        }
+                    } else if (epFeed == null) {
+                        cachedSkipFeed = null
+                        cachedSkipOutroSec = 0
+                    }
+
                     val settings = settingsFlow.value
                     if (lastEpisodeKey != null && lastEpisodeKey != epKey && lastKnownPosMs > 1_500L) {
                         val prevKey = lastEpisodeKey!!
                         val prevPos = lastKnownPosMs
                         val prevDur = lastKnownDurMs
+                        outroSkippedEpisodeKey = null
                         scope.launch(Dispatchers.IO) {
                             val marked = repository.updateEpisodeProgress(
                                 prevKey,
@@ -226,10 +240,48 @@ class StreamController(
 
                 lastKnownPosMs = prog.positionMs
                 lastKnownDurMs = prog.durationMs
+
+                val isPlayingNow = playerConnection.uiState.value.isPlaying
+                val outroThresholdMs = cachedSkipOutroSec * 1000L
+                if (isPlayingNow &&
+                    cachedSkipOutroSec > 0 &&
+                    outroSkippedEpisodeKey != epKey &&
+                    prog.durationMs > outroThresholdMs + 15_000L &&
+                    prog.positionMs >= prog.durationMs - outroThresholdMs
+                ) {
+                    outroSkippedEpisodeKey = epKey
+                    val settings = settingsFlow.value
+                    scope.launch(Dispatchers.IO) {
+                        val marked = repository.updateEpisodeProgress(
+                            epKey,
+                            prog.durationMs,
+                            prog.durationMs,
+                            settings.podcastMarkPlayedAtPercent
+                        )
+                        if (marked && epFeed != null) {
+                            repository.cleanupDownloadsAfterPlayback(
+                                epFeed,
+                                settings.podcastMaxDownloadedPerShow,
+                                settings.podcastDeleteAfterPlayed
+                            )
+                        }
+                    }
+                    val queueSize = playerConnection.uiState.value.queueSize
+                    val curIdx = playerConnection.uiState.value.currentMediaIndex
+                    if (curIdx >= 0 && curIdx + 1 < queueSize) {
+                        playerConnection.next()
+                        showMessage("Skipped outro (${cachedSkipOutroSec}s) -> Next episode")
+                    } else {
+                        playerConnection.seekTo(prog.durationMs)
+                        showMessage("Skipped outro (${cachedSkipOutroSec}s)")
+                    }
+                    return@collect
+                }
+
                 val now = System.currentTimeMillis()
                 val movedEnough = epKey != lastCheckpointEpisodeKey || kotlin.math.abs(prog.positionMs - lastCheckpointPosMs) >= 4_500L
                 val timeElapsed = now - lastCheckpointSavedAtMs >= 5_000L
-                if (playerConnection.uiState.value.isPlaying && movedEnough && timeElapsed && prog.positionMs > 1_500L) {
+                if (isPlayingNow && movedEnough && timeElapsed && prog.positionMs > 1_500L) {
                     lastCheckpointEpisodeKey = epKey
                     lastCheckpointPosMs = prog.positionMs
                     lastCheckpointSavedAtMs = now
@@ -834,6 +886,108 @@ class StreamController(
         }
     }
 
+    fun setAllEpisodesPlayed(feedUrl: String, played: Boolean) {
+        scope.launch {
+            repository.setAllEpisodesPlayed(feedUrl, played)
+            showMessage(if (played) "Marked all episodes as played." else "Marked all episodes as unplayed.")
+        }
+    }
+
+    fun downloadUnplayedEpisodes(feedUrl: String, limit: Int = 5) {
+        scope.launch {
+            val started = repository.downloadUnplayedEpisodes(feedUrl, limit)
+            showMessage(
+                if (started > 0) "Downloading $started unplayed episode(s)…"
+                else "All unplayed episodes are already downloaded or downloading."
+            )
+        }
+    }
+
+    fun queueUnplayedForAutoDownload(feedUrl: String) {
+        scope.launch {
+            repository.queueUnplayedEpisodesAutoDownload(feedUrl)
+            scheduler.syncSchedule(settingsFlow.value)
+            _backgroundPolicyStatus.value = scheduler.evaluatePolicy(settingsFlow.value)
+            showMessage("Queued unplayed episodes for scheduled auto-download.")
+        }
+    }
+
+    fun deleteDownloadsForPodcast(feedUrl: String, showTitle: String) {
+        scope.launch {
+            val cleared = repository.deleteAllDownloadsForPodcast(feedUrl)
+            showMessage(
+                if (cleared > 0) "Cleared $cleared offline episode(s) for \"$showTitle\"."
+                else "No offline files stored for \"$showTitle\"."
+            )
+        }
+    }
+
+    fun playShowLatest(feedUrl: String, shuffle: Boolean = false, fallbackArtworkUrl: String? = null) {
+        scope.launch {
+            var podcast = repository.getPodcast(feedUrl)
+            var episodes = repository.getEpisodesForPodcastOnce(feedUrl)
+            if (episodes.isEmpty()) {
+                repository.fetchAndSavePodcastFeed(feedUrl, subscribe = podcast?.isSubscribed == true, fallbackArtworkUrl = fallbackArtworkUrl)
+                    .onSuccess { parsed ->
+                        podcast = parsed.podcast
+                        episodes = parsed.episodes
+                    }
+            }
+            if (episodes.isEmpty()) {
+                showMessage("No playable episodes loaded for this show yet.")
+                return@launch
+            }
+            val ordered = if (shuffle) episodes.filter { !it.isPlayed }.ifEmpty { episodes }.shuffled() else episodes
+            val target = if (shuffle) ordered.first() else (ordered.firstOrNull { !it.isPlayed } ?: ordered.first())
+            playEpisode(target, podcast, ordered)
+        }
+    }
+
+    suspend fun resolveEpisodeForTrack(track: TrackEntity): Pair<PodcastEpisodeEntity, PodcastEntity?>? {
+        val kind = StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
+        if (kind != StreamMediaKind.PODCAST_EPISODE.name) return null
+        val epKey = StreamRepository.extractStreamTag(track.customTags, STREAM_KEY_TAG_PREFIX) ?: return null
+        val ep = repository.getEpisode(epKey) ?: return null
+        val podcast = repository.getPodcast(ep.feedUrl)
+        return ep to podcast
+    }
+
+    suspend fun resolveRadioForTrack(track: TrackEntity): RadioStationEntity? {
+        val kind = StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
+        if (kind != StreamMediaKind.RADIO.name) return null
+        val key = StreamRepository.extractStreamTag(track.customTags, STREAM_KEY_TAG_PREFIX) ?: return null
+        return repository.getRadioStation(key)
+            ?: discoverRadioStations.value.firstOrNull { it.stationKey == key }
+            ?: radioSearchResults.value.firstOrNull { it.stationKey == key }
+            ?: RadioStationEntity(
+                stationKey = key,
+                name = track.title,
+                streamUrl = track.contentUri,
+                resolvedStreamUrl = track.contentUri,
+                genre = track.genre,
+                codec = track.codec,
+                bitrateKbps = track.bitrateKbps,
+                artworkUrl = track.artworkUri,
+                isFavorite = track.isFavorite
+            )
+    }
+
+    suspend fun resolveStreamHistoryForTrack(track: TrackEntity): StreamHistoryEntity? {
+        val kind = StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
+        val key = StreamRepository.extractStreamTag(track.customTags, STREAM_KEY_TAG_PREFIX) ?: return null
+        if (kind == StreamMediaKind.AUDIO.name) {
+            return repository.getStreamHistory(key)
+                ?: StreamHistoryEntity(
+                    streamUrl = key,
+                    title = track.title,
+                    subtitle = track.artist,
+                    kind = StreamMediaKind.AUDIO.name,
+                    artworkUrl = track.artworkUri
+                )
+        }
+        return null
+    }
+
     fun playRadioStation(station: RadioStationEntity) {
         scope.launch {
             val updated = repository.markRadioPlayed(station)
@@ -982,6 +1136,56 @@ class StreamController(
             st.localFilePath?.let { p -> File(p).takeIf { it.exists() }?.length() } ?: st.downloadedBytes
         }
         return epBytes + stBytes
+    }
+
+    fun buildSubscribedOpmlXml(): String = RssFeedParser.generateOpmlXml(subscribedPodcasts.value)
+
+    fun importOpmlXml(opmlXml: String) {
+        if (opmlXml.isBlank()) {
+            showMessage("Selected OPML file is empty.")
+            return
+        }
+        scope.launch {
+            _isRefreshingPodcasts.value = true
+            val summary = repository.importOpmlFeeds(opmlXml)
+            _isRefreshingPodcasts.value = false
+            val msg = when {
+                summary.totalFound == 0 -> "No podcast RSS feeds found in OPML."
+                summary.importedCount == 0 && summary.alreadySubscribedCount > 0 ->
+                    "All ${summary.alreadySubscribedCount} show(s) from OPML are already followed."
+                summary.failedCount > 0 ->
+                    "Added ${summary.importedCount} show(s) (${summary.failedCount} need refresh when online)."
+                else ->
+                    "Imported ${summary.importedCount} podcast subscription(s) from OPML."
+            }
+            showMessage(msg)
+        }
+    }
+
+    fun playEpisodeList(
+        episodes: List<PodcastEpisodeEntity>,
+        shuffle: Boolean = false,
+        podcastsByFeed: Map<String, PodcastEntity> = emptyMap()
+    ) {
+        if (episodes.isEmpty()) {
+            showMessage("No episodes available to play.")
+            return
+        }
+        val ordered = if (shuffle) episodes.shuffled() else episodes
+        val first = ordered.first()
+        val tracks = ordered.map { ep -> repository.episodeToTrackEntity(ep, podcastsByFeed[ep.feedUrl]) }
+        val startPos = if (first.resumePositionMs > 2_000L) first.resumePositionMs else 0L
+        playerConnection.playTracks(tracks, 0, shuffle = false, startPositionMs = startPos)
+    }
+
+    fun queueEpisodesNext(
+        episodes: List<PodcastEpisodeEntity>,
+        podcastsByFeed: Map<String, PodcastEntity> = emptyMap()
+    ) {
+        if (episodes.isEmpty()) return
+        val tracks = episodes.map { ep -> repository.episodeToTrackEntity(ep, podcastsByFeed[ep.feedUrl]) }
+        playerConnection.addPlayNext(tracks)
+        showMessage("Queued ${tracks.size} episode(s) next.")
     }
 
     companion object {

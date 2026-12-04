@@ -454,5 +454,115 @@ class StreamFeatureTest {
 
         streamDao.deletePodcast(feedUrl)
     }
+
+    @Test
+    fun `stream repository supports bulk played state, auto download queueing, and static transient conversion`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val db = CadenceDatabase.getInstance(context)
+        val streamDao = db.streamDao()
+        val repo = context.container.streamRepository
+
+        val ts = System.currentTimeMillis()
+        val feedUrl = "https://example.com/bulk_test_$ts.xml"
+        val ep1Key = "bulk_ep_1_$ts"
+        val ep2Key = "bulk_ep_2_$ts"
+        val offlineFile = File(context.filesDir, "bulk_offline_$ts.mp3").apply { writeText("offline-bytes") }
+
+        try {
+            streamDao.upsertPodcast(
+                PodcastEntity(
+                    feedUrl = feedUrl,
+                    title = "Bulk Test Show",
+                    author = "Host A",
+                    isSubscribed = true
+                )
+            )
+            streamDao.upsertEpisodes(
+                listOf(
+                    PodcastEpisodeEntity(
+                        episodeKey = ep1Key,
+                        feedUrl = feedUrl,
+                        title = "Ep 1",
+                        audioUrl = "https://example.com/ep1.mp3",
+                        publishedAtMs = 1_700_000_100_000L,
+                        isPlayed = false,
+                        downloadStatus = StreamDownloadStatus.DOWNLOADED.name,
+                        localFilePath = offlineFile.absolutePath,
+                        downloadedBytes = offlineFile.length()
+                    ),
+                    PodcastEpisodeEntity(
+                        episodeKey = ep2Key,
+                        feedUrl = feedUrl,
+                        title = "Ep 2",
+                        audioUrl = "https://example.com/ep2.mp3",
+                        publishedAtMs = 1_700_000_200_000L,
+                        isPlayed = false
+                    )
+                )
+            )
+
+            val transientEp = StreamRepository.episodeToTransientTrack(
+                episode = streamDao.getEpisode(ep1Key)!!,
+                podcastTitleFallback = "Bulk Test Show"
+            )
+            assertEquals("Bulk Test Show", transientEp.artist)
+            assertEquals(feedUrl, StreamRepository.extractStreamTag(transientEp.customTags, STREAM_FEED_TAG_PREFIX))
+
+            val queuedCount = repo.queueUnplayedEpisodesAutoDownload(feedUrl, scheduledAtMs = 1_800_000_000_000L)
+            assertEquals(1, queuedCount)
+            assertTrue(repo.getEpisode(ep2Key)?.autoDownloadQueued == true)
+
+            repo.setAllEpisodesPlayed(feedUrl, played = true)
+            assertTrue(repo.getEpisodesForPodcastOnce(feedUrl).all { it.isPlayed })
+
+            repo.setAllEpisodesPlayed(feedUrl, played = false)
+            assertTrue(repo.getEpisodesForPodcastOnce(feedUrl).none { it.isPlayed })
+
+            val deletedCount = repo.deleteAllDownloadsForPodcast(feedUrl)
+            assertEquals(1, deletedCount)
+            assertFalse(offlineFile.exists())
+            assertEquals(StreamDownloadStatus.NONE.name, repo.getEpisode(ep1Key)?.downloadStatus)
+        } finally {
+            offlineFile.delete()
+            streamDao.deletePodcast(feedUrl)
+        }
+    }
+
+    @Test
+    fun `opml xml export and import preserves titles, xml escaping, htmlUrl, and deduplicates feeds`() {
+        val samplePodcasts = listOf(
+            PodcastEntity(
+                feedUrl = "https://feeds.example.com/tech&code.xml",
+                title = "Tech & \"Code\" Show",
+                websiteUrl = "https://example.com/tech?a=1&b=2",
+                isSubscribed = true
+            ),
+            PodcastEntity(
+                feedUrl = "https://feeds.example.com/tech&code.xml",
+                title = "Duplicate Tech Feed",
+                isSubscribed = true
+            ),
+            PodcastEntity(
+                feedUrl = "feeds.example.com/history.rss",
+                title = "World <History>",
+                websiteUrl = "",
+                isSubscribed = true
+            )
+        )
+
+        val opml = RssFeedParser.generateOpmlXml(samplePodcasts)
+        assertTrue(opml.contains("<opml version=\"2.0\">"))
+        assertTrue(opml.contains("Tech &amp; &quot;Code&quot; Show"))
+
+        val parsed = RssFeedParser.parseOpmlFeedUrls(opml)
+        assertEquals(2, parsed.size)
+        assertEquals("https://feeds.example.com/tech&code.xml", parsed[0].xmlUrl)
+        assertEquals("Tech & \"Code\" Show", parsed[0].title)
+        assertEquals("https://example.com/tech?a=1&b=2", parsed[0].htmlUrl)
+        assertEquals("https://feeds.example.com/history.rss", parsed[1].xmlUrl)
+        assertEquals("World <History>", parsed[1].title)
+        assertEquals(null, parsed[1].htmlUrl)
+    }
 }
+
 
