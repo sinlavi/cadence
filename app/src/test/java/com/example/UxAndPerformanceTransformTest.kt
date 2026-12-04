@@ -662,4 +662,128 @@ class UxAndPerformanceTransformTest {
         composeRule.waitForIdle()
         assertEquals("Starlight", vm.smartSearchDef.value.rootGroup.conditions.first().value)
     }
+
+    @Test
+    fun `tag fixer renders fix all tracks button directly below selector band`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                TagFixerScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        val tagSelectorBounds = composeRule.onNodeWithTag("tag_fixer_select_tracks_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val tagFixAllBounds = composeRule.onNodeWithTag("tag_fixer_fix_all_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected tag_fixer_fix_all_btn (${tagFixAllBounds.top}) below tag_fixer_select_tracks_btn (${tagSelectorBounds.bottom})",
+            tagFixAllBounds.top >= tagSelectorBounds.bottom - 2.dp
+        )
+    }
+
+    @Test
+    fun `lyric fetcher renders fix all tracks button directly below selector band`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                LyricFetcherScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        val lyricSelectorBounds = composeRule.onNodeWithTag("lyric_fetcher_select_tracks_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        val lyricFixAllBounds = composeRule.onNodeWithTag("lyric_fetcher_fix_all_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected lyric_fetcher_fix_all_btn (${lyricFixAllBounds.top}) below lyric_fetcher_select_tracks_btn (${lyricSelectorBounds.bottom})",
+            lyricFixAllBounds.top >= lyricSelectorBounds.bottom - 2.dp
+        )
+    }
+
+    @Test
+    fun `vocal remover live mode opens unified library picker without select all in single select mode`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.VocalRemoverScreen(
+                    viewModel = vm,
+                    liveMode = true,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("vocal_remover_pick_track_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_picker_nav_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vocal_remover_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `library track picker supports select all across songs albums and artists tabs when multiSelect is true`() {
+        val tracks = listOf(
+            com.example.data.db.TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", albumId = 101L, durationMs = 240_000L),
+            com.example.data.db.TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "Innerspeaker", albumId = 102L, durationMs = 190_000L)
+        )
+        var confirmedIds: List<Long>? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.components.CadenceLibraryPickerScreen(
+                    title = "Pick Tracks",
+                    allTracks = tracks,
+                    multiSelect = true,
+                    onConfirmMulti = { ids -> confirmedIds = ids },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        // Songs tab Select All
+        composeRule.onNodeWithTag("library_picker_select_all_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        // Deselect All on Albums tab (since all 2 tracks are already selected)
+        composeRule.onNodeWithTag("library_picker_tab_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("DESELECT ALL").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_btn").performClick()
+        composeRule.waitForIdle()
+        // Select All on Artists tab
+        composeRule.onNodeWithTag("library_picker_tab_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("SELECT ALL").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_btn").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("library_picker_confirm_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(10L, 20L), confirmedIds?.sorted())
+    }
 }

@@ -1140,92 +1140,128 @@ private fun AutoTagFixerTab(
                 onClearSelection = onClearBatchSelection
             )
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (networkAllowed) {
+                                viewModel.runOnlineAutoTagFetcher(
+                                    onlyMissingMetadata = false,
+                                    overwriteExisting = overwriteExisting,
+                                    selectedTrackIds = emptySet(),
+                                    maxTracks = Int.MAX_VALUE
+                                )
+                            } else {
+                                viewModel.scanOfflineTagFixes(selectedTrackIds = emptySet())
+                            }
+                        },
+                        enabled = !state.isRunning && allTracks.isNotEmpty(),
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                            .testTag("tag_fixer_fix_all_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (networkAllowed) AppIcons.CloudDownload else AppIcons.AutoFixHigh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineButtonLabel(
+                            if (allTracks.isNotEmpty()) "FIX ALL TRACKS (${allTracks.size})" else "FIX ALL TRACKS"
+                        )
+                    }
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
         }
 
         item(key = "tag_fixer_options_actions") {
             Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                ) {
-                    Surface(
-                        color = ext.tonalSurface,
-                        shape = RoundedCornerShape(CadenceRadius.sm),
-                        border = BorderStroke(0.6.dp, ext.subtleBorder),
-                        modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoTagOnScan(!autoTagOnScan) }
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                            .testTag("tag_fixer_auto_scan_toggle"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onToggleAutoTagOnScan(!autoTagOnScan) }
-                                    .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
-                                    .testTag("tag_fixer_auto_scan_toggle"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Auto-Tag on New Files Scan",
-                                        style = MaterialTheme.typography.body2,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        if (networkAllowed) {
-                                            "Clean filenames and match missing tags when new songs arrive"
-                                        } else {
-                                            "Clean filenames offline when new songs arrive"
-                                        },
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText
-                                    )
-                                }
-                                Switch(
-                                    checked = autoTagOnScan,
-                                    onCheckedChange = onToggleAutoTagOnScan
-                                )
-                            }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onlyMissingMetadata = !onlyMissingMetadata }
-                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = onlyMissingMetadata, onCheckedChange = { onlyMissingMetadata = it })
-                                Text(
-                                    if (selectedBatchSet.isNotEmpty()) {
-                                        "Only auto-target missing info when target cleared"
-                                    } else {
-                                        "Only target tracks missing metadata or art"
-                                    },
-                                    style = MaterialTheme.typography.body2
-                                )
-                            }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { embedCoverArt = !embedCoverArt }
-                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = embedCoverArt, onCheckedChange = { embedCoverArt = it })
-                                Text("Download & embed cover art on apply", style = MaterialTheme.typography.body2)
-                            }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { overwriteExisting = !overwriteExisting }
-                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = overwriteExisting, onCheckedChange = { overwriteExisting = it })
-                                Text("Allow overwriting existing online fields", style = MaterialTheme.typography.body2)
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Auto-Tag on New Files Scan",
+                                style = MaterialTheme.typography.body2,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                if (networkAllowed) {
+                                    "Clean filenames and match missing tags when new songs arrive"
+                                } else {
+                                    "Clean filenames offline when new songs arrive"
+                                },
+                                style = MaterialTheme.typography.caption,
+                                color = ext.subtleText
+                            )
                         }
+                        Switch(
+                            checked = autoTagOnScan,
+                            onCheckedChange = onToggleAutoTagOnScan
+                        )
                     }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onlyMissingMetadata = !onlyMissingMetadata }
+                            .padding(horizontal = hPad - 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = onlyMissingMetadata, onCheckedChange = { onlyMissingMetadata = it })
+                        Text(
+                            if (selectedBatchSet.isNotEmpty()) {
+                                "Only auto-target missing info when target cleared"
+                            } else {
+                                "Only target tracks missing metadata or art"
+                            },
+                            style = MaterialTheme.typography.body2
+                        )
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { embedCoverArt = !embedCoverArt }
+                            .padding(horizontal = hPad - 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = embedCoverArt, onCheckedChange = { embedCoverArt = it })
+                        Text("Download & embed cover art on apply", style = MaterialTheme.typography.body2)
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { overwriteExisting = !overwriteExisting }
+                            .padding(horizontal = hPad - 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = overwriteExisting, onCheckedChange = { overwriteExisting = it })
+                        Text("Allow overwriting existing online fields", style = MaterialTheme.typography.body2)
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    ) {
 
                     Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
                         OutlinedButton(
@@ -1327,6 +1363,7 @@ private fun AutoTagFixerTab(
                                 SingleLineButtonLabel("APPLY ($selectedCount)")
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1479,81 +1516,123 @@ private fun AutoLyricFetcherTab(
                 onClearSelection = onClearBatchSelection
             )
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val needsExternalWrite =
+                                android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
+                                    settings.lyricsStorageMode != com.example.core.model.LyricsStorageMode.APP_DATABASE
+                            if (needsExternalWrite) {
+                                writePermissionHelper.requestRuntimeStoragePermission {
+                                    viewModel.startBatchLyricFetch(
+                                        onlyMissingLyrics = false,
+                                        preferSynced = preferSynced,
+                                        selectedTrackIds = emptySet(),
+                                        maxTracks = Int.MAX_VALUE
+                                    )
+                                }
+                            } else {
+                                viewModel.startBatchLyricFetch(
+                                    onlyMissingLyrics = false,
+                                    preferSynced = preferSynced,
+                                    selectedTrackIds = emptySet(),
+                                    maxTracks = Int.MAX_VALUE
+                                )
+                            }
+                        },
+                        enabled = !state.isRunning && networkAllowed && allTracks.isNotEmpty(),
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                            .testTag("lyric_fetcher_fix_all_btn")
+                    ) {
+                        Icon(AppIcons.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineButtonLabel(
+                            if (allTracks.isNotEmpty()) "FIX ALL TRACKS (${allTracks.size})" else "FIX ALL TRACKS"
+                        )
+                    }
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
         }
 
         item(key = "lyric_fetcher_options_actions") {
             Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                ) {
-                    Surface(
-                        color = ext.tonalSurface,
-                        shape = RoundedCornerShape(CadenceRadius.sm),
-                        border = BorderStroke(0.6.dp, ext.subtleBorder),
-                        modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleAutoLyricsOnScan(!autoLyricsOnScan) }
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                            .testTag("lyric_fetcher_auto_scan_toggle"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onToggleAutoLyricsOnScan(!autoLyricsOnScan) }
-                                    .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
-                                    .testTag("lyric_fetcher_auto_scan_toggle"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        "Auto-Fetch Lyrics on New Files Scan",
-                                        style = MaterialTheme.typography.body2,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        if (networkAllowed) {
-                                            "Search and save missing lyrics automatically for new songs"
-                                        } else {
-                                            "Requires online lookups enabled to fetch lyrics on scan"
-                                        },
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText
-                                    )
-                                }
-                                Switch(
-                                    checked = autoLyricsOnScan,
-                                    onCheckedChange = onToggleAutoLyricsOnScan
-                                )
-                            }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onlyMissingLyrics = !onlyMissingLyrics }
-                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = onlyMissingLyrics, onCheckedChange = { onlyMissingLyrics = it })
-                                Text(
-                                    if (selectedBatchSet.isNotEmpty()) {
-                                        "Only tracks missing lyrics when target cleared"
-                                    } else {
-                                        "Only tracks missing lyrics"
-                                    },
-                                    style = MaterialTheme.typography.body2
-                                )
-                            }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { preferSynced = !preferSynced }
-                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = preferSynced, onCheckedChange = { preferSynced = it })
-                                Text("Prefer time-synced LRC lyrics", style = MaterialTheme.typography.body2)
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Auto-Fetch Lyrics on New Files Scan",
+                                style = MaterialTheme.typography.body2,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                if (networkAllowed) {
+                                    "Search and save missing lyrics automatically for new songs"
+                                } else {
+                                    "Requires online lookups enabled to fetch lyrics on scan"
+                                },
+                                style = MaterialTheme.typography.caption,
+                                color = ext.subtleText
+                            )
                         }
+                        Switch(
+                            checked = autoLyricsOnScan,
+                            onCheckedChange = onToggleAutoLyricsOnScan
+                        )
                     }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onlyMissingLyrics = !onlyMissingLyrics }
+                            .padding(horizontal = hPad - 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = onlyMissingLyrics, onCheckedChange = { onlyMissingLyrics = it })
+                        Text(
+                            if (selectedBatchSet.isNotEmpty()) {
+                                "Only tracks missing lyrics when target cleared"
+                            } else {
+                                "Only tracks missing lyrics"
+                            },
+                            style = MaterialTheme.typography.body2
+                        )
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { preferSynced = !preferSynced }
+                            .padding(horizontal = hPad - 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = preferSynced, onCheckedChange = { preferSynced = it })
+                        Text("Prefer time-synced LRC lyrics", style = MaterialTheme.typography.body2)
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    ) {
 
                     Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
                         Button(
@@ -1624,6 +1703,7 @@ private fun AutoLyricFetcherTab(
                                 SingleLineButtonLabel("ENABLE ONLINE")
                             }
                         }
+                    }
                     }
                 }
             }

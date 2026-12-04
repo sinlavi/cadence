@@ -815,6 +815,7 @@ fun ArtistRowItem(
     showMoreButton: Boolean = true,
     horizontalPadding: Dp = CadenceSpacing.lg,
     backgroundColor: Color? = null,
+    trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -929,6 +930,7 @@ fun ArtistRowItem(
             style = MaterialTheme.typography.caption.tabular(),
             color = ext.subtleText
         )
+        trailingExtraContent?.invoke(this)
         if (showMoreButton) {
             IconButton(
                 onClick = onMoreClick,

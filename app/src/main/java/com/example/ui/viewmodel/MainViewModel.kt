@@ -2912,7 +2912,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             t.year == 0 ||
                             (!t.hasEmbeddedArtwork && t.artworkUri == null)
                     } else true
-                }.take(maxTracks)
+                }.let { matched ->
+                    if (maxTracks in 1 until Int.MAX_VALUE) matched.take(maxTracks) else matched
+                }
             }
 
             if (candidatesTracks.isEmpty()) {
@@ -3160,7 +3162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 all.filter { t ->
                     if (onlyMissingLyrics) !t.hasLyrics else true
-                }.take(maxTracks)
+                }.let { matched ->
+                    if (maxTracks in 1 until Int.MAX_VALUE) matched.take(maxTracks) else matched
+                }
             }
 
             if (targets.isEmpty()) {
@@ -4586,12 +4590,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun separateCurrentTrackWithAi() {
+    fun separateCurrentTrackWithAi(targetTrack: TrackEntity? = null) {
         if (!isVocalRemoverSupportedDevice()) {
             viewModelScope.launch(Dispatchers.IO) { enforceVocalRemoverDisabledOnWeakDevice() }
             return
         }
-        val track = playbackState.value.currentTrack
+        val track = targetTrack ?: playbackState.value.currentTrack
         if (track == null || track.id <= 0L) {
             showMessage("Pick or play a library track to run AI vocal removal.")
             return

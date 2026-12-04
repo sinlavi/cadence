@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -319,6 +320,29 @@ fun CadenceLibraryPickerScreen(
         if (normalizedQuery.isBlank()) tracks else tracks.filter { matchesTrackQuery(it, normalizedQuery) }
     }
 
+    val tabCandidateIds by remember(
+        activeTab,
+        filteredSongs,
+        filteredAlbums,
+        filteredArtists,
+        filteredPlaylists,
+        filteredFolders,
+        filteredGenres
+    ) {
+        derivedStateOf {
+            when (activeTab) {
+                LibraryPickerTab.SONGS -> filteredSongs.map { it.id }
+                LibraryPickerTab.ALBUMS -> filteredAlbums.flatMap { pair -> pair.second.map { it.id } }
+                LibraryPickerTab.ARTISTS -> filteredArtists.flatMap { pair -> pair.second.map { it.id } }
+                LibraryPickerTab.PLAYLISTS -> filteredPlaylists.flatMap { pl ->
+                    loadedPlaylistTracks[pl.id].orEmpty().map { it.id }
+                }
+                LibraryPickerTab.FOLDERS -> filteredFolders.flatMap { pair -> pair.second.map { it.id } }
+                LibraryPickerTab.GENRES -> filteredGenres.flatMap { pair -> pair.second.map { it.id } }
+            }.distinct()
+        }
+    }
+
     fun toggleTrackSelection(trackId: Long) {
         selectedTrackIds = if (trackId in selectedIdSet) {
             selectedTrackIds - trackId
@@ -580,6 +604,45 @@ fun CadenceLibraryPickerScreen(
                     }
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            } else if (activeDrill == null && multiSelect && tabCandidateIds.isNotEmpty()) {
+                val allTabSelected = tabCandidateIds.all { it in selectedIdSet }
+                val selectedInTabCount = tabCandidateIds.count { it in selectedIdSet }
+                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedInTabCount > 0) {
+                                "$selectedInTabCount of ${tabCandidateIds.size} tracks selected"
+                            } else {
+                                "${tabCandidateIds.size} tracks in ${activeTab.label.lowercase()}"
+                            },
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                selectedTrackIds = if (allTabSelected) {
+                                    val drop = tabCandidateIds.toSet()
+                                    selectedTrackIds.filterNot { it in drop }
+                                } else {
+                                    (selectedTrackIds + tabCandidateIds).distinct()
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("library_picker_select_all_btn")
+                        ) {
+                            SingleLineButtonLabel(if (allTabSelected) "DESELECT ALL" else "SELECT ALL")
+                        }
+                    }
+                }
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
 
             val bottomListPad = if (multiSelect) CadenceSpacing.lg else CadenceSpacing.xxl
@@ -773,7 +836,30 @@ fun CadenceLibraryPickerScreen(
                                                 drillQuery = ""
                                                 activeDrill = LibraryPickerDrill.Artist(artist, tracks)
                                             },
-                                            onMoreClick = {}
+                                            onMoreClick = {},
+                                            trailingExtraContent = {
+                                                if (multiSelect) {
+                                                    IconButton(
+                                                        onClick = { toggleCollectionSelection(tracks) },
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("library_picker_toggle_artist_${artist.artist}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
+                                                            contentDescription = if (allIn) "Remove ${artist.artist}" else "Add all from ${artist.artist}",
+                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                    contentDescription = "Open ${artist.artist}",
+                                                    tint = ext.subtleText,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
                                         )
                                     }
                                 }

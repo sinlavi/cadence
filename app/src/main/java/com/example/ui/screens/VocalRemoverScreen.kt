@@ -18,14 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,7 +36,6 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
 import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Surface
@@ -52,7 +48,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +60,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -73,8 +67,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.model.KaraokeAiModels
 import com.example.core.util.TextNormalizer
@@ -83,6 +75,7 @@ import com.example.data.preferences.AppSettingsSnapshot
 import com.example.player.InstrumentalExportEvent
 import com.example.player.NeuralSeparationState
 import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceLibraryPickerScreen
 import com.example.ui.components.KaraokeAiModelsSection
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.SettingsActionRow
@@ -111,7 +104,6 @@ fun VocalRemoverScreen(
     onOpenEqualizer: () -> Unit = {},
     onOpenLivePlayback: () -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
 
     val ext = LocalCadenceTheme.current
     val context = LocalContext.current
@@ -134,17 +126,25 @@ fun VocalRemoverScreen(
     val stemCacheBytes by viewModel.karaokeStemCacheBytes.collectAsStateWithLifecycle()
     val latestExport by viewModel.latestInstrumentalExport.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
 
     var showPlaybackTrackPicker by remember { mutableStateOf(false) }
     var showExtractorTrackPicker by remember { mutableStateOf(false) }
     var selectedFileTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var modelsExpanded by rememberSaveable { mutableStateOf(false) }
 
+    BackHandler(
+        enabled = !showPlaybackTrackPicker && !showExtractorTrackPicker,
+        onBack = onBack
+    )
+
     val hasAnyModelDownloaded = downloadedModels.isNotEmpty()
     val activeModelDownloaded = downloadedModels.containsKey(settings.karaokeAiModelId)
     val effectiveModelsExpanded = modelsExpanded || !hasAnyModelDownloaded
 
     val curTrack = playback.currentTrack
+    val liveTargetTrack = curTrack ?: allTracks.firstOrNull()
     val fileTargetTrack = selectedFileTrack ?: curTrack ?: allTracks.firstOrNull()
 
     LaunchedEffect(curTrack?.id) {
@@ -173,66 +173,82 @@ fun VocalRemoverScreen(
         }
     }
 
-    val hasSynced = curTrack != null && lyricsSync.trackId == curTrack.id && lyricsSync.isSynced
-    val isBufferingForSegment = (playback.isBuffering && playback.currentTrack?.id == curTrack?.id) ||
+    val hasSynced = liveTargetTrack != null && lyricsSync.trackId == liveTargetTrack.id && lyricsSync.isSynced
+    val isBufferingForSegment = (playback.isBuffering && playback.currentTrack?.id == liveTargetTrack?.id) ||
         (isSupported &&
             settings.karaokeEnabled &&
             vocalStemStatus.isBufferingForSegment &&
-            vocalStemStatus.trackId == curTrack?.id)
+            vocalStemStatus.trackId == liveTargetTrack?.id)
     val isUsingSpectralFallback = isSupported &&
         settings.karaokeEnabled &&
         vocalStemStatus.isUsingSpectralFallback &&
-        vocalStemStatus.trackId == curTrack?.id
+        vocalStemStatus.trackId == liveTargetTrack?.id
     val isAiStemReady = remember(
-        curTrack?.id,
-        curTrack?.contentUri,
+        liveTargetTrack?.id,
+        liveTargetTrack?.contentUri,
         settings.karaokeAiModelId,
         stemCacheBytes,
         neuralSeparationState
     ) {
         viewModel.hasCachedAiStemForTrack(
-            track = curTrack,
+            track = liveTargetTrack,
             modelId = settings.karaokeAiModelId
         )
     }
     val isPartialCache = remember(
-        curTrack?.id,
-        curTrack?.contentUri,
+        liveTargetTrack?.id,
+        liveTargetTrack?.contentUri,
         settings.karaokeAiModelId,
         stemCacheBytes,
         neuralSeparationState
     ) {
         viewModel.hasPartialAiCacheForTrack(
-            track = curTrack,
+            track = liveTargetTrack,
             modelId = settings.karaokeAiModelId
         )
     }
 
     if (showPlaybackTrackPicker) {
-        VocalRemoverTrackPickerDialog(
-            tracks = allTracks,
-            currentTrackId = curTrack?.id,
+        CadenceLibraryPickerScreen(
             title = "Pick Song for Live Playback",
-            onSelectTrack = { track ->
+            subtitle = "Browse Songs, Albums, Artists & Playlists",
+            allTracks = allTracks,
+            playlists = playlists,
+            playlistCoverMap = playlistCoverMap,
+            onLoadPlaylistTracks = { plId ->
+                viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
+            },
+            multiSelect = false,
+            initialSelectedTrackIds = listOfNotNull(liveTargetTrack?.id),
+            onSelectSingle = { track ->
                 showPlaybackTrackPicker = false
                 viewModel.playTrackForVocalRemover(track)
             },
             onDismiss = { showPlaybackTrackPicker = false }
         )
+        return
     }
 
     if (showExtractorTrackPicker) {
-        VocalRemoverTrackPickerDialog(
-            tracks = allTracks,
-            currentTrackId = fileTargetTrack?.id,
+        CadenceLibraryPickerScreen(
             title = "Pick Song to Extract",
-            onSelectTrack = { track ->
+            subtitle = "Browse Songs, Albums, Artists & Playlists",
+            allTracks = allTracks,
+            playlists = playlists,
+            playlistCoverMap = playlistCoverMap,
+            onLoadPlaylistTracks = { plId ->
+                viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
+            },
+            multiSelect = false,
+            initialSelectedTrackIds = listOfNotNull(fileTargetTrack?.id),
+            onSelectSingle = { track ->
                 showExtractorTrackPicker = false
                 selectedFileTrack = track
                 viewModel.clearLatestInstrumentalExport()
             },
             onDismiss = { showExtractorTrackPicker = false }
         )
+        return
     }
 
     Column(
@@ -296,11 +312,18 @@ fun VocalRemoverScreen(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
+                val isLiveTrackPlaying = playback.isPlaying && curTrack?.id == liveTargetTrack?.id
+                val livePositionMs = if (curTrack?.id == liveTargetTrack?.id) progress.positionMs else 0L
+                val liveDurationMs = if (curTrack?.id == liveTargetTrack?.id) {
+                    progress.durationMs.takeIf { it > 0L } ?: (liveTargetTrack?.durationMs ?: 0L)
+                } else {
+                    liveTargetTrack?.durationMs ?: 0L
+                }
                 VocalRemoverPlayerCard(
-                    track = curTrack,
-                    isPlaying = playback.isPlaying,
-                    positionMs = progress.positionMs,
-                    durationMs = progress.durationMs.takeIf { it > 0L } ?: (curTrack?.durationMs ?: 0L),
+                    track = liveTargetTrack,
+                    isPlaying = isLiveTrackPlaying,
+                    positionMs = livePositionMs,
+                    durationMs = liveDurationMs,
                     settings = settings,
                     neuralSeparationState = neuralSeparationState,
                     isAiStemReady = isAiStemReady,
@@ -310,13 +333,25 @@ fun VocalRemoverScreen(
                     bufferingMessage = vocalStemStatus.statusMessage,
                     accentColor = accent,
                     horizontalPadding = hPad,
-                    onTogglePlayPause = { viewModel.toggleVocalRemoverPlayPause() },
-                    onSeekToMs = { pos -> viewModel.container.playerConnection.seekTo(pos) },
+                    onTogglePlayPause = {
+                        if (curTrack == null && liveTargetTrack != null) {
+                            viewModel.playTrackForVocalRemover(liveTargetTrack)
+                        } else {
+                            viewModel.toggleVocalRemoverPlayPause()
+                        }
+                    },
+                    onSeekToMs = { pos ->
+                        if (curTrack == null && liveTargetTrack != null) {
+                            viewModel.playTrackForVocalRemover(liveTargetTrack)
+                        } else {
+                            viewModel.container.playerConnection.seekTo(pos)
+                        }
+                    },
                     onPickTrack = { showPlaybackTrackPicker = true },
                     onToggleVocalFree = { enabled ->
                         viewModel.setKaraokeEnabled(enabled, autoFetchLyricsIfMissing = false)
                     },
-                    onSaveInstrumental = { viewModel.saveCurrentInstrumentalToAppDirectory() }
+                    onSaveInstrumental = { viewModel.saveTrackInstrumentalToAppDirectory(liveTargetTrack) }
                 )
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
@@ -336,14 +371,14 @@ fun VocalRemoverScreen(
                     onShiftLyricsOffsetMs = if (hasSynced) {
                         { delta -> viewModel.container.lyricsSyncEngine.shiftOffset(delta) }
                     } else null,
-                    onFetchOnlineLyrics = curTrack?.let { tr ->
+                    onFetchOnlineLyrics = liveTargetTrack?.let { tr ->
                         { viewModel.fetchLyricsForTrackSmart(tr) }
                     },
                     downloadedModels = downloadedModels,
                     modelDownloadStatus = modelDownloadStatus,
                     neuralSeparationState = neuralSeparationState,
                     stemCacheBytes = stemCacheBytes,
-                    currentTrackTitle = curTrack?.title,
+                    currentTrackTitle = liveTargetTrack?.title,
                     isCurrentTrackAiStemReady = isAiStemReady,
                     isBufferingForSegment = isBufferingForSegment,
                     isUsingSpectralFallback = isUsingSpectralFallback,
@@ -354,11 +389,11 @@ fun VocalRemoverScreen(
                     onDownloadAiModel = { spec -> viewModel.downloadKaraokeAiModel(spec) },
                     onCancelModelDownload = { viewModel.cancelKaraokeModelDownload() },
                     onDeleteAiModel = { id -> viewModel.deleteKaraokeAiModel(id) },
-                    onSeparateCurrentTrack = { viewModel.separateCurrentTrackWithAi() },
+                    onSeparateCurrentTrack = { viewModel.separateCurrentTrackWithAi(liveTargetTrack) },
                     onCancelSeparation = { viewModel.cancelNeuralSeparation() },
                     onClearStemCache = { viewModel.clearKaraokeStemCache() },
                     onSelectUnloadedSegmentMode = { mode -> viewModel.setKaraokeUnloadedSegmentMode(mode) },
-                    onExportCurrentInstrumental = { viewModel.saveCurrentInstrumentalToAppDirectory() },
+                    onExportCurrentInstrumental = { viewModel.saveTrackInstrumentalToAppDirectory(liveTargetTrack) },
                     showMasterSwitch = false,
                     showModelsSection = false
                 )
@@ -611,7 +646,9 @@ internal fun VocalRemoverFileExtractorTab(
                     )
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = isFeatureSupported, onClick = onPickLibrarySong),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -1214,128 +1251,6 @@ fun VocalRemoverPlayerCard(
                             .height(3.dp)
                             .testTag("vocal_remover_loading_bar")
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VocalRemoverTrackPickerDialog(
-    tracks: List<TrackEntity>,
-    currentTrackId: Long?,
-    title: String = "Select Song",
-    onSelectTrack: (TrackEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val ext = LocalCadenceTheme.current
-    val textPrefs = LocalDisplayTextPrefs.current
-    var query by remember { mutableStateOf("") }
-    val filtered = remember(tracks, query) {
-        val q = query.trim()
-        if (q.isEmpty()) tracks
-        else tracks.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.artist.contains(q, ignoreCase = true) ||
-                it.album.contains(q, ignoreCase = true)
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        Surface(
-            color = MaterialTheme.colors.background,
-            elevation = 0.dp,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .testTag("vocal_remover_track_picker_dialog")
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                CadenceAdaptiveTopBar(
-                    title = {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.h6,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
-                            Icon(Icons.Default.Close, contentDescription = "Close track picker")
-                        }
-                    }
-                )
-                Divider(color = ext.dividerColor)
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search songs, artists, albums", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
-                        .height(56.dp)
-                )
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
-                ) {
-                    items(filtered, key = { it.id }) { track ->
-                        val isCurrent = track.id == currentTrackId
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .minimumInteractiveComponentSize()
-                                .clickable { onSelectTrack(track) }
-                                .padding(horizontal = CadenceSpacing.md, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            TrackArtwork(
-                                artworkUri = track.artworkUri,
-                                contentUri = track.contentUri,
-                                contentDescription = track.title,
-                                cornerRadius = 8.dp,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = TextNormalizer.stripUrlsForDisplay(track.title, textPrefs.stripUrlsFromTags),
-                                    style = MaterialTheme.typography.subtitle2,
-                                    color = if (isCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${TextNormalizer.stripUrlsForDisplay(track.artist, textPrefs.stripUrlsFromTags)} • ${TextNormalizer.formatDuration(track.durationMs)}",
-                                    style = MaterialTheme.typography.caption.tabular(),
-                                    color = ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Divider(
-                            color = ext.dividerColor,
-                            thickness = 0.6.dp,
-                            modifier = Modifier.padding(start = 72.dp)
-                        )
-                    }
                 }
             }
         }
