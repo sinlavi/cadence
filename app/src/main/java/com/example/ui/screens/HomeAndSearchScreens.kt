@@ -479,6 +479,19 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen")
     ) {
+        CadenceTopTabStrip(
+            tabs = visibleLibraryTabs,
+            selectedTab = null,
+            showSelectionIndicator = false,
+            tagPrefix = "home_shortcut_",
+            onSelectTab = onOpenLibraryTab,
+            onMoveLeft = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = true) },
+            onMoveRight = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = true) },
+            onHideTab = { tab -> viewModel.toggleLibraryTabVisibility(tab, false) },
+            onOpenTabEditor = { showLibraryTabEditor = true },
+            onResetTabs = { viewModel.resetDefaultLibraryTabs() }
+        )
+
         CadenceInlineSearchBar(
             query = "",
             onQueryChange = {},
@@ -617,20 +630,8 @@ fun HomeScreen(
                 }
             }
 
-            // Shared Library Top Tab Strip + Chrome-Bookmarks-Style Smart Shortcuts Bar
+            // Chrome-Bookmarks-Style Smart Shortcuts Bar
             item(key = "home_library_shortcuts") {
-                CadenceTopTabStrip(
-                    tabs = visibleLibraryTabs,
-                    selectedTab = null,
-                    showSelectionIndicator = false,
-                    tagPrefix = "home_shortcut_",
-                    onSelectTab = onOpenLibraryTab,
-                    onMoveLeft = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = true) },
-                    onMoveRight = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = true) },
-                    onHideTab = { tab -> viewModel.toggleLibraryTabVisibility(tab, false) },
-                    onOpenTabEditor = { showLibraryTabEditor = true },
-                    onResetTabs = { viewModel.resetDefaultLibraryTabs() }
-                )
                 CadenceSectionHeader(
                     title = "Shortcuts",
                     hPad = hPad,
@@ -1653,9 +1654,8 @@ private fun GeneratedMixShelfCard(
     onSaveMix: () -> Unit
 ) {
     val ext = LocalCadenceTheme.current
-    val isCompact = LocalIsCompactWidth.current
-    val cardWidth = if (isCompact) 124.dp else 138.dp
     val haptic = LocalHapticFeedback.current
+    val cardWidth = if (LocalIsCompactWidth.current) 192.dp else 216.dp
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
@@ -1665,33 +1665,31 @@ private fun GeneratedMixShelfCard(
         elevation = 0.dp,
         modifier = Modifier
             .width(cardWidth)
+            .height(56.dp)
             .cadencePressScale(enabled = !(ext.isLiteSpeed || ext.config.reducedMotion))
             .testTag("generated_mix_${mix.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(CadenceRadius.sm))
-                .combinedClickable(
-                    onClick = onOpenMix,
-                    onLongClickLabel = "Mix options",
-                    onLongClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuOpen = true
-                    }
-                )
-        ) {
-            Box(
+        Box(modifier = Modifier.fillMaxSize()) {
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(CadenceRadius.sm))
+                    .combinedClickable(
+                        onClick = onOpenMix,
+                        onLongClickLabel = "Mix options",
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuOpen = true
+                        }
+                    ),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 if (coverItems.isNotEmpty()) {
                     PlaylistCollageArtwork(
                         items = coverItems,
                         playlistName = mix.title,
-                        cornerRadius = 0.dp,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.size(56.dp),
+                        cornerRadius = 0.dp
                     )
                 } else {
                     TrackArtwork(
@@ -1700,70 +1698,10 @@ private fun GeneratedMixShelfCard(
                         contentDescription = mix.title,
                         cornerRadius = 0.dp,
                         placeholderKind = ArtworkKind.MIX,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.size(56.dp)
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(CadenceRadius.xs),
-                    color = Color.Black.copy(alpha = 0.68f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                ) {
-                    Text(
-                        text = mix.badge,
-                        style = MaterialTheme.typography.overline,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colors.primary,
-                    elevation = if (ext.isLiteSpeed) 0.dp else 2.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .size(34.dp)
-                        .clickable(onClick = onPlayMix)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play ${mix.title}",
-                            tint = MaterialTheme.colors.onPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false }
-                ) {
-                    DropdownMenuItem(onClick = { menuOpen = false; onPlayMix() }) {
-                        Text("Play Mix")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onOpenMix() }) {
-                        Text("Open Mix")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onPlayNextMix() }) {
-                        Text("Play Next")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onQueueMix() }) {
-                        Text("Add to Queue")
-                    }
-                    DropdownMenuItem(onClick = { menuOpen = false; onSaveMix() }) {
-                        Text("Save as Playlist")
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = mix.title,
@@ -1773,25 +1711,43 @@ private fun GeneratedMixShelfCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = mix.subtitle,
-                        style = MaterialTheme.typography.caption,
+                        text = "${mix.trackIds.size} tracks • ${mix.badge}",
+                        style = MaterialTheme.typography.caption.tabular(),
                         color = ext.subtleText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(
-                    onClick = onSaveMix,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .testTag("generated_mix_save_${mix.id}")
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
-                        imageVector = AppIcons.PlaylistAdd,
-                        contentDescription = "Save ${mix.title} as playlist",
-                        tint = MaterialTheme.colors.primary,
-                        modifier = Modifier.size(17.dp)
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Mix actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false }
+            ) {
+                DropdownMenuItem(onClick = { menuOpen = false; onPlayMix() }) {
+                    Text("Play Mix")
+                }
+                DropdownMenuItem(onClick = { menuOpen = false; onOpenMix() }) {
+                    Text("Open Mix")
+                }
+                DropdownMenuItem(onClick = { menuOpen = false; onPlayNextMix() }) {
+                    Text("Play Next")
+                }
+                DropdownMenuItem(onClick = { menuOpen = false; onQueueMix() }) {
+                    Text("Add to Queue")
+                }
+                DropdownMenuItem(onClick = { menuOpen = false; onSaveMix() }) {
+                    Text("Save as Playlist")
                 }
             }
         }
@@ -2068,6 +2024,13 @@ fun SearchScreen(
             .fillMaxSize()
             .testTag("search_screen")
     ) {
+        CadenceStringTabStrip(
+            tabs = scopeLabels,
+            selectedIndex = selectedScope,
+            onSelectTab = { selectedScope = it },
+            tagPrefix = "search_tab_"
+        )
+
         CadenceInlineSearchBar(
             query = query,
             onQueryChange = { viewModel.updateSearchQuery(it) },
@@ -2077,13 +2040,6 @@ fun SearchScreen(
             autoFocus = true,
             onSubmit = { viewModel.commitSearchToHistory(query) },
             modifier = Modifier.testTag("search_input")
-        )
-
-        CadenceStringTabStrip(
-            tabs = scopeLabels,
-            selectedIndex = selectedScope,
-            onSelectTab = { selectedScope = it },
-            tagPrefix = "search_tab_"
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {

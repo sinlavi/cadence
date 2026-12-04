@@ -1,9 +1,6 @@
 package com.example.ui.screens
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -150,26 +147,6 @@ fun VocalRemoverScreen(
     LaunchedEffect(curTrack?.id) {
         if (selectedFileTrack == null && curTrack != null) {
             selectedFileTrack = curTrack
-        }
-    }
-
-    val browseAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            scope.launch {
-                val resolved = viewModel.resolveExternalTracks(listOf(uri))
-                resolved.firstOrNull()?.let { picked ->
-                    selectedFileTrack = picked
-                    viewModel.clearLatestInstrumentalExport()
-                }
-            }
         }
     }
 
@@ -469,7 +446,6 @@ fun VocalRemoverScreen(
                 accentColor = accent,
                 horizontalPadding = hPad,
                 onPickLibrarySong = { showExtractorTrackPicker = true },
-                onBrowseAudioFile = { browseAudioLauncher.launch(arrayOf("audio/*")) },
                 onToggleModelsExpanded = { modelsExpanded = !effectiveModelsExpanded },
                 onSeparateAndSave = { tr -> viewModel.separateFileAndSaveInstrumental(tr) },
                 onCancelSeparation = { viewModel.cancelNeuralSeparation() },
@@ -598,7 +574,6 @@ internal fun VocalRemoverFileExtractorTab(
     accentColor: Color,
     horizontalPadding: Dp,
     onPickLibrarySong: () -> Unit,
-    onBrowseAudioFile: () -> Unit,
     onToggleModelsExpanded: () -> Unit,
     onSeparateAndSave: (TrackEntity) -> Unit,
     onCancelSeparation: () -> Unit,
@@ -664,7 +639,7 @@ internal fun VocalRemoverFileExtractorTab(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Pick a song from library or device",
+                            text = "Pick a song from library",
                             style = MaterialTheme.typography.caption,
                             color = ext.subtleText,
                             maxLines = 1,
@@ -701,20 +676,7 @@ internal fun VocalRemoverFileExtractorTab(
                         )
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                IconButton(
-                    onClick = onBrowseAudioFile,
-                    enabled = isFeatureSupported,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("vocal_remover_file_browse_btn")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.FolderOpen,
-                        contentDescription = "Browse Device File",
-                        tint = accentColor
-                    )
-                }
+                Spacer(Modifier.width(CadenceSpacing.sm))
                 OutlinedButton(
                     onClick = onPickLibrarySong,
                     enabled = isFeatureSupported,

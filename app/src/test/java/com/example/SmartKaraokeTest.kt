@@ -1453,7 +1453,6 @@ class SmartKaraokeTest {
                     accentColor = Color(0xFF2563EB),
                     horizontalPadding = 16.dp,
                     onPickLibrarySong = {},
-                    onBrowseAudioFile = {},
                     onToggleModelsExpanded = {},
                     onSeparateAndSave = { extractedTrack = it },
                     onCancelSeparation = {},
@@ -1471,7 +1470,7 @@ class SmartKaraokeTest {
 
         composeRule.onNodeWithTag("vocal_remover_file_extractor_tab").assertIsDisplayed()
         composeRule.onNodeWithTag("vocal_remover_file_pick_library_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("vocal_remover_file_browse_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("vocal_remover_file_browse_btn").assertDoesNotExist()
         composeRule.onNodeWithText("Saves automatically to Music/Cadence").assertIsDisplayed()
         composeRule.onNodeWithTag("karaoke_export_folder_btn").assertDoesNotExist()
 

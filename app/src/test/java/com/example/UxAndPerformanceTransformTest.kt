@@ -826,7 +826,6 @@ class UxAndPerformanceTransformTest {
                     accentColor = Color(0xFF2563EB),
                     horizontalPadding = 16.dp,
                     onPickLibrarySong = {},
-                    onBrowseAudioFile = {},
                     onToggleModelsExpanded = {},
                     onSeparateAndSave = {},
                     onCancelSeparation = {},
@@ -844,6 +843,7 @@ class UxAndPerformanceTransformTest {
 
         composeRule.onNodeWithText("1. SOURCE AUDIO FILE").assertDoesNotExist()
         composeRule.onNodeWithText("2. EXTRACT CLEAN INSTRUMENTAL").assertDoesNotExist()
+        composeRule.onNodeWithTag("vocal_remover_file_browse_btn").assertDoesNotExist()
         composeRule.onNodeWithText("Midnight City").assertIsDisplayed()
         composeRule.onNodeWithText("CHANGE").assertIsDisplayed()
     }
@@ -906,5 +906,55 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithText("Your Library").assertDoesNotExist()
         composeRule.onNodeWithTag("home_tag_tip_box").assertDoesNotExist()
         composeRule.onNodeWithTag("home_tag_tip_cta").assertDoesNotExist()
+
+        val homeTabBounds = composeRule.onNodeWithTag("home_shortcut_SONGS").getUnclippedBoundsInRoot()
+        val homeSearchBounds = composeRule.onNodeWithTag("inline_search_bar").getUnclippedBoundsInRoot()
+        assertTrue(homeTabBounds.bottom <= homeSearchBounds.top + 2.dp)
+    }
+
+    @Test
+    fun `search screen and picker place tab strip above search bar`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.SearchScreen(
+                    viewModel = vm,
+                    onOpenAlbum = {},
+                    onOpenArtist = {},
+                    onOpenPlaylist = {},
+                    onOpenFolder = {},
+                    onTrackMore = {},
+                    onCollectionMore = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val searchTabBounds = composeRule.onNodeWithTag("search_tab_0").getUnclippedBoundsInRoot()
+        val searchBarBounds = composeRule.onNodeWithTag("search_input").getUnclippedBoundsInRoot()
+        assertTrue(searchTabBounds.bottom <= searchBarBounds.top + 2.dp)
+    }
+
+    @Test
+    fun `all mixes screen mirrors playlists header filter and view toggle`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.AllMixesScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenMix = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("all_mixes_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("all_mixes_view_toggle").assertIsDisplayed()
+        composeRule.onNodeWithText("Filter mixes...").assertIsDisplayed()
     }
 }

@@ -516,39 +516,6 @@ fun CadenceLibraryPickerScreen(
                 }
             )
 
-            // Same inline search bar used in Search & Library
-            val activeCount = when {
-                activeDrill != null -> drillFilteredTracks.size
-                activeQuery.isBlank() -> null
-                else -> when (activeTab) {
-                    LibraryPickerTab.SONGS -> filteredSongs.size
-                    LibraryPickerTab.ALBUMS -> filteredAlbums.size
-                    LibraryPickerTab.ARTISTS -> filteredArtists.size
-                    LibraryPickerTab.PLAYLISTS -> filteredPlaylists.size
-                    LibraryPickerTab.FOLDERS -> filteredFolders.size
-                    LibraryPickerTab.GENRES -> filteredGenres.size
-                }
-            }
-            val searchPlaceholder = when {
-                activeDrill != null -> "Search inside ${activeDrill!!.label}..."
-                activeTab == LibraryPickerTab.SONGS -> "Search songs, artists, albums..."
-                activeTab == LibraryPickerTab.ALBUMS -> "Search albums or album artists..."
-                activeTab == LibraryPickerTab.ARTISTS -> "Search artists..."
-                activeTab == LibraryPickerTab.PLAYLISTS -> "Search playlists..."
-                activeTab == LibraryPickerTab.FOLDERS -> "Search folders..."
-                LibraryPickerTab.GENRES == activeTab -> "Search genres..."
-                else -> "Search library..."
-            }
-            CadenceInlineSearchBar(
-                query = activeQuery,
-                onQueryChange = { q ->
-                    if (activeDrill != null) drillQuery = q else mainQuery = q
-                },
-                placeholder = searchPlaceholder,
-                resultCount = activeCount,
-                inputTestTag = searchInputTestTag
-            )
-
             if (activeDrill == null) {
                 // Same Library tab strip adapted for picking
                 CadenceStringTabStrip(
@@ -581,6 +548,39 @@ fun CadenceLibraryPickerScreen(
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
+
+            // Same inline search bar used in Search & Library
+            val activeCount = when {
+                activeDrill != null -> drillFilteredTracks.size
+                activeQuery.isBlank() -> null
+                else -> when (activeTab) {
+                    LibraryPickerTab.SONGS -> filteredSongs.size
+                    LibraryPickerTab.ALBUMS -> filteredAlbums.size
+                    LibraryPickerTab.ARTISTS -> filteredArtists.size
+                    LibraryPickerTab.PLAYLISTS -> filteredPlaylists.size
+                    LibraryPickerTab.FOLDERS -> filteredFolders.size
+                    LibraryPickerTab.GENRES -> filteredGenres.size
+                }
+            }
+            val searchPlaceholder = when {
+                activeDrill != null -> "Search inside ${activeDrill!!.label}..."
+                activeTab == LibraryPickerTab.SONGS -> "Search songs, artists, albums..."
+                activeTab == LibraryPickerTab.ALBUMS -> "Search albums or album artists..."
+                activeTab == LibraryPickerTab.ARTISTS -> "Search artists..."
+                activeTab == LibraryPickerTab.PLAYLISTS -> "Search playlists..."
+                activeTab == LibraryPickerTab.FOLDERS -> "Search folders..."
+                LibraryPickerTab.GENRES == activeTab -> "Search genres..."
+                else -> "Search library..."
+            }
+            CadenceInlineSearchBar(
+                query = activeQuery,
+                onQueryChange = { q ->
+                    if (activeDrill != null) drillQuery = q else mainQuery = q
+                },
+                placeholder = searchPlaceholder,
+                resultCount = activeCount,
+                inputTestTag = searchInputTestTag
+            )
 
             if (smartFilterDef != null) {
                 Surface(color = ext.primaryContainer, modifier = Modifier.fillMaxWidth()) {

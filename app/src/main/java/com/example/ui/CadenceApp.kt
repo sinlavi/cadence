@@ -3003,6 +3003,7 @@ fun CadenceApp(
                                         composable<CadenceRoute.GeneratedMixDetail> { entry ->
                                             val route = entry.toRoute<CadenceRoute.GeneratedMixDetail>()
                                             val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
+                                            val mixCoverMap by viewModel.mixCoverMap.collectAsStateWithLifecycle()
                                             val mix = personalizedMixes.firstOrNull { it.id == route.mixId }
                                             val tracks by remember(route.mixId) {
                                                 viewModel.observeMixTracks(route.mixId)
@@ -3034,6 +3035,7 @@ fun CadenceApp(
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onOpenArtist = { artist -> openArtistOrChooser(artist, false) },
                                                 onOpenAlbum = { albName, albArt -> navController.navigate(CadenceRoute.AlbumDetail(albName, albArt)) },
+                                                playlistCoverItems = mixCoverMap[route.mixId],
                                                 onSaveAsPlaylist = if (mix != null) {
                                                     { viewModel.saveGeneratedMixAsPlaylist(mix) }
                                                 } else null,

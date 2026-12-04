@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -53,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +75,12 @@ import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CollectionListRow
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
+import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
@@ -92,7 +97,6 @@ import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AllMixesScreen(
     viewModel: MainViewModel,
@@ -102,6 +106,7 @@ fun AllMixesScreen(
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
     val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -111,7 +116,19 @@ fun AllMixesScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val liveIds = remember(liveMixes) { liveMixes.map { it.id }.toSet() }
-    val showMixesFab = allMixes.isNotEmpty() && settings.mixesPlayFabAction != PlayShuffleFabAction.HIDDEN
+    val mixesGridMode = settings.playlistsGridMode
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    val normFilter = remember(filterQuery) { TextNormalizer.normalizeForSearch(filterQuery.trim()) }
+    val filteredMixes = remember(allMixes, normFilter) {
+        if (normFilter.isBlank()) {
+            allMixes
+        } else {
+            allMixes.filter { mix ->
+                TextNormalizer.normalizeForSearch("${mix.title} ${mix.subtitle} ${mix.badge}").contains(normFilter)
+            }
+        }
+    }
+    val showMixesFab = filteredMixes.isNotEmpty() && settings.mixesPlayFabAction != PlayShuffleFabAction.HIDDEN
 
     BackHandler(onBack = onBack)
 
@@ -125,10 +142,12 @@ fun AllMixesScreen(
         CadenceAdaptiveTopBar(
             elevation = 0.dp,
             modifier = Modifier.cadenceDoubleTapHeaderToTop(
-                enabled = gesturePrefs.doubleTapHeaderScrollTop && allMixes.isNotEmpty(),
+                enabled = gesturePrefs.doubleTapHeaderScrollTop && filteredMixes.isNotEmpty(),
                 hapticEnabled = gesturePrefs.hapticFeedback
             ) {
-                scope.launch { gridState.scrollToItem(0) }
+                scope.launch {
+                    if (mixesGridMode) gridState.scrollToItem(0) else listState.scrollToItem(0)
+                }
             },
             title = { Text("All Mixes (${allMixes.size})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = {
@@ -139,102 +158,85 @@ fun AllMixesScreen(
         )
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        if (allMixes.isEmpty()) {
-            EmptyStateView(
-                title = "No Mixes Generated Yet",
-                subtitle = "Scan your library or listen to tracks to unlock personalized smart mixes.",
-                icon = AppIcons.AutoAwesome
-            )
-        } else {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = 152.dp),
-                contentPadding = PaddingValues(
-                    start = hPad,
-                    top = CadenceSpacing.md,
-                    end = hPad,
-                    bottom = if (showMixesFab) 96.dp else CadenceSpacing.md
-                ),
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(allMixes, key = { "all_mix_${it.id}" }, contentType = { "mix_card" }) { mix ->
-                    val coverItems = mixCoverMap[mix.id].orEmpty()
-                    val isArchive = mix.id !in liveIds
-                    var menuOpen by remember { mutableStateOf(false) }
+        CadenceInlineSearchBar(
+            query = filterQuery,
+            onQueryChange = { filterQuery = it },
+            placeholder = "Filter mixes..."
+        )
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .cadencePressScale()
-                            .combinedClickable(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = hPad, end = CadenceSpacing.xs, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${filteredMixes.size} mixes",
+                style = MaterialTheme.typography.caption.tabular(),
+                color = ext.subtleText,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = { viewModel.updateSettings { it.copy(playlistsGridMode = !it.playlistsGridMode) } },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("all_mixes_view_toggle")
+            ) {
+                Icon(
+                    imageVector = if (mixesGridMode) AppIcons.ViewList else AppIcons.GridView,
+                    contentDescription = if (mixesGridMode) "Switch to List View" else "Switch to Grid View"
+                )
+            }
+        }
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (filteredMixes.isEmpty()) {
+                EmptyStateView(
+                    title = if (normFilter.isNotBlank()) "No Matching Mixes" else "No Mixes Generated Yet",
+                    subtitle = if (normFilter.isNotBlank()) {
+                        "Try another search keyword."
+                    } else {
+                        "Scan your library or listen to tracks to unlock personalized smart mixes."
+                    },
+                    icon = AppIcons.AutoAwesome
+                )
+            } else if (mixesGridMode) {
+                val gridCols = if (settings.gridColumnCount > 0) {
+                    GridCells.Fixed(settings.gridColumnCount)
+                } else {
+                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+                }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = gridCols,
+                    contentPadding = PaddingValues(
+                        start = hPad,
+                        top = hPad,
+                        end = hPad,
+                        bottom = if (showMixesFab) 96.dp else hPad
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(filteredMixes, key = { "all_mix_g_${it.id}" }, contentType = { "mix_grid" }) { mix ->
+                        val coverItems = mixCoverMap[mix.id].orEmpty()
+                        val isArchive = mix.id !in liveIds
+                        var menuOpen by remember { mutableStateOf(false) }
+
+                        Box {
+                            PlaylistCardGridItem(
+                                title = mix.title,
+                                subtitle = mix.subtitle,
+                                badgeText = if (isArchive) "${mix.badge} • PAST" else mix.badge,
+                                coverItems = coverItems,
+                                fallbackIcon = AppIcons.AutoAwesome,
                                 onClick = { onOpenMix(mix) },
-                                onLongClick = { menuOpen = true }
+                                onLongClick = { menuOpen = true },
+                                onMoreClick = { menuOpen = true },
+                                modifier = Modifier.testTag("all_mix_card_${mix.id}")
                             )
-                            .testTag("all_mix_card_${mix.id}")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(152.dp)
-                                .cadenceSpringBackFocusZoom(
-                                    enabled = gesturePrefs.pinchCoverFocusZoom,
-                                    hapticEnabled = gesturePrefs.hapticFeedback
-                                )
-                        ) {
-                            if (coverItems.isNotEmpty()) {
-                                PlaylistCollageArtwork(
-                                    items = coverItems,
-                                    playlistName = mix.title,
-                                    cornerRadius = 8.dp,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                TrackArtwork(
-                                    artworkUri = mix.artworkUri,
-                                    contentUri = mix.fallbackContentUri,
-                                    contentDescription = mix.title,
-                                    cornerRadius = 8.dp,
-                                    placeholderKind = ArtworkKind.MIX,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Surface(
-                                shape = MaterialTheme.shapes.small,
-                                color = Color.Black.copy(alpha = 0.68f),
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(6.dp)
-                            ) {
-                                Text(
-                                    text = if (isArchive) "${mix.badge} • PAST" else mix.badge,
-                                    style = MaterialTheme.typography.overline,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colors.primary,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(8.dp)
-                                    .size(34.dp)
-                                    .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
-                                    .clickable { viewModel.playGeneratedMix(mix) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play ${mix.title}",
-                                        tint = MaterialTheme.colors.onPrimary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 DropdownMenuItem(onClick = { menuOpen = false; viewModel.playGeneratedMix(mix) }) {
                                     Text("Play Mix")
@@ -250,78 +252,81 @@ fun AllMixesScreen(
                                 }
                             }
                         }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = mix.title,
-                                    style = MaterialTheme.typography.subtitle2,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = mix.subtitle,
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(
-                                onClick = { viewModel.saveGeneratedMixAsPlaylist(mix) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.PlaylistAdd,
-                                    contentDescription = "Save ${mix.title} as playlist",
-                                    tint = MaterialTheme.colors.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { menuOpen = true },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "More options",
-                                    tint = ext.subtleText,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = if (showMixesFab) 96.dp else CadenceSpacing.xl)
+                ) {
+                    items(filteredMixes, key = { "all_mix_r_${it.id}" }, contentType = { "mix_row" }) { mix ->
+                        val coverItems = mixCoverMap[mix.id].orEmpty()
+                        val isArchive = mix.id !in liveIds
+                        var menuOpen by remember { mutableStateOf(false) }
+
+                        Box {
+                            CollectionListRow(
+                                title = mix.title,
+                                subtitle = "${mix.trackIds.size} tracks • ${mix.subtitle}",
+                                trailingMeta = if (isArchive) "${mix.badge} • PAST" else mix.badge,
+                                customLeading = {
+                                    PlaylistCollageArtwork(
+                                        items = coverItems,
+                                        playlistName = mix.title,
+                                        modifier = Modifier.size(if (isCompact) 44.dp else 48.dp),
+                                        cornerRadius = 8.dp
+                                    )
+                                },
+                                onClick = { onOpenMix(mix) },
+                                onLongClick = { menuOpen = true },
+                                onMoreClick = { menuOpen = true },
+                                onSwipePlayNext = { viewModel.playNextGeneratedMix(mix) },
+                                onSwipeAddToQueue = { viewModel.queueGeneratedMix(mix) },
+                                modifier = Modifier.testTag("all_mix_card_${mix.id}")
+                            )
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(onClick = { menuOpen = false; viewModel.playGeneratedMix(mix) }) {
+                                    Text("Play Mix")
+                                }
+                                DropdownMenuItem(onClick = { menuOpen = false; viewModel.playNextGeneratedMix(mix) }) {
+                                    Text("Play Next")
+                                }
+                                DropdownMenuItem(onClick = { menuOpen = false; viewModel.queueGeneratedMix(mix) }) {
+                                    Text("Add to Queue")
+                                }
+                                DropdownMenuItem(onClick = { menuOpen = false; viewModel.saveGeneratedMixAsPlaylist(mix) }) {
+                                    Text("Save as Playlist")
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        if (showMixesFab) {
-            PlayShuffleEditableFab(
-                page = PlayShuffleFabPage.MIXES,
-                action = settings.mixesPlayFabAction,
-                onExecuteAction = { act ->
-                    val byId = allTracks.associateBy { it.id }
-                    val orderedTracks = allMixes
-                        .flatMap { mix -> mix.trackIds.mapNotNull { byId[it] } }
-                        .distinctBy { it.id }
-                    viewModel.executePlayShuffleFabAction(
-                        action = act,
-                        tracks = orderedTracks,
-                        emptyMessage = "No tracks available in mixes."
-                    )
-                },
-                onChangeDefaultAction = { act ->
-                    viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.MIXES, act)
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-            )
-        }
+
+            if (showMixesFab) {
+                PlayShuffleEditableFab(
+                    page = PlayShuffleFabPage.MIXES,
+                    action = settings.mixesPlayFabAction,
+                    onExecuteAction = { act ->
+                        val byId = allTracks.associateBy { it.id }
+                        val orderedTracks = filteredMixes
+                            .flatMap { mix -> mix.trackIds.mapNotNull { byId[it] } }
+                            .distinctBy { it.id }
+                        viewModel.executePlayShuffleFabAction(
+                            action = act,
+                            tracks = orderedTracks,
+                            emptyMessage = "No tracks available in mixes."
+                        )
+                    },
+                    onChangeDefaultAction = { act ->
+                        viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.MIXES, act)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                )
+            }
         }
     }
 }
