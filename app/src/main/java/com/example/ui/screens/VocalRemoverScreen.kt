@@ -625,100 +625,112 @@ internal fun VocalRemoverFileExtractorTab(
             .verticalScroll(rememberScrollState())
             .testTag("vocal_remover_file_extractor_tab")
     ) {
-        // Card 1: Audio file selector
-        Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-            Column(
+        // Clean Audio Trimmer-style track selector band (defaulting to current track)
+        Surface(
+            color = ext.elevatedSurface,
+            elevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = isFeatureSupported, onClick = onPickLibrarySong)
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPadding, vertical = CadenceSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "1. SOURCE AUDIO FILE",
-                    style = MaterialTheme.typography.overline,
-                    color = accentColor
-                )
                 if (targetTrack == null) {
-                    Text(
-                        text = "Pick a song from your library or browse any audio file on your device to remove its vocals.",
-                        style = MaterialTheme.typography.body2,
-                        color = ext.subtleText
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = isFeatureSupported, onClick = onPickLibrarySong),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    Surface(
+                        color = accentColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.size(50.dp)
                     ) {
-                        TrackArtwork(
-                            artworkUri = targetTrack.artworkUri,
-                            contentUri = targetTrack.contentUri,
-                            contentDescription = targetTrack.title,
-                            cornerRadius = 10.dp,
-                            modifier = Modifier.size(54.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = TextNormalizer.stripUrlsForDisplay(targetTrack.title, textPrefs.stripUrlsFromTags),
-                                style = MaterialTheme.typography.subtitle1,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = TextNormalizer.stripUrlsForDisplay(targetTrack.artist, textPrefs.stripUrlsFromTags),
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = listOfNotNull(
-                                    targetTrack.format.takeIf { it.isNotBlank() },
-                                    targetTrack.durationMs.takeIf { it > 0L }?.let { TextNormalizer.formatDuration(it) }
-                                ).joinToString(" • ").ifBlank { "Audio file" },
-                                style = MaterialTheme.typography.caption.tabular(),
-                                color = accentColor
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AppIcons.MusicNote,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
+                    Spacer(Modifier.width(CadenceSpacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "No Track Selected",
+                            style = MaterialTheme.typography.subtitle1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Pick a song from library or device",
+                            style = MaterialTheme.typography.caption,
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    TrackArtwork(
+                        artworkUri = targetTrack.artworkUri,
+                        contentUri = targetTrack.contentUri,
+                        contentDescription = targetTrack.title,
+                        cornerRadius = 8.dp,
+                        modifier = Modifier.size(50.dp)
+                    )
+                    Spacer(Modifier.width(CadenceSpacing.md))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = TextNormalizer.stripUrlsForDisplay(targetTrack.title, textPrefs.stripUrlsFromTags),
+                            style = MaterialTheme.typography.subtitle1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                TextNormalizer.stripUrlsForDisplay(targetTrack.artist, textPrefs.stripUrlsFromTags).takeIf { it.isNotBlank() },
+                                targetTrack.durationMs.takeIf { it > 0L }?.let { TextNormalizer.formatDuration(it) },
+                                targetTrack.format.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ").ifBlank { "Audio file" },
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                    onClick = onBrowseAudioFile,
+                    enabled = isFeatureSupported,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vocal_remover_file_browse_btn")
                 ) {
-                    OutlinedButton(
-                        onClick = onPickLibrarySong,
-                        enabled = isFeatureSupported,
-                        shape = RoundedCornerShape(CadenceRadius.sm),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .testTag("vocal_remover_file_pick_library_btn")
-                    ) {
-                        SingleLineButtonLabel("Library Song", style = MaterialTheme.typography.caption)
-                    }
-                    OutlinedButton(
-                        onClick = onBrowseAudioFile,
-                        enabled = isFeatureSupported,
-                        shape = RoundedCornerShape(CadenceRadius.sm),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .testTag("vocal_remover_file_browse_btn")
-                    ) {
-                        SingleLineButtonLabel("Browse Device File", style = MaterialTheme.typography.caption)
-                    }
+                    Icon(
+                        imageVector = AppIcons.FolderOpen,
+                        contentDescription = "Browse Device File",
+                        tint = accentColor
+                    )
+                }
+                OutlinedButton(
+                    onClick = onPickLibrarySong,
+                    enabled = isFeatureSupported,
+                    shape = MaterialTheme.shapes.small,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vocal_remover_file_pick_library_btn")
+                ) {
+                    SingleLineButtonLabel(if (targetTrack == null) "PICK SONG" else "CHANGE")
                 }
             }
         }
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-        // Card 2: Extract & Auto-Save to App Directory (no save-location field)
+        // Extract & Auto-Save to App Directory
         Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -726,12 +738,6 @@ internal fun VocalRemoverFileExtractorTab(
                     .padding(horizontal = horizontalPadding, vertical = CadenceSpacing.md),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "2. EXTRACT CLEAN INSTRUMENTAL",
-                    style = MaterialTheme.typography.overline,
-                    color = accentColor
-                )
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

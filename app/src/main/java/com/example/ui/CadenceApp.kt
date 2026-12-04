@@ -155,7 +155,9 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.smart.SmartPlaylistEvaluator
+import com.example.data.update.GitHubUpdateState
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.AppUpdateStatusDialog
 import com.example.ui.components.ArtistArtworkPrefs
 import com.example.ui.components.ArtistArtworkSearchDialog
 import com.example.ui.components.CadenceBottomTabItem
@@ -317,6 +319,8 @@ fun CadenceApp(
     val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val playbackBanner by viewModel.lastPlaybackBanner.collectAsStateWithLifecycle()
+    val githubUpdateState by viewModel.githubUpdateState.collectAsStateWithLifecycle()
+    val showAppUpdateDialog by viewModel.showAppUpdateDialog.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.yield()
@@ -343,6 +347,7 @@ fun CadenceApp(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permCheckTick++
+                viewModel.refreshGitHubInstallPermission()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -402,6 +407,12 @@ fun CadenceApp(
         } else if (!initialPermRequested) {
             initialPermRequested = true
             audioPermissionLauncher.launch(storageStatus.requiredReadPermissions)
+        }
+    }
+
+    LaunchedEffect(settingsLoaded, settings.hasCompletedFirstSetup) {
+        if (settingsLoaded && settings.hasCompletedFirstSetup) {
+            viewModel.checkForGitHubUpdates(userInitiated = false)
         }
     }
 
@@ -2048,11 +2059,24 @@ fun CadenceApp(
                                                         ) {
                                                             Icon(AppIcons.QueueMusic, contentDescription = "Active Queue")
                                                         }
+                                                        val hasPendingUpdate = githubUpdateState is GitHubUpdateState.UpdateAvailable ||
+                                                            githubUpdateState is GitHubUpdateState.ReadyToInstall ||
+                                                            githubUpdateState is GitHubUpdateState.PermissionRequired
                                                         IconButton(
                                                             onClick = { navController.navigate(CadenceRoute.Settings()) },
                                                             modifier = Modifier.testTag("topbar_settings_button")
                                                         ) {
-                                                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                                                            Box {
+                                                                Icon(Icons.Default.Settings, contentDescription = "Settings")
+                                                                if (hasPendingUpdate) {
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .size(8.dp)
+                                                                            .align(Alignment.TopEnd)
+                                                                            .background(MaterialTheme.colors.primary, androidx.compose.foundation.shape.CircleShape)
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                         Box {
                                                             IconButton(
@@ -2137,6 +2161,15 @@ fun CadenceApp(
                                                                         }
                                                                     ) {
                                                                         Text("Shuffle All by Album")
+                                                                    }
+                                                                    DropdownMenuItem(
+                                                                        onClick = {
+                                                                            appBarOverflow = false
+                                                                            viewModel.openAppUpdateDialog(triggerCheckIfIdle = true)
+                                                                        },
+                                                                        modifier = Modifier.testTag("topbar_check_updates_item")
+                                                                    ) {
+                                                                        Text("Check for Updates (GitHub)")
                                                                     }
                                                                 }
                                                             }
@@ -3390,6 +3423,19 @@ fun CadenceApp(
                                 },
                                 onSkip = { viewModel.dismissPlaylistTrackPicker() },
                                 modifier = Modifier.zIndex(30f)
+                            )
+                        }
+
+                        if (showAppUpdateDialog) {
+                            AppUpdateStatusDialog(
+                                viewModel = viewModel,
+                                updateState = githubUpdateState,
+                                onOpenSettingsAbout = {
+                                    navController.navigate(CadenceRoute.Settings(initialCategory = "ABOUT")) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onDismiss = { viewModel.dismissAppUpdateDialog() }
                             )
                         }
                     }

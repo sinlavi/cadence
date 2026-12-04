@@ -143,6 +143,7 @@ import com.example.core.util.TextNormalizer
 import com.example.data.db.CustomThemeEntity
 import com.example.data.db.EqualizerPresetEntity
 import com.example.data.preferences.AppSettingsSnapshot
+import com.example.data.update.GitHubUpdateState
 import com.example.player.LockScreenPlayerActivity
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
@@ -151,6 +152,7 @@ import com.example.ui.components.CadenceBrandLogo
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.GitHubUpdateStatusSection
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.SettingsActionRow
 import com.example.ui.components.SettingsDropdownRow
@@ -1922,7 +1924,7 @@ private enum class SettingsCategory(
     BACKUP_STORAGE("Backup, Restore & Export", "Full ZIP backup, restore & library CSV export", "backup restore zip csv export import", AppIcons.Backup),
     PRIVACY_DIAGNOSTICS("Insights, Cache & Diagnostics", "Listening charts, decoder inspector & error logs", "stats statistics insights cache history decoder logs", AppIcons.TableChart),
     DEVELOPER_TOOLS("Developer Tools", "Demo mode, low-mode overrides, diagnostics & caches", "developer tools demo mode itunes random mock metadata test library low mode litespeed override unlock vocal remover graphics artwork throttle cache simulate", AppIcons.Tune),
-    ABOUT("About & Reset", "App logo, version, architecture & factory reset", "about version reset defaults", Icons.Default.Info)
+    ABOUT("About, Updates & Reset", "GitHub releases, app version, architecture & factory reset", "about version update updates github release apk download changelog reset defaults", Icons.Default.Info)
 }
 
 private enum class SettingsSubPage(val title: String) {
@@ -1965,6 +1967,7 @@ fun SettingsScreen(
     val dailyStats by viewModel.dailyStats.collectAsStateWithLifecycle()
     val playbackErrors by viewModel.playbackErrors.collectAsStateWithLifecycle()
     val demoModeState by viewModel.demoModeUiState.collectAsStateWithLifecycle()
+    val githubUpdateState by viewModel.githubUpdateState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -2025,6 +2028,7 @@ fun SettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 storageRefreshTick++
                 defaultPlayerRefreshTick++
+                viewModel.refreshGitHubInstallPermission()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -2226,7 +2230,14 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                SettingsCategory.ABOUT -> "Cadence v${BuildConfig.VERSION_NAME}"
+                                SettingsCategory.ABOUT -> when (val u = githubUpdateState) {
+                                    is GitHubUpdateState.UpdateAvailable -> "Update ${u.release.tagName} available"
+                                    is GitHubUpdateState.Downloading -> "Downloading update ${(u.progressFraction * 100f).toInt().coerceIn(0, 100)}%"
+                                    is GitHubUpdateState.ReadyToInstall -> "Update ${u.release.tagName} ready to install"
+                                    is GitHubUpdateState.PermissionRequired -> "Update ${u.release.tagName} awaiting permission"
+                                    is GitHubUpdateState.Checking -> "Checking GitHub releases..."
+                                    else -> "Cadence v${BuildConfig.VERSION_NAME}"
+                                }
                             }
                             val isSelectedInRail = twoPane && selectedCategoryForPane == cat
 
@@ -4433,6 +4444,16 @@ fun SettingsScreen(
                                     }
                                 }
                             }
+                            Divider(color = ext.dividerColor)
+                            GitHubUpdateStatusSection(
+                                viewModel = viewModel,
+                                updateState = githubUpdateState,
+                                autoCheckUpdates = settings.autoCheckGitHubUpdates,
+                                onToggleAutoCheck = { enabled ->
+                                    update { it.copy(autoCheckGitHubUpdates = enabled) }
+                                },
+                                horizontalPadding = hPad
+                            )
                             Divider(color = ext.dividerColor)
                             Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                                 Column(

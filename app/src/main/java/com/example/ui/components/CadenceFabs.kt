@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -432,3 +434,153 @@ fun SearchFilterEditableFab(
         }
     }
 }
+
+/**
+ * Compact 44dp circular mini FAB (with 48dp accessible touch target) for toggling Select All / Deselect All.
+ */
+@Composable
+fun SelectAllMiniFab(
+    allSelected: Boolean,
+    onToggleSelectAll: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String = if (allSelected) "Deselect All" else "Select All"
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val haptic = LocalHapticFeedback.current
+    val containerColor = if (allSelected) MaterialTheme.colors.primary else ext.primaryContainer
+    val contentColor = if (allSelected) MaterialTheme.colors.onPrimary else ext.onPrimaryContainer
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
+        modifier = modifier
+            .size(44.dp)
+            .minimumInteractiveComponentSize()
+            .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = contentDescription,
+                onClick = {
+                    if (gesturePrefs.hapticFeedback) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onToggleSelectAll()
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = AppIcons.SelectAll,
+                contentDescription = contentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Full-size 56dp main FAB for toggling Select All / Clear Selection in library pickers.
+ */
+@Composable
+fun SelectAllMainFab(
+    isClearMode: Boolean,
+    onToggleSelectAllOrClear: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val haptic = LocalHapticFeedback.current
+    val containerColor = if (isClearMode) ext.primaryContainer else MaterialTheme.colors.primary
+    val contentColor = if (isClearMode) MaterialTheme.colors.primary else MaterialTheme.colors.onPrimary
+    val label = if (isClearMode) "Clear Selection" else "Select All"
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = if (isClearMode) BorderStroke(1.dp, MaterialTheme.colors.primary) else null,
+        elevation = if (ext.isLiteSpeed) 0.dp else 6.dp,
+        modifier = modifier
+            .size(56.dp)
+            .minimumInteractiveComponentSize()
+            .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = label,
+                onClick = {
+                    if (gesturePrefs.hapticFeedback) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onToggleSelectAllOrClear()
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = if (isClearMode) Icons.Default.Close else AppIcons.SelectAll,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Compact 44dp mini FAB (with 48dp accessible touch target) for launching or adjusting Smart Search filters.
+ */
+@Composable
+fun SmartSearchMiniFab(
+    isActive: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String = if (isActive) "Edit Smart Search Filter" else "Smart Search"
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val haptic = LocalHapticFeedback.current
+    val containerColor = if (isActive) MaterialTheme.colors.primary else ext.primaryContainer
+    val contentColor = if (isActive) MaterialTheme.colors.onPrimary else ext.onPrimaryContainer
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
+        modifier = modifier
+            .size(44.dp)
+            .minimumInteractiveComponentSize()
+            .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = contentDescription,
+                onClick = {
+                    if (gesturePrefs.hapticFeedback) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onClick()
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = contentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+

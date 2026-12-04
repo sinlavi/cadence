@@ -236,7 +236,9 @@ data class AppSettingsSnapshot(
     val developerForceFullGraphics: Boolean = false,
     val developerForceHighResArtwork: Boolean = false,
     val developerRemoveLowModeLimits: Boolean = false,
-    val developerSimulateLowEndDevice: Boolean = false
+    val developerSimulateLowEndDevice: Boolean = false,
+    // App Updates
+    val autoCheckGitHubUpdates: Boolean = true
 ) {
     fun playShuffleFabActionFor(page: PlayShuffleFabPage): PlayShuffleFabAction = when (page) {
         PlayShuffleFabPage.HOME -> homePlayFabAction

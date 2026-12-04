@@ -1749,7 +1749,7 @@ class SmartKaraokeTest {
         composeRule.onNodeWithText("BH&R").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("library_picker_drill_select_all_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("library_picker_select_all_fab").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("playlist_track_picker_add_btn").assertIsEnabled().performClick()
         composeRule.waitForIdle()
 

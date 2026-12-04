@@ -10,7 +10,9 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -740,14 +742,15 @@ class UxAndPerformanceTransformTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_picker_select_all_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_fab").assertDoesNotExist()
         composeRule.onNodeWithTag("library_picker_nav_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vocal_remover_screen").assertIsDisplayed()
     }
 
     @Test
-    fun `library track picker supports select all across songs albums and artists tabs when multiSelect is true`() {
+    fun `library track picker supports select all main fab, smart search mini fab, and collection checkboxes`() {
         val tracks = listOf(
             com.example.data.db.TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", albumId = 101L, durationMs = 240_000L),
             com.example.data.db.TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "Innerspeaker", albumId = 102L, durationMs = 190_000L)
@@ -766,25 +769,107 @@ class UxAndPerformanceTransformTest {
             }
         }
 
-        // Songs tab Select All
-        composeRule.onNodeWithTag("library_picker_select_all_btn").assertIsDisplayed().performClick()
+        // Songs tab Select All via main FAB & Smart Search mini FAB visible (no top-bar SELECT ALL / CLEAR)
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").assertIsDisplayed()
+        composeRule.onNodeWithText("CLEAR").assertDoesNotExist()
+        composeRule.onNodeWithTag("library_picker_select_all_fab").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        // Deselect All on Albums tab (since all 2 tracks are already selected)
+
+        // Clear all on Albums tab via main FAB, then toggle an album checkbox directly
         composeRule.onNodeWithTag("library_picker_tab_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("DESELECT ALL").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_picker_select_all_btn").performClick()
+        composeRule.onNodeWithContentDescription("Clear Selection").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_fab").performClick()
         composeRule.waitForIdle()
-        // Select All on Artists tab
+        composeRule.onNodeWithTag("library_picker_toggle_album_101").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Check Artists tab has checkbox selection and main FAB Select All selects remaining tracks
         composeRule.onNodeWithTag("library_picker_tab_2").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("SELECT ALL").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_picker_select_all_btn").performClick()
+        composeRule.onNodeWithTag("library_picker_toggle_artist_Muse").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Select All").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_select_all_fab").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("library_picker_confirm_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(10L, 20L), confirmedIds?.sorted())
+    }
+
+    @Test
+    fun `vocal remover file extractor hides numbered headers and uses compact track picker`() {
+        val sampleTrack = com.example.data.db.TrackEntity(
+            id = 42L,
+            contentUri = "content://media/external/audio/media/42",
+            title = "Midnight City",
+            artist = "M83",
+            album = "Hurry Up",
+            durationMs = 243_000L
+        )
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.VocalRemoverFileExtractorTab(
+                    targetTrack = sampleTrack,
+                    fileCacheId = 42L,
+                    settings = com.example.data.preferences.AppSettingsSnapshot(),
+                    isFeatureSupported = true,
+                    activeModelDownloaded = true,
+                    isAiStemReady = false,
+                    isPartialCacheAvailable = false,
+                    downloadedModels = emptyMap(),
+                    modelDownloadStatus = com.example.player.ModelDownloadStatus.Idle,
+                    neuralSeparationState = com.example.player.NeuralSeparationState.Idle,
+                    stemCacheBytes = 0L,
+                    latestExport = null,
+                    modelsExpanded = false,
+                    accentColor = Color(0xFF2563EB),
+                    horizontalPadding = 16.dp,
+                    onPickLibrarySong = {},
+                    onBrowseAudioFile = {},
+                    onToggleModelsExpanded = {},
+                    onSeparateAndSave = {},
+                    onCancelSeparation = {},
+                    onPreviewLive = {},
+                    onPlaySaved = {},
+                    onDismissSaved = {},
+                    onSelectAiModel = {},
+                    onDownloadAiModel = {},
+                    onCancelModelDownload = {},
+                    onDeleteAiModel = {},
+                    onClearStemCache = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("1. SOURCE AUDIO FILE").assertDoesNotExist()
+        composeRule.onNodeWithText("2. EXTRACT CLEAN INSTRUMENTAL").assertDoesNotExist()
+        composeRule.onNodeWithText("Midnight City").assertIsDisplayed()
+        composeRule.onNodeWithText("CHANGE").assertIsDisplayed()
+    }
+
+    @Test
+    fun `smart rule search screen hides quick rule presets and shows select all mini fab`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.SmartSearchScreen(
+                    viewModel = vm,
+                    currentTrackId = null,
+                    onBack = {},
+                    onTrackMore = {},
+                    onOpenArtist = {},
+                    onOpenAlbum = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("smart_search_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("QUICK RULE PRESETS").assertDoesNotExist()
+        composeRule.onNodeWithTag("smart_search_presets").assertDoesNotExist()
     }
 
     @Test

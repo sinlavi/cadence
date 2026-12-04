@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,12 +66,6 @@ import com.example.ui.components.ArtworkKind
 import com.example.core.model.GeneratedSmartMix
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
-import com.example.core.model.SmartCombinator
-import com.example.core.model.SmartCondition
-import com.example.core.model.SmartField
-import com.example.core.model.SmartOperator
-import com.example.core.model.SmartPlaylistDefinition
-import com.example.core.model.SmartRuleGroup
 import com.example.core.model.SmartSortSpec
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
@@ -99,7 +91,6 @@ import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
-import java.util.UUID
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -335,7 +326,6 @@ fun AllMixesScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartSearchScreen(
     viewModel: MainViewModel,
@@ -427,7 +417,8 @@ fun SmartSearchScreen(
                 onAddToPlaylist = {
                     onAddToPlaylist(selectedIds.toList())
                     selectedIds = emptySet()
-                }
+                },
+                showSelectAll = false
             )
         } else {
             CadenceAdaptiveTopBar(
@@ -473,87 +464,13 @@ fun SmartSearchScreen(
         }
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
+        val showSmartSearchSelectAllFab = results.isNotEmpty() || selectedIds.isNotEmpty()
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = resultsListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
+                contentPadding = PaddingValues(bottom = if (showSmartSearchSelectAllFab) 80.dp else CadenceSpacing.xxl)
             ) {
-                item(key = "smart_search_presets", contentType = "presets") {
-                    Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                        ) {
-                            Text(
-                                text = "QUICK RULE PRESETS",
-                                style = MaterialTheme.typography.overline,
-                                color = MaterialTheme.colors.primary
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                val applyPreset: (SmartField, SmartOperator, String, SortField) -> Unit =
-                                    { f, op, value, sf ->
-                                        viewModel.updateSmartSearchDefinition(
-                                            SmartPlaylistDefinition(
-                                                rootGroup = SmartRuleGroup(
-                                                    id = UUID.randomUUID().toString(),
-                                                    combinator = SmartCombinator.ALL,
-                                                    conditions = listOf(
-                                                        SmartCondition(
-                                                            id = UUID.randomUUID().toString(),
-                                                            field = f,
-                                                            operator = op,
-                                                            value = value
-                                                        )
-                                                    )
-                                                ),
-                                                sorts = listOf(SmartSortSpec(sf, SortDirection.DESC)),
-                                                maxResults = 300
-                                            )
-                                        )
-                                    }
-                                CadenceFilterChip(
-                                    selected = def.rootGroup.conditions.firstOrNull()?.field == SmartField.FAVORITE,
-                                    onClick = {
-                                        applyPreset(SmartField.FAVORITE, SmartOperator.IS_TRUE, "", SortField.PLAY_COUNT)
-                                    },
-                                    label = "Favorites"
-                                )
-                                CadenceFilterChip(
-                                    selected = def.rootGroup.conditions.firstOrNull()?.field == SmartField.PLAY_COUNT &&
-                                        def.rootGroup.conditions.firstOrNull()?.value == "5",
-                                    onClick = {
-                                        applyPreset(SmartField.PLAY_COUNT, SmartOperator.GREATER_THAN, "5", SortField.PLAY_COUNT)
-                                    },
-                                    label = "Most Played"
-                                )
-                                CadenceFilterChip(
-                                    selected = def.rootGroup.conditions.firstOrNull()?.field == SmartField.PLAY_COUNT &&
-                                        def.rootGroup.conditions.firstOrNull()?.value == "0",
-                                    onClick = {
-                                        applyPreset(SmartField.PLAY_COUNT, SmartOperator.EQUALS, "0", SortField.DATE_ADDED)
-                                    },
-                                    label = "Unplayed"
-                                )
-                                CadenceFilterChip(
-                                    selected = def.rootGroup.conditions.firstOrNull()?.field == SmartField.BITRATE,
-                                    onClick = {
-                                        applyPreset(SmartField.BITRATE, SmartOperator.GREATER_THAN, "255", SortField.BITRATE)
-                                    },
-                                    label = "High Quality"
-                                )
-                            }
-                        }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                }
-
                 item(key = "smart_search_rules", contentType = "rules") {
                     RuleGroupEditorCard(
                         group = def.rootGroup,
@@ -693,6 +610,24 @@ fun SmartSearchScreen(
                     results.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                 }
             )
+
+            if (showSmartSearchSelectAllFab) {
+                val resultIds = results.map { it.id }
+                val allSelected = resultIds.isNotEmpty() && resultIds.all { it in selectedIds }
+                com.example.ui.components.SelectAllMiniFab(
+                    allSelected = allSelected,
+                    onToggleSelectAll = {
+                        selectedIds = when {
+                            resultIds.isEmpty() || allSelected -> emptySet()
+                            else -> resultIds.toSet()
+                        }
+                    },
+                    testTag = "smart_search_select_all_fab",
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                )
+            }
         }
     }
 }

@@ -118,6 +118,7 @@ import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SearchFilterEditableFab
+import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SortAndFilterDialog
 import com.example.ui.components.TrackArtwork
@@ -487,7 +488,8 @@ fun LibraryScreen(
                     val chosen = activeTrackList.filter { it.id in selectedTrackIds }
                     viewModel.shareTracks(chosen)
                     selectedTrackIds = emptySet()
-                }
+                },
+                showSelectAll = false
             )
         } else if (selectedCollectionKeys.isNotEmpty()) {
             CollectionBatchActionBar(
@@ -545,7 +547,8 @@ fun LibraryScreen(
                         if (tracks.isNotEmpty()) viewModel.shareTracks(tracks)
                         selectedCollectionKeys = emptySet()
                     }
-                }
+                },
+                showSelectAll = false
             )
         }
 
@@ -602,8 +605,53 @@ fun LibraryScreen(
             selectedTrackIds.isEmpty() &&
             selectedCollectionKeys.isEmpty()
         var playlistsTabFabVisible by remember { mutableStateOf(false) }
-        val listFabBottomPad = if (showLibrarySearchFab) 96.dp else CadenceSpacing.xl
-        val gridFabBottomPad = if (showLibrarySearchFab) 96.dp else hPad
+
+        val activeSelectableTrackIds = when {
+            selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
+            selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks.map { it.id }
+            else -> emptyList()
+        }
+        val activeSelectableCollectionKeys = when (selectedTab) {
+            LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }
+            LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }
+            LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }
+            LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }
+            LibraryTabKey.GENRES -> filteredGenres.map { it.genre }
+            LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }
+            LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }
+            else -> emptyList()
+        }
+        val isTrackSelectableTab = selectedTab == LibraryTabKey.SONGS ||
+            (selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null)
+        val isCollectionSelectableTab = selectedTab in setOf(
+            LibraryTabKey.ALBUMS,
+            LibraryTabKey.ARTISTS,
+            LibraryTabKey.ALBUM_ARTISTS,
+            LibraryTabKey.COMPOSERS,
+            LibraryTabKey.GENRES,
+            LibraryTabKey.YEARS,
+            LibraryTabKey.FOLDERS
+        )
+        val showLibrarySelectAllFab = when {
+            isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() || selectedTrackIds.isNotEmpty()
+            isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() || selectedCollectionKeys.isNotEmpty()
+            else -> false
+        }
+        val libraryAllSelected = when {
+            isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() &&
+                activeSelectableTrackIds.all { it in selectedTrackIds }
+            isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() &&
+                activeSelectableCollectionKeys.all { it in selectedCollectionKeys }
+            else -> false
+        }
+        val fabOverlayBottomPad = when {
+            showLibrarySearchFab && showLibrarySelectAllFab -> 144.dp
+            showLibrarySearchFab -> 96.dp
+            showLibrarySelectAllFab -> 80.dp
+            else -> 0.dp
+        }
+        val listFabBottomPad = if (fabOverlayBottomPad > 0.dp) fabOverlayBottomPad else CadenceSpacing.xl
+        val gridFabBottomPad = if (fabOverlayBottomPad > 0.dp) fabOverlayBottomPad else hPad
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         HorizontalPager(
@@ -1007,7 +1055,7 @@ fun LibraryScreen(
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
                     onOpenShortcut = onOpenShortcut,
                     onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
-                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
+                    extraBottomPad = fabOverlayBottomPad
                 )
 
                 LibraryTabKey.PLAYLISTS -> PlaylistsLibraryPane(
@@ -1142,7 +1190,7 @@ fun LibraryScreen(
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, true)) },
                     onOpenShortcut = onOpenShortcut,
                     onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
-                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
+                    extraBottomPad = fabOverlayBottomPad
                 )
 
                 LibraryTabKey.GENRES -> {
@@ -1254,7 +1302,7 @@ fun LibraryScreen(
                     onMore = { onCollectionMore(CollectionSheetTarget.Artist(it, false)) },
                     onOpenShortcut = onOpenShortcut,
                     onOpenScanSettings = if (noTracksIndexed && filterQuery.isBlank()) onOpenScanSettings else null,
-                    extraBottomPad = if (showLibrarySearchFab) 96.dp else 0.dp
+                    extraBottomPad = fabOverlayBottomPad
                 )
 
                 LibraryTabKey.YEARS -> {
@@ -1586,43 +1634,71 @@ fun LibraryScreen(
                 }
             }
         }
-        if (showLibrarySearchFab) {
+        if (showLibrarySearchFab || showLibrarySelectAllFab) {
             val stackAbovePlaylistsFab = selectedTab == LibraryTabKey.PLAYLISTS && playlistsTabFabVisible
-            SearchFilterEditableFab(
-                action = settings.searchSmartFabAction,
-                hasQuery = filterQuery.isNotBlank(),
-                onOpenSmartSearch = onOpenSmartSearch,
-                onShuffleAction = {
-                    val pool = when {
-                        selectedTab == LibraryTabKey.SONGS -> filteredSongs
-                        selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks
-                        normFilter.isNotBlank() -> viewModel.allTracks.value.filter {
-                            val hay = it.normalizedSearch.ifBlank {
-                                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
-                            }
-                            hay.contains(normFilter)
-                        }
-                        else -> viewModel.allTracks.value
-                    }
-                    viewModel.executePlayShuffleFabAction(
-                        action = PlayShuffleFabAction.SHUFFLE,
-                        tracks = pool,
-                        emptyMessage = "No tracks available to shuffle."
-                    )
-                },
-                onClearQuery = {
-                    if (filterQuery.isNotBlank()) filterQuery = "" else onOpenSmartSearch()
-                },
-                onChangeDefaultAction = { act ->
-                    viewModel.updateSearchFabAction(act)
-                },
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
                         end = 16.dp,
                         bottom = if (stackAbovePlaylistsFab) 84.dp else 16.dp
                     )
-            )
+            ) {
+                if (showLibrarySelectAllFab) {
+                    SelectAllMiniFab(
+                        allSelected = libraryAllSelected,
+                        onToggleSelectAll = {
+                            if (isTrackSelectableTab) {
+                                selectedTrackIds = when {
+                                    activeSelectableTrackIds.isEmpty() -> emptySet()
+                                    libraryAllSelected -> selectedTrackIds - activeSelectableTrackIds.toSet()
+                                    else -> selectedTrackIds + activeSelectableTrackIds
+                                }
+                            } else if (isCollectionSelectableTab) {
+                                selectedCollectionKeys = when {
+                                    activeSelectableCollectionKeys.isEmpty() -> emptySet()
+                                    libraryAllSelected -> selectedCollectionKeys - activeSelectableCollectionKeys.toSet()
+                                    else -> selectedCollectionKeys + activeSelectableCollectionKeys
+                                }
+                            }
+                        },
+                        testTag = "library_select_all_fab"
+                    )
+                }
+                if (showLibrarySearchFab) {
+                    SearchFilterEditableFab(
+                        action = settings.searchSmartFabAction,
+                        hasQuery = filterQuery.isNotBlank(),
+                        onOpenSmartSearch = onOpenSmartSearch,
+                        onShuffleAction = {
+                            val pool = when {
+                                selectedTab == LibraryTabKey.SONGS -> filteredSongs
+                                selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks
+                                normFilter.isNotBlank() -> viewModel.allTracks.value.filter {
+                                    val hay = it.normalizedSearch.ifBlank {
+                                        TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
+                                    }
+                                    hay.contains(normFilter)
+                                }
+                                else -> viewModel.allTracks.value
+                            }
+                            viewModel.executePlayShuffleFabAction(
+                                action = PlayShuffleFabAction.SHUFFLE,
+                                tracks = pool,
+                                emptyMessage = "No tracks available to shuffle."
+                            )
+                        },
+                        onClearQuery = {
+                            if (filterQuery.isNotBlank()) filterQuery = "" else onOpenSmartSearch()
+                        },
+                        onChangeDefaultAction = { act ->
+                            viewModel.updateSearchFabAction(act)
+                        }
+                    )
+                }
+            }
         }
         }
     }

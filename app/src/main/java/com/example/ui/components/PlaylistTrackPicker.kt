@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.Divider
 import androidx.compose.material.Icon
@@ -36,10 +38,8 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
@@ -63,6 +63,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.SearchFabAction
+import com.example.core.model.SmartCombinator
+import com.example.core.model.SmartCondition
+import com.example.core.model.SmartField
+import com.example.core.model.SmartOperator
+import com.example.core.model.SmartPlaylistDefinition
+import com.example.core.model.SmartRuleGroup
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.ArtistSummary
@@ -71,7 +77,9 @@ import com.example.data.db.GenreSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.TrackEntity
+import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.ui.icons.AppIcons
+import com.example.ui.screens.RuleGroupEditorCard
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -80,6 +88,7 @@ import com.example.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 enum class LibraryPickerTab(val label: String) {
     SONGS("Songs"),
@@ -161,6 +170,9 @@ fun CadenceLibraryPickerScreen(
         mutableIntStateOf(if (defaultCustomFilterActive && customFilterPredicate != null) 1 else 0) // 0=All, 1=Custom, 2=Selected
     }
     var activeDrill by remember(title) { mutableStateOf<LibraryPickerDrill?>(null) }
+    var showSmartSearchDialog by remember { mutableStateOf(false) }
+    var smartFilterDef by remember { mutableStateOf<SmartPlaylistDefinition?>(null) }
+    var smartFilterLabel by remember { mutableStateOf<String?>(null) }
 
     val loadedPlaylistTracks = remember(playlistTracksById) {
         mutableStateMapOf<Long, List<TrackEntity>>().apply {
@@ -201,9 +213,15 @@ fun CadenceLibraryPickerScreen(
         return hay.contains(q)
     }
 
+    val scopedTracks = remember(allTracks, smartFilterDef) {
+        val def = smartFilterDef ?: return@remember allTracks
+        SmartPlaylistEvaluator.evaluateInMemory(allTracks, def)
+    }
+    val scopedTrackIdSet = remember(scopedTracks) { scopedTracks.map { it.id }.toSet() }
+
     // Derived collections matching Library structure
-    val allAlbums = remember(allTracks) {
-        allTracks
+    val allAlbums = remember(scopedTracks) {
+        scopedTracks
             .groupBy { tr ->
                 tr.album.trim().lowercase() to tr.albumArtist.ifBlank { tr.artist }.trim().lowercase()
             }
@@ -224,8 +242,8 @@ fun CadenceLibraryPickerScreen(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.album })
     }
 
-    val allArtists = remember(allTracks) {
-        allTracks
+    val allArtists = remember(scopedTracks) {
+        scopedTracks
             .groupBy { it.artist.trim().ifBlank { "Unknown Artist" } }
             .map { (artistName, list) ->
                 ArtistSummary(
@@ -240,8 +258,8 @@ fun CadenceLibraryPickerScreen(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.artist })
     }
 
-    val allFolders = remember(allTracks) {
-        allTracks
+    val allFolders = remember(scopedTracks) {
+        scopedTracks
             .groupBy { it.folderPath.ifBlank { "/" } }
             .map { (path, list) ->
                 val repName = list.first().folderName.ifBlank { path.substringAfterLast('/').ifBlank { "Root" } }
@@ -255,8 +273,8 @@ fun CadenceLibraryPickerScreen(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.folderName })
     }
 
-    val allGenres = remember(allTracks) {
-        allTracks
+    val allGenres = remember(scopedTracks) {
+        scopedTracks
             .groupBy { it.genre.trim().ifBlank { "Unknown Genre" } }
             .map { (genreName, list) ->
                 GenreSummary(
@@ -268,19 +286,19 @@ fun CadenceLibraryPickerScreen(
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.genre })
     }
 
-    val customMatchedSongs = remember(allTracks, customFilterPredicate) {
-        if (customFilterPredicate == null) emptyList() else allTracks.filter(customFilterPredicate)
+    val customMatchedSongs = remember(scopedTracks, customFilterPredicate) {
+        if (customFilterPredicate == null) emptyList() else scopedTracks.filter(customFilterPredicate)
     }
 
     val selectedTracks = remember(tracksById, selectedTrackIds) {
         selectedTrackIds.mapNotNull { tracksById[it] }
     }
 
-    val filteredSongs = remember(allTracks, customMatchedSongs, selectedTracks, songFilterMode, normalizedQuery, customFilterPredicate) {
+    val filteredSongs = remember(scopedTracks, customMatchedSongs, selectedTracks, songFilterMode, normalizedQuery, customFilterPredicate) {
         val base = when {
             songFilterMode == 1 && customFilterPredicate != null -> customMatchedSongs
             songFilterMode == 2 && multiSelect -> selectedTracks
-            else -> allTracks
+            else -> scopedTracks
         }
         if (normalizedQuery.isBlank()) base else base.filter { matchesTrackQuery(it, normalizedQuery) }
     }
@@ -297,8 +315,16 @@ fun CadenceLibraryPickerScreen(
         }
     }
 
-    val filteredPlaylists = remember(playlists, normalizedQuery) {
-        if (normalizedQuery.isBlank()) playlists else playlists.filter { pl ->
+    val filteredPlaylists = remember(playlists, normalizedQuery, smartFilterDef, loadedPlaylistTracks, scopedTrackIdSet) {
+        val base = if (smartFilterDef == null) {
+            playlists
+        } else {
+            playlists.filter { pl ->
+                val cached = loadedPlaylistTracks[pl.id]
+                cached == null || cached.any { it.id in scopedTrackIdSet }
+            }
+        }
+        if (normalizedQuery.isBlank()) base else base.filter { pl ->
             TextNormalizer.normalizeForSearch("${pl.name} ${pl.description}").contains(normalizedQuery)
         }
     }
@@ -315,9 +341,10 @@ fun CadenceLibraryPickerScreen(
         }
     }
 
-    val drillFilteredTracks = remember(activeDrill, normalizedQuery) {
-        val tracks = activeDrill?.tracks.orEmpty()
-        if (normalizedQuery.isBlank()) tracks else tracks.filter { matchesTrackQuery(it, normalizedQuery) }
+    val drillFilteredTracks = remember(activeDrill, normalizedQuery, smartFilterDef, scopedTrackIdSet) {
+        val raw = activeDrill?.tracks.orEmpty()
+        val scoped = if (smartFilterDef == null) raw else raw.filter { it.id in scopedTrackIdSet }
+        if (normalizedQuery.isBlank()) scoped else scoped.filter { matchesTrackQuery(it, normalizedQuery) }
     }
 
     val tabCandidateIds by remember(
@@ -327,7 +354,9 @@ fun CadenceLibraryPickerScreen(
         filteredArtists,
         filteredPlaylists,
         filteredFolders,
-        filteredGenres
+        filteredGenres,
+        smartFilterDef,
+        scopedTrackIdSet
     ) {
         derivedStateOf {
             when (activeTab) {
@@ -335,7 +364,9 @@ fun CadenceLibraryPickerScreen(
                 LibraryPickerTab.ALBUMS -> filteredAlbums.flatMap { pair -> pair.second.map { it.id } }
                 LibraryPickerTab.ARTISTS -> filteredArtists.flatMap { pair -> pair.second.map { it.id } }
                 LibraryPickerTab.PLAYLISTS -> filteredPlaylists.flatMap { pl ->
-                    loadedPlaylistTracks[pl.id].orEmpty().map { it.id }
+                    val plTracks = loadedPlaylistTracks[pl.id].orEmpty()
+                    val matching = if (smartFilterDef == null) plTracks else plTracks.filter { it.id in scopedTrackIdSet }
+                    matching.map { it.id }
                 }
                 LibraryPickerTab.FOLDERS -> filteredFolders.flatMap { pair -> pair.second.map { it.id } }
                 LibraryPickerTab.GENRES -> filteredGenres.flatMap { pair -> pair.second.map { it.id } }
@@ -386,6 +417,25 @@ fun CadenceLibraryPickerScreen(
 
     val songsListState = rememberLazyListState()
     val drillListState = rememberLazyListState()
+
+    if (showSmartSearchDialog) {
+        PickerSmartSearchDialog(
+            allTracks = allTracks,
+            initialDef = smartFilterDef,
+            initialLabel = smartFilterLabel,
+            onApply = { def, label ->
+                smartFilterDef = def
+                smartFilterLabel = label
+                showSmartSearchDialog = false
+            },
+            onClear = {
+                smartFilterDef = null
+                smartFilterLabel = null
+                showSmartSearchDialog = false
+            },
+            onDismiss = { showSmartSearchDialog = false }
+        )
+    }
 
     Surface(
         color = MaterialTheme.colors.background,
@@ -450,14 +500,6 @@ fun CadenceLibraryPickerScreen(
                     }
                 },
                 actions = {
-                    if (multiSelect && selectedTrackIds.isNotEmpty() && activeDrill == null) {
-                        TextButton(
-                            onClick = { selectedTrackIds = emptyList() },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
-                        }
-                    }
                     if (!topActionLabel.isNullOrBlank() && activeDrill == null) {
                         TextButton(
                             onClick = {
@@ -535,17 +577,43 @@ fun CadenceLibraryPickerScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (multiSelect && drillFilteredTracks.isNotEmpty()) {
-                            val allDrillSelected = drillFilteredTracks.all { it.id in selectedIdSet }
-                            TextButton(
-                                onClick = { toggleCollectionSelection(drillFilteredTracks) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.testTag("library_picker_drill_select_all_btn")
-                            ) {
-                                SingleLineButtonLabel(
-                                    if (allDrillSelected) "DESELECT ALL" else "ADD ALL (${drillFilteredTracks.size})"
-                                )
-                            }
+                    }
+                }
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            }
+
+            if (smartFilterDef != null) {
+                Surface(color = ext.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CadenceSpacing.lg, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = ext.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Smart Search: ${smartFilterLabel ?: "Custom Rules"} (${scopedTracks.size} tracks)",
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                smartFilterDef = null
+                                smartFilterLabel = null
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("library_picker_clear_smart_filter_btn")
+                        ) {
+                            SingleLineButtonLabel("CLEAR FILTER", color = ext.onPrimaryContainer)
                         }
                     }
                 }
@@ -565,7 +633,7 @@ fun CadenceLibraryPickerScreen(
                         CadenceFilterChip(
                             selected = songFilterMode == 0,
                             onClick = { songFilterMode = 0 },
-                            label = "All (${allTracks.size})"
+                            label = "All (${scopedTracks.size})"
                         )
                         if (customFilterLabel != null && customFilterPredicate != null) {
                             CadenceFilterChip(
@@ -581,31 +649,11 @@ fun CadenceLibraryPickerScreen(
                                 onClick = { songFilterMode = 2 },
                                 label = "Selected (${selectedTrackIds.size})"
                             )
-                            if (filteredSongs.isNotEmpty()) {
-                                val shownIds = filteredSongs.map { it.id }
-                                val allShownSelected = shownIds.all { it in selectedIdSet }
-                                Spacer(Modifier.width(4.dp))
-                                TextButton(
-                                    onClick = {
-                                        selectedTrackIds = if (allShownSelected) {
-                                            val drop = shownIds.toSet()
-                                            selectedTrackIds.filterNot { it in drop }
-                                        } else {
-                                            (selectedTrackIds + shownIds).distinct()
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("library_picker_select_all_btn")
-                                ) {
-                                    SingleLineButtonLabel(if (allShownSelected) "DESELECT ALL" else "SELECT ALL")
-                                }
-                            }
                         }
                     }
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
             } else if (activeDrill == null && multiSelect && tabCandidateIds.isNotEmpty()) {
-                val allTabSelected = tabCandidateIds.all { it in selectedIdSet }
                 val selectedInTabCount = tabCandidateIds.count { it in selectedIdSet }
                 Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -626,26 +674,22 @@ fun CadenceLibraryPickerScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
-                            onClick = {
-                                selectedTrackIds = if (allTabSelected) {
-                                    val drop = tabCandidateIds.toSet()
-                                    selectedTrackIds.filterNot { it in drop }
-                                } else {
-                                    (selectedTrackIds + tabCandidateIds).distinct()
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.testTag("library_picker_select_all_btn")
-                        ) {
-                            SingleLineButtonLabel(if (allTabSelected) "DESELECT ALL" else "SELECT ALL")
-                        }
                     }
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
 
-            val bottomListPad = if (multiSelect) CadenceSpacing.lg else CadenceSpacing.xxl
+            val activeCandidateIds = if (activeDrill != null) {
+                drillFilteredTracks.map { it.id }
+            } else {
+                tabCandidateIds
+            }
+            val showPickerSelectAllFab = multiSelect &&
+                (activeCandidateIds.isNotEmpty() || selectedTrackIds.isNotEmpty())
+            val allActiveSelected = activeCandidateIds.isNotEmpty() &&
+                activeCandidateIds.all { it in selectedIdSet }
+            val isMainFabClearMode = allActiveSelected || (activeCandidateIds.isEmpty() && selectedTrackIds.isNotEmpty())
+            val bottomListPad = if (showPickerSelectAllFab) 136.dp else 80.dp
 
             Box(
                 modifier = Modifier
@@ -681,17 +725,7 @@ fun CadenceLibraryPickerScreen(
                                             onSelectSingle(track)
                                         }
                                     },
-                                    onMoreClick = {},
-                                    trailingExtraContent = if (!multiSelect) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                contentDescription = null,
-                                                tint = ext.subtleText,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    } else null
+                                    onMoreClick = {}
                                 )
                             }
                         }
@@ -771,42 +805,31 @@ fun CadenceLibraryPickerScreen(
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
                                     items(filteredAlbums, key = { (a, _) -> "lp_alb_${a.album}_${a.albumArtist}" }) { (album, tracks) ->
-                                        val allIn = multiSelect && tracks.isNotEmpty() && tracks.all { it.id in selectedIdSet }
+                                        val selectedInAlbum = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
+                                        val allIn = multiSelect && tracks.isNotEmpty() && selectedInAlbum == tracks.size
+                                        val albumMeta = when {
+                                            selectedInAlbum in 1 until tracks.size -> "$selectedInAlbum/${tracks.size} sel"
+                                            album.year > 0 -> album.year.toString()
+                                            else -> null
+                                        }
                                         CollectionListRow(
                                             title = album.album,
                                             subtitle = "${cleanUiTag(album.albumArtist)} • ${album.trackCount} tracks",
-                                            trailingMeta = if (album.year > 0) album.year.toString() else null,
+                                            trailingMeta = albumMeta,
                                             artworkUri = album.artworkUri,
                                             fallbackContentUri = album.fallbackContentUri,
                                             placeholderKind = ArtworkKind.ALBUM,
                                             isSelected = allIn,
+                                            selectionMode = multiSelect,
                                             showMoreButton = false,
+                                            onToggleSelection = { toggleCollectionSelection(tracks) },
+                                            checkboxTestTag = "library_picker_toggle_album_${album.albumId}",
                                             onClick = {
                                                 drillQuery = ""
                                                 activeDrill = LibraryPickerDrill.Album(album, tracks)
                                             },
-                                            trailingExtraContent = {
-                                                if (multiSelect) {
-                                                    IconButton(
-                                                        onClick = { toggleCollectionSelection(tracks) },
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .testTag("library_picker_toggle_album_${album.albumId}")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
-                                                            contentDescription = if (allIn) "Remove ${album.album}" else "Add all from ${album.album}",
-                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Open ${album.album}",
-                                                    tint = ext.subtleText,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            onLongClick = {
+                                                if (multiSelect) toggleCollectionSelection(tracks)
                                             }
                                         )
                                     }
@@ -831,35 +854,18 @@ fun CadenceLibraryPickerScreen(
                                         ArtistRowItem(
                                             artist = artist,
                                             isSelected = allIn,
+                                            selectionMode = multiSelect,
                                             showMoreButton = false,
+                                            onToggleSelection = { toggleCollectionSelection(tracks) },
+                                            checkboxTestTag = "library_picker_toggle_artist_${artist.artist}",
                                             onClick = {
                                                 drillQuery = ""
                                                 activeDrill = LibraryPickerDrill.Artist(artist, tracks)
                                             },
-                                            onMoreClick = {},
-                                            trailingExtraContent = {
-                                                if (multiSelect) {
-                                                    IconButton(
-                                                        onClick = { toggleCollectionSelection(tracks) },
-                                                        modifier = Modifier
-                                                            .minimumInteractiveComponentSize()
-                                                            .testTag("library_picker_toggle_artist_${artist.artist}")
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
-                                                            contentDescription = if (allIn) "Remove ${artist.artist}" else "Add all from ${artist.artist}",
-                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Open ${artist.artist}",
-                                                    tint = ext.subtleText,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
+                                            onLongClick = {
+                                                if (multiSelect) toggleCollectionSelection(tracks)
+                                            },
+                                            onMoreClick = {}
                                         )
                                     }
                                 }
@@ -879,11 +885,25 @@ fun CadenceLibraryPickerScreen(
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
                                     items(filteredPlaylists, key = { "lp_pl_${it.id}" }) { pl ->
-                                        val cachedTracks = loadedPlaylistTracks[pl.id].orEmpty()
-                                        val allIn = multiSelect && cachedTracks.isNotEmpty() && cachedTracks.all { it.id in selectedIdSet }
+                                        val cachedRaw = loadedPlaylistTracks[pl.id].orEmpty()
+                                        val cachedTracks = if (smartFilterDef == null) cachedRaw else cachedRaw.filter { it.id in scopedTrackIdSet }
+                                        val selectedInPl = if (multiSelect) cachedTracks.count { it.id in selectedIdSet } else 0
+                                        val allIn = multiSelect && cachedTracks.isNotEmpty() && selectedInPl == cachedTracks.size
+                                        fun togglePlaylistRowSelection() {
+                                            scope.launch {
+                                                val raw = loadedPlaylistTracks[pl.id]
+                                                    ?: onLoadPlaylistTracks?.let { loader ->
+                                                        withContext(Dispatchers.IO) { loader(pl.id) }.also { loadedPlaylistTracks[pl.id] = it }
+                                                    }
+                                                    ?: emptyList()
+                                                val scoped = if (smartFilterDef == null) raw else raw.filter { it.id in scopedTrackIdSet }
+                                                toggleCollectionSelection(scoped)
+                                            }
+                                        }
                                         CollectionListRow(
                                             title = pl.name,
                                             subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
+                                            trailingMeta = if (selectedInPl in 1 until cachedTracks.size) "$selectedInPl/${cachedTracks.size} sel" else null,
                                             customLeading = {
                                                 PlaylistCollageArtwork(
                                                     items = playlistCoverMap[pl.id].orEmpty(),
@@ -893,7 +913,10 @@ fun CadenceLibraryPickerScreen(
                                                 )
                                             },
                                             isSelected = allIn,
+                                            selectionMode = multiSelect,
                                             showMoreButton = false,
+                                            onToggleSelection = { togglePlaylistRowSelection() },
+                                            checkboxTestTag = "library_picker_toggle_playlist_${pl.id}",
                                             onClick = {
                                                 scope.launch {
                                                     val tracks = loadedPlaylistTracks[pl.id]
@@ -905,35 +928,8 @@ fun CadenceLibraryPickerScreen(
                                                     activeDrill = LibraryPickerDrill.Playlist(pl, tracks)
                                                 }
                                             },
-                                            trailingExtraContent = {
-                                                if (multiSelect) {
-                                                    IconButton(
-                                                        onClick = {
-                                                            scope.launch {
-                                                                val tracks = loadedPlaylistTracks[pl.id]
-                                                                    ?: onLoadPlaylistTracks?.let { loader ->
-                                                                        withContext(Dispatchers.IO) { loader(pl.id) }.also { loadedPlaylistTracks[pl.id] = it }
-                                                                    }
-                                                                    ?: emptyList()
-                                                                toggleCollectionSelection(tracks)
-                                                            }
-                                                        },
-                                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
-                                                            contentDescription = if (allIn) "Remove ${pl.name}" else "Add all from ${pl.name}",
-                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Open ${pl.name}",
-                                                    tint = ext.subtleText,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            onLongClick = {
+                                                if (multiSelect) togglePlaylistRowSelection()
                                             }
                                         )
                                     }
@@ -954,38 +950,24 @@ fun CadenceLibraryPickerScreen(
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
                                     items(filteredFolders, key = { (f, _) -> "lp_fld_${f.folderPath}" }) { (folder, tracks) ->
-                                        val allIn = multiSelect && tracks.isNotEmpty() && tracks.all { it.id in selectedIdSet }
+                                        val selectedInFolder = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
+                                        val allIn = multiSelect && tracks.isNotEmpty() && selectedInFolder == tracks.size
                                         CollectionListRow(
                                             title = folder.folderName,
                                             subtitle = folder.folderPath,
-                                            trailingMeta = "${folder.trackCount} tracks",
+                                            trailingMeta = if (selectedInFolder in 1 until tracks.size) "$selectedInFolder/${tracks.size} sel" else "${folder.trackCount} tracks",
                                             leadingIcon = AppIcons.Folder,
                                             isSelected = allIn,
+                                            selectionMode = multiSelect,
                                             showMoreButton = false,
+                                            onToggleSelection = { toggleCollectionSelection(tracks) },
+                                            checkboxTestTag = "library_picker_toggle_folder_${folder.folderName}",
                                             onClick = {
                                                 drillQuery = ""
                                                 activeDrill = LibraryPickerDrill.Folder(folder, tracks)
                                             },
-                                            trailingExtraContent = {
-                                                if (multiSelect) {
-                                                    IconButton(
-                                                        onClick = { toggleCollectionSelection(tracks) },
-                                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
-                                                            contentDescription = if (allIn) "Remove ${folder.folderName}" else "Add all from ${folder.folderName}",
-                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Open ${folder.folderName}",
-                                                    tint = ext.subtleText,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            onLongClick = {
+                                                if (multiSelect) toggleCollectionSelection(tracks)
                                             }
                                         )
                                     }
@@ -1006,44 +988,60 @@ fun CadenceLibraryPickerScreen(
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
                                     items(filteredGenres, key = { (g, _) -> "lp_gen_${g.genre}" }) { (genre, tracks) ->
-                                        val allIn = multiSelect && tracks.isNotEmpty() && tracks.all { it.id in selectedIdSet }
+                                        val selectedInGenre = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
+                                        val allIn = multiSelect && tracks.isNotEmpty() && selectedInGenre == tracks.size
                                         CollectionListRow(
                                             title = genre.genre,
                                             subtitle = "${genre.trackCount} tracks",
-                                            trailingMeta = TextNormalizer.formatDuration(genre.totalDurationMs),
+                                            trailingMeta = if (selectedInGenre in 1 until tracks.size) "$selectedInGenre/${tracks.size} sel" else TextNormalizer.formatDuration(genre.totalDurationMs),
                                             leadingIcon = AppIcons.Category,
                                             isSelected = allIn,
+                                            selectionMode = multiSelect,
                                             showMoreButton = false,
+                                            onToggleSelection = { toggleCollectionSelection(tracks) },
+                                            checkboxTestTag = "library_picker_toggle_genre_${genre.genre}",
                                             onClick = {
                                                 drillQuery = ""
                                                 activeDrill = LibraryPickerDrill.Genre(genre, tracks)
                                             },
-                                            trailingExtraContent = {
-                                                if (multiSelect) {
-                                                    IconButton(
-                                                        onClick = { toggleCollectionSelection(tracks) },
-                                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (allIn) Icons.Default.CheckCircle else Icons.Default.Add,
-                                                            contentDescription = if (allIn) "Remove ${genre.genre}" else "Add all from ${genre.genre}",
-                                                            tint = if (allIn) MaterialTheme.colors.primary else ext.subtleText,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                    contentDescription = "Open ${genre.genre}",
-                                                    tint = ext.subtleText,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            onLongClick = {
+                                                if (multiSelect) toggleCollectionSelection(tracks)
                                             }
                                         )
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp)
+                ) {
+                    SmartSearchMiniFab(
+                        isActive = smartFilterDef != null,
+                        onClick = { showSmartSearchDialog = true },
+                        testTag = "library_picker_smart_search_fab"
+                    )
+                    if (showPickerSelectAllFab) {
+                        SelectAllMainFab(
+                            isClearMode = isMainFabClearMode,
+                            onToggleSelectAllOrClear = {
+                                selectedTrackIds = when {
+                                    activeCandidateIds.isEmpty() -> emptyList()
+                                    allActiveSelected -> {
+                                        val drop = activeCandidateIds.toSet()
+                                        selectedTrackIds.filterNot { it in drop }
+                                    }
+                                    else -> (selectedTrackIds + activeCandidateIds).distinct()
+                                }
+                            },
+                            testTag = "library_picker_select_all_fab"
+                        )
                     }
                 }
             }
@@ -1140,3 +1138,89 @@ fun PlaylistTrackPickerScreen(
         modifier = modifier
     )
 }
+
+@Composable
+private fun PickerSmartSearchDialog(
+    allTracks: List<TrackEntity>,
+    initialDef: SmartPlaylistDefinition?,
+    initialLabel: String?,
+    onApply: (SmartPlaylistDefinition, String?) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val defaultDef = remember {
+        SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = UUID.randomUUID().toString(),
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(
+                        id = UUID.randomUUID().toString(),
+                        field = SmartField.FAVORITE,
+                        operator = SmartOperator.IS_TRUE,
+                        value = ""
+                    )
+                )
+            ),
+            maxResults = 1000
+        )
+    }
+    var draftDef by remember(initialDef) { mutableStateOf(initialDef ?: defaultDef) }
+    var draftLabel by remember(initialLabel) { mutableStateOf(initialLabel) }
+    val previewCount = remember(draftDef, allTracks) {
+        SmartPlaylistEvaluator.evaluateInMemory(allTracks, draftDef).size
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text("Smart Search Filter", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+            ) {
+                RuleGroupEditorCard(
+                    group = draftDef.rootGroup,
+                    depth = 0,
+                    onChange = { updatedGroup ->
+                        draftLabel = null
+                        draftDef = draftDef.copy(rootGroup = updatedGroup)
+                    },
+                    onRemoveGroup = null
+                )
+                Text(
+                    text = "Matches $previewCount of ${allTracks.size} tracks",
+                    style = MaterialTheme.typography.caption.tabular(),
+                    color = MaterialTheme.colors.primary
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
+                if (initialDef != null) {
+                    TextButton(
+                        onClick = onClear,
+                        modifier = Modifier.testTag("picker_smart_clear_btn")
+                    ) {
+                        SingleLineButtonLabel("CLEAR")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    SingleLineButtonLabel("CANCEL")
+                }
+                Button(
+                    onClick = { onApply(draftDef, draftLabel ?: "Custom Rules") },
+                    modifier = Modifier.testTag("picker_smart_apply_btn")
+                ) {
+                    SingleLineButtonLabel("APPLY ($previewCount)")
+                }
+            }
+        }
+    )
+}
+

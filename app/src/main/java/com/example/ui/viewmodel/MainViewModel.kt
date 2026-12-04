@@ -115,6 +115,8 @@ import com.example.data.db.YearSummary
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.preferences.ScreenSortPreference
 import com.example.data.smart.SmartPlaylistEvaluator
+import com.example.data.update.GitHubReleaseInfo
+import com.example.data.update.GitHubUpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -352,6 +354,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingPlaylistTrackPicker = MutableStateFlow<PostCreatePlaylistTrackPickerState?>(null)
     val pendingPlaylistTrackPicker: StateFlow<PostCreatePlaylistTrackPickerState?> = _pendingPlaylistTrackPicker.asStateFlow()
+
+    val githubUpdateState: StateFlow<GitHubUpdateState> by lazy(LazyThreadSafetyMode.NONE) {
+        container.githubUpdateManager.state
+    }
+    private val _showAppUpdateDialog = MutableStateFlow(false)
+    val showAppUpdateDialog: StateFlow<Boolean> = _showAppUpdateDialog.asStateFlow()
+    private val _dismissedUpdateTag = MutableStateFlow<String?>(null)
+    val dismissedUpdateTag: StateFlow<String?> = _dismissedUpdateTag.asStateFlow()
+    private var githubUpdateJob: Job? = null
+    private var autoUpdateCheckStarted = false
 
     private fun <T> Flow<T>.debounceAfterFirst(waitMs: Long): Flow<T> = flow {
         var emittedFirst = false
@@ -5016,6 +5028,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.playerConnection.notifyServiceSettingsChanged()
             showMessage("All settings reset to defaults.")
         }
+    }
+
+    fun openAppUpdateDialog(triggerCheckIfIdle: Boolean = true) {
+        _showAppUpdateDialog.value = true
+        if (triggerCheckIfIdle && githubUpdateState.value is GitHubUpdateState.Idle) {
+            checkForGitHubUpdates(userInitiated = true)
+        }
+    }
+
+    fun dismissAppUpdateDialog() {
+        _showAppUpdateDialog.value = false
+        val current = githubUpdateState.value
+        if (current is GitHubUpdateState.UpdateAvailable) {
+            _dismissedUpdateTag.value = current.release.tagName
+        } else if (current is GitHubUpdateState.ReadyToInstall) {
+            _dismissedUpdateTag.value = current.release.tagName
+        } else if (current is GitHubUpdateState.PermissionRequired) {
+            _dismissedUpdateTag.value = current.release.tagName
+        }
+    }
+
+    fun checkForGitHubUpdates(userInitiated: Boolean = true) {
+        if (!userInitiated) {
+            if (autoUpdateCheckStarted) return
+            autoUpdateCheckStarted = true
+            val cur = settings.value
+            if (!cur.autoCheckGitHubUpdates || !cur.networkLookupsEnabled || cur.developerDemoModeEnabled) {
+                return
+            }
+        }
+        val activeState = githubUpdateState.value
+        if (activeState is GitHubUpdateState.Downloading || activeState is GitHubUpdateState.Checking) {
+            return
+        }
+        githubUpdateJob?.cancel()
+        githubUpdateJob = viewModelScope.launch {
+            val next = container.githubUpdateManager.checkForUpdates()
+            if (userInitiated) {
+                when (next) {
+                    is GitHubUpdateState.UpToDate -> showMessage("Cadence v${next.currentVersion} is up to date.")
+                    is GitHubUpdateState.UpdateAvailable -> showMessage("Update available: ${next.release.tagName}")
+                    is GitHubUpdateState.Error -> showMessage(next.message)
+                    else -> Unit
+                }
+            } else if (next is GitHubUpdateState.UpdateAvailable && _dismissedUpdateTag.value != next.release.tagName) {
+                _showAppUpdateDialog.value = true
+            }
+        }
+    }
+
+    fun downloadGitHubUpdate(release: GitHubReleaseInfo) {
+        if (githubUpdateState.value is GitHubUpdateState.Downloading) return
+        githubUpdateJob?.cancel()
+        githubUpdateJob = viewModelScope.launch {
+            val next = container.githubUpdateManager.downloadUpdate(release)
+            when (next) {
+                is GitHubUpdateState.ReadyToInstall -> {
+                    showMessage("Update ${next.release.tagName} downloaded and ready to install.")
+                }
+                is GitHubUpdateState.PermissionRequired -> {
+                    showMessage("Allow 'Install unknown apps' to finish updating.")
+                }
+                is GitHubUpdateState.Error -> {
+                    showMessage(next.message)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    fun cancelGitHubUpdateDownload() {
+        val current = githubUpdateState.value
+        githubUpdateJob?.cancel()
+        githubUpdateJob = null
+        if (current is GitHubUpdateState.Downloading) {
+            container.githubUpdateManager.cancelDownload(current.release)
+            showMessage("Update download cancelled.")
+        }
+    }
+
+    fun refreshGitHubInstallPermission() {
+        container.githubUpdateManager.refreshInstallPermissionState()
     }
 }
 

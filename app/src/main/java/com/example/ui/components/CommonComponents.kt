@@ -815,6 +815,8 @@ fun ArtistRowItem(
     showMoreButton: Boolean = true,
     horizontalPadding: Dp = CadenceSpacing.lg,
     backgroundColor: Color? = null,
+    onToggleSelection: (() -> Unit)? = null,
+    checkboxTestTag: String? = null,
     trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -886,8 +888,10 @@ fun ArtistRowItem(
         if (selectionMode) {
             Checkbox(
                 checked = isSelected,
-                onCheckedChange = { onClick() },
-                modifier = Modifier.padding(end = CadenceSpacing.xs)
+                onCheckedChange = { (onToggleSelection ?: onClick)() },
+                modifier = Modifier
+                    .padding(end = CadenceSpacing.xs)
+                    .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
             )
         }
         Box(
@@ -1066,6 +1070,8 @@ fun CollectionListRow(
     onSwipePlayNext: (() -> Unit)? = null,
     onSwipeAddToQueue: (() -> Unit)? = null,
     showMoreButton: Boolean = true,
+    onToggleSelection: (() -> Unit)? = null,
+    checkboxTestTag: String? = null,
     trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1140,8 +1146,10 @@ fun CollectionListRow(
         if (selectionMode) {
             Checkbox(
                 checked = isSelected,
-                onCheckedChange = { onClick() },
-                modifier = Modifier.padding(end = CadenceSpacing.xs)
+                onCheckedChange = { (onToggleSelection ?: onClick)() },
+                modifier = Modifier
+                    .padding(end = CadenceSpacing.xs)
+                    .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
             )
         }
         when {
@@ -1245,7 +1253,8 @@ fun CollectionBatchActionBar(
     onShare: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    showSelectAll: Boolean = true
 ) {
     val ext = LocalCadenceTheme.current
     var overflowOpen by remember { mutableStateOf(false) }
@@ -1271,8 +1280,10 @@ fun CollectionBatchActionBar(
                 color = ext.onPrimaryContainer,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = onSelectAll, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(AppIcons.SelectAll, contentDescription = "Select All", tint = ext.onPrimaryContainer)
+            if (showSelectAll) {
+                IconButton(onClick = onSelectAll, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Icon(AppIcons.SelectAll, contentDescription = "Select All", tint = ext.onPrimaryContainer)
+                }
             }
             IconButton(onClick = onAddToQueue, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(AppIcons.QueueMusic, contentDescription = "Add to Queue", tint = ext.onPrimaryContainer)
