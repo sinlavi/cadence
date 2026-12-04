@@ -119,12 +119,7 @@ import com.example.data.db.ArtistSummary
 import com.example.data.db.FolderSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
-import com.example.data.db.PodcastEntity
-import com.example.data.db.PodcastEpisodeEntity
-import com.example.data.db.RadioStationEntity
-import com.example.data.db.StreamHistoryEntity
 import com.example.data.db.TrackEntity
-import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -207,9 +202,7 @@ fun HomeScreen(
     onTrackMore: (TrackEntity) -> Unit,
     onAlbumMore: (AlbumSummary) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
-    onCollectionMore: (CollectionSheetTarget) -> Unit,
-    onOpenPodcastDetail: (String) -> Unit = {},
-    onOpenStream: () -> Unit = {}
+    onCollectionMore: (CollectionSheetTarget) -> Unit
 ) {
     val shelves by viewModel.homeShelves.collectAsStateWithLifecycle()
     val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
@@ -242,24 +235,6 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
-    val homeFollowedPodcasts by viewModel.streamController.subscribedPodcasts.collectAsStateWithLifecycle()
-    val homeRecentEpisodes by viewModel.streamController.recentEpisodes.collectAsStateWithLifecycle()
-    val homeRadioStations by viewModel.streamController.savedRadioStations.collectAsStateWithLifecycle()
-    val homeLikedEpisodes by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
-    val homeDownloadedEpisodes by viewModel.streamController.downloadedEpisodes.collectAsStateWithLifecycle()
-    val homeDownloadedStreams by viewModel.streamController.downloadedStreams.collectAsStateWithLifecycle()
-    val homeDownloadProgress by viewModel.streamController.downloadProgress.collectAsStateWithLifecycle()
-    val homePolicyStatus by viewModel.streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
-    val homeClipboard = LocalClipboardManager.current
-    val homePodcastTitleByFeed = remember(homeFollowedPodcasts) {
-        homeFollowedPodcasts.associate { it.feedUrl to it.title }
-    }
-    val homeUnplayedByFeed = remember(homeRecentEpisodes) {
-        homeRecentEpisodes.filter { !it.isPlayed }.groupingBy { it.feedUrl }.eachCount()
-    }
-    val homeFavoriteRadios = remember(homeRadioStations) {
-        homeRadioStations.filter { it.isFavorite }
-    }
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -272,26 +247,16 @@ fun HomeScreen(
     var showLibraryTabEditor by remember { mutableStateOf(false) }
     var showHomeCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showHomeSmartPlaylistDialog by remember { mutableStateOf(false) }
-    var homeContextPodcast by remember { mutableStateOf<PodcastEntity?>(null) }
-    var homePodcastSettingsTarget by remember { mutableStateOf<PodcastEntity?>(null) }
 
     if (showHomeCreatePlaylistDialog) {
-        val queue by viewModel.queueItems.collectAsStateWithLifecycle()
-        val queueTracks = remember(queue, allTracks) {
-            val byId = allTracks.associateBy { it.id }
-            queue.mapNotNull { byId[it.trackId] }
-        }
         CreatePlaylistDialog(
-            allTracks = allTracks,
-            queueTracks = queueTracks,
             existingPlaylistNames = playlists.map { it.name }.toSet(),
             nameInputTestTag = "home_new_playlist_name_input",
             confirmButtonTestTag = "home_confirm_create_playlist_btn",
-            onCreate = { name, desc, initialTrackIds ->
+            onCreate = { name, desc ->
                 viewModel.createPlaylist(
                     name = name,
                     description = desc,
-                    initialTrackIds = initialTrackIds,
                     openTrackPickerAfter = true
                 )
                 showHomeCreatePlaylistDialog = false
@@ -1023,7 +988,7 @@ fun HomeScreen(
                             }
                             IconButton(
                                 onClick = { onTrackMore(spotlightTrack) },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.minimumInteractiveComponentSize()
                             ) {
                                 Icon(Icons.Default.MoreVert, contentDescription = "Track actions", tint = ext.subtleText, modifier = Modifier.size(18.dp))
                             }
@@ -1520,179 +1485,6 @@ fun HomeScreen(
                     }
                 }
 
-                if (settings.homeShowStreamShelves && layoutMode != HomeLayoutMode.MINIMAL) {
-                    if (homeFollowedPodcasts.isNotEmpty()) {
-                        item(key = "home_followed_podcasts") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = CadenceSpacing.md)
-                                    .testTag("home_followed_podcasts_shelf")
-                            ) {
-                                CadenceSectionHeader(
-                                    title = "Followed Podcasts (${homeFollowedPodcasts.size})",
-                                    hPad = hPad,
-                                    actionText = "Stream Hub",
-                                    onAction = onOpenStream
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = hPad),
-                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                                ) {
-                                    items(homeFollowedPodcasts, key = { "hf_pod_${it.feedUrl}" }) { pod ->
-                                        val unread = homeUnplayedByFeed[pod.feedUrl] ?: 0
-                                        val cardWidth = if (isCompact) 128.dp else 142.dp
-                                        CadenceCollectionCard(
-                                            title = pod.title,
-                                            subtitle = pod.author.ifBlank { pod.category.ifBlank { "Podcast" } },
-                                            artworkUri = pod.artworkUrl,
-                                            placeholderKind = ArtworkKind.ALBUM,
-                                            badgeText = if (unread > 0) "$unread new" else "Following",
-                                            isHighlighted = pod.isSubscribed,
-                                            onClick = { onOpenPodcastDetail(pod.feedUrl) },
-                                            onLongClick = { homeContextPodcast = pod },
-                                            onMoreClick = { homeContextPodcast = pod },
-                                            modifier = Modifier.width(cardWidth)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (homeFavoriteRadios.isNotEmpty()) {
-                        item(key = "home_favorite_radios") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = CadenceSpacing.md)
-                                    .testTag("home_favorite_radios_shelf")
-                            ) {
-                                CadenceSectionHeader(
-                                    title = "Favorite Radio Stations (${homeFavoriteRadios.size})",
-                                    hPad = hPad,
-                                    actionText = "Radio",
-                                    onAction = onOpenStream
-                                )
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = hPad),
-                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                                ) {
-                                    items(homeFavoriteRadios, key = { "hf_rad_${it.stationKey}" }) { station ->
-                                        val tid = StreamRepository.transientTrackIdForKey(station.stationKey)
-                                        val cardWidth = if (isCompact) 128.dp else 142.dp
-                                        RadioStationRow(
-                                            station = station,
-                                            isPlayingCurrent = playback.currentTrack?.id == tid,
-                                            isFavorite = station.isFavorite,
-                                            onPlay = { viewModel.streamController.playRadioStation(station) },
-                                            onToggleFavorite = { viewModel.streamController.toggleRadioFavorite(station) },
-                                            cardMode = true,
-                                            onMoreClick = { onTrackMore(StreamRepository.radioToTransientTrack(station)) },
-                                            modifier = Modifier.width(cardWidth)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (homeLikedEpisodes.isNotEmpty()) {
-                        item(key = "home_liked_episodes") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = CadenceSpacing.md)
-                                    .testTag("home_liked_episodes_shelf")
-                            ) {
-                                CadenceSectionHeader(
-                                    title = "Liked Podcast Episodes (${homeLikedEpisodes.size})",
-                                    hPad = hPad,
-                                    actionText = "Stream Hub",
-                                    onAction = onOpenStream
-                                )
-                                homeLikedEpisodes.take(6).forEach { ep ->
-                                    val showTitle = homePodcastTitleByFeed[ep.feedUrl].orEmpty()
-                                    val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
-                                    PodcastEpisodeRow(
-                                        episode = ep,
-                                        podcastTitle = showTitle,
-                                        isPlayingCurrent = playback.currentTrack?.id == tid,
-                                        downloadProgress = homeDownloadProgress[ep.episodeKey],
-                                        onPlay = { viewModel.streamController.playEpisode(ep, null, homeLikedEpisodes) },
-                                        onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
-                                        onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
-                                        onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
-                                        onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
-                                        onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
-                                        onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
-                                        onShowNotes = { onOpenPodcastDetail(ep.feedUrl) },
-                                        onMoreClick = {
-                                            onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle))
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (homeDownloadedEpisodes.isNotEmpty() || homeDownloadedStreams.isNotEmpty()) {
-                        item(key = "home_offline_streams") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = CadenceSpacing.md)
-                                    .testTag("home_offline_streams_shelf")
-                            ) {
-                                CadenceSectionHeader(
-                                    title = "Offline Podcasts & Streams (${homeDownloadedEpisodes.size + homeDownloadedStreams.size})",
-                                    hPad = hPad,
-                                    actionText = "Offline",
-                                    onAction = onOpenStream
-                                )
-                                homeDownloadedEpisodes.take(5).forEach { ep ->
-                                    val showTitle = homePodcastTitleByFeed[ep.feedUrl].orEmpty()
-                                    val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
-                                    PodcastEpisodeRow(
-                                        episode = ep,
-                                        podcastTitle = showTitle,
-                                        isPlayingCurrent = playback.currentTrack?.id == tid,
-                                        downloadProgress = homeDownloadProgress[ep.episodeKey],
-                                        onPlay = { viewModel.streamController.playEpisode(ep, null, homeDownloadedEpisodes) },
-                                        onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
-                                        onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
-                                        onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
-                                        onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
-                                        onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
-                                        onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
-                                        onShowNotes = { onOpenPodcastDetail(ep.feedUrl) },
-                                        onMoreClick = {
-                                            onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle))
-                                        }
-                                    )
-                                }
-                                homeDownloadedStreams.take(4).forEach { item ->
-                                    val tid = StreamRepository.transientTrackIdForKey(item.streamUrl)
-                                    StreamHistoryRow(
-                                        item = item,
-                                        isPlayingCurrent = playback.currentTrack?.id == tid,
-                                        downloadProgress = homeDownloadProgress[item.streamUrl],
-                                        onPlay = { viewModel.streamController.playStreamHistoryItem(item) },
-                                        onDownload = { viewModel.streamController.downloadStreamUrl(item.streamUrl, item.title) },
-                                        onCancelDownload = { viewModel.streamController.cancelDownload(item.streamUrl) },
-                                        onDeleteDownload = { viewModel.streamController.deleteStreamDownload(item) },
-                                        onTogglePin = { viewModel.streamController.toggleStreamPinned(item) },
-                                        onDelete = { viewModel.streamController.deleteStreamHistoryItem(item) },
-                                        onMoreClick = {
-                                            onTrackMore(StreamRepository.streamHistoryToTransientTrack(item))
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Full-Width Library Insights Row (Clickable -> InsightsScreen)
                 if (layoutMode != HomeLayoutMode.DASHBOARD) {
                     stats?.let { st ->
@@ -1751,69 +1543,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-
-    homeContextPodcast?.let { pod ->
-        val unread = homeUnplayedByFeed[pod.feedUrl] ?: 0
-        PodcastShowContextMenuDialog(
-            title = pod.title,
-            subtitle = pod.author.ifBlank { pod.category.ifBlank { "Podcast" } },
-            artworkUrl = pod.artworkUrl,
-            feedUrl = pod.feedUrl,
-            isSubscribed = pod.isSubscribed,
-            unreadCount = unread,
-            onOpenShow = { onOpenPodcastDetail(pod.feedUrl) },
-            onPlayLatest = { viewModel.streamController.playShowLatest(pod.feedUrl, shuffle = false, fallbackArtworkUrl = pod.artworkUrl) },
-            onShuffleUnplayed = { viewModel.streamController.playShowLatest(pod.feedUrl, shuffle = true, fallbackArtworkUrl = pod.artworkUrl) },
-            onToggleSubscribe = { viewModel.streamController.togglePodcastSubscription(pod.feedUrl, pod.isSubscribed, pod.title) },
-            onSyncFeed = { viewModel.streamController.refreshPodcast(pod.feedUrl) },
-            onOpenShowSettings = { homePodcastSettingsTarget = pod },
-            onDownloadUnplayed = { viewModel.streamController.downloadUnplayedEpisodes(pod.feedUrl, limit = 3) },
-            onQueueUnplayedSchedule = { viewModel.streamController.queueUnplayedForAutoDownload(pod.feedUrl) },
-            onMarkAllPlayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = true) },
-            onMarkAllUnplayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = false) },
-            onCopyFeedUrl = {
-                homeClipboard.setText(AnnotatedString(pod.feedUrl))
-                viewModel.showMessage("Copied RSS feed URL.")
-            },
-            onDeleteShowDownloads = { viewModel.streamController.deleteDownloadsForPodcast(pod.feedUrl, pod.title) },
-            onRemovePodcast = { viewModel.streamController.removePodcastAndDownloads(pod.feedUrl, pod.title) },
-            onDismiss = { homeContextPodcast = null }
-        )
-    }
-
-    homePodcastSettingsTarget?.let { pod ->
-        val eps = homeRecentEpisodes.filter { it.feedUrl == pod.feedUrl }
-        val dlCount = eps.count { it.downloadStatus == com.example.data.db.StreamDownloadStatus.DOWNLOADED.name }
-        val unread = eps.count { !it.isPlayed }
-        val policyText = buildString {
-            append(if (settings.podcastDownloadWifiOnly) "Wi-Fi only" else "Wi-Fi or Mobile")
-            append(" • ${settings.podcastAutoDownloadScheduleMode.label}")
-            if (homePolicyStatus.isBatterySaverPaused) append(" • Battery Saver active")
-        }
-        PodcastSettingsDialog(
-            podcast = pod,
-            totalEpisodesCount = eps.size,
-            unplayedEpisodesCount = unread,
-            downloadedEpisodesCount = dlCount,
-            policySummary = policyText,
-            onSave = { autoDl, spd, introSec, outroSec ->
-                viewModel.streamController.updatePodcastSettings(pod.feedUrl, autoDl, spd, introSec, outroSec)
-            },
-            onMarkOlderPlayed = {
-                val latest = eps.firstOrNull()?.publishedAtMs ?: System.currentTimeMillis()
-                viewModel.streamController.markOlderEpisodesPlayed(pod.feedUrl, latest)
-            },
-            onMarkAllPlayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = true) },
-            onMarkAllUnplayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = false) },
-            onSyncFeed = { viewModel.streamController.refreshPodcast(pod.feedUrl) },
-            onDownloadUnplayed = { viewModel.streamController.downloadUnplayedEpisodes(pod.feedUrl, limit = 3) },
-            onQueueUnplayedSchedule = { viewModel.streamController.queueUnplayedForAutoDownload(pod.feedUrl) },
-            onDeleteShowDownloads = { viewModel.streamController.deleteDownloadsForPodcast(pod.feedUrl, pod.title) },
-            onRemovePodcast = { viewModel.streamController.removePodcastAndDownloads(pod.feedUrl, pod.title) },
-            onCopyFeedUrl = { viewModel.showMessage("Copied RSS feed URL.") },
-            onDismiss = { homePodcastSettingsTarget = null }
-        )
     }
 }
 
@@ -2464,8 +2193,11 @@ private fun PlaylistQuickTile(
                     maxLines = 1
                 )
             }
-            IconButton(onClick = onMoreClick, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Playlist actions", tint = ext.subtleText, modifier = Modifier.size(16.dp))
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Playlist actions", tint = ext.subtleText, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -2481,7 +2213,6 @@ fun SearchScreen(
     onOpenFolder: (FolderSummary) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
-    onOpenPodcastDetail: (String) -> Unit = {},
     onOpenSmartSearch: () -> Unit = {},
     onCloseToHome: () -> Unit = {}
 ) {
@@ -2493,11 +2224,6 @@ fun SearchScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
-    val subscribedPodcasts by viewModel.streamController.subscribedPodcasts.collectAsStateWithLifecycle()
-    val recentEpisodes by viewModel.streamController.recentEpisodes.collectAsStateWithLifecycle()
-    val downloadedEpisodes by viewModel.streamController.downloadedEpisodes.collectAsStateWithLifecycle()
-    val likedEpisodes by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
-    val savedRadioStations by viewModel.streamController.savedRadioStations.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
     val isCompact = LocalIsCompactWidth.current
@@ -2507,7 +2233,7 @@ fun SearchScreen(
     val resultsListState = rememberLazyListState()
 
     var selectedScope by rememberSaveable { mutableIntStateOf(0) }
-    val scopeLabels = listOf("All", "Songs", "Albums", "Artists", "Playlists", "Folders", "Stream")
+    val scopeLabels = listOf("All", "Songs", "Albums", "Artists", "Playlists", "Folders")
 
     val matchedArtists = if (selectedScope == 0 || selectedScope == 3) matches.artists else emptyList()
     val matchedAlbums = if (selectedScope == 0 || selectedScope == 2) matches.albums else emptyList()
@@ -2515,57 +2241,16 @@ fun SearchScreen(
     val matchedFolders = if (selectedScope == 0 || selectedScope == 5) matches.folders else emptyList()
     val matchedSongs = if (selectedScope == 0 || selectedScope == 1) results else emptyList()
 
-    val includeStreamScope = selectedScope == 0 || selectedScope == 6
-    val podcastTitleByFeed = remember(subscribedPodcasts) {
-        subscribedPodcasts.associate { it.feedUrl to it.title }
-    }
-    val podcastByFeed = remember(subscribedPodcasts) {
-        subscribedPodcasts.associateBy { it.feedUrl }
-    }
-    val matchedPodcasts = remember(query, includeStreamScope, subscribedPodcasts) {
-        val q = query.trim()
-        if (!includeStreamScope || q.isBlank()) emptyList()
-        else subscribedPodcasts.filter {
-            it.title.contains(q, ignoreCase = true) ||
-                it.author.contains(q, ignoreCase = true) ||
-                it.category.contains(q, ignoreCase = true)
-        }
-    }
-    val matchedPodcastEpisodes = remember(query, includeStreamScope, recentEpisodes, downloadedEpisodes, likedEpisodes, podcastTitleByFeed) {
-        val q = query.trim()
-        if (!includeStreamScope || q.isBlank()) emptyList()
-        else (recentEpisodes + downloadedEpisodes + likedEpisodes)
-            .distinctBy { it.episodeKey }
-            .filter {
-                it.title.contains(q, ignoreCase = true) ||
-                    podcastTitleByFeed[it.feedUrl].orEmpty().contains(q, ignoreCase = true)
-            }
-            .take(15)
-    }
-    val matchedRadios = remember(query, includeStreamScope, savedRadioStations) {
-        val q = query.trim()
-        if (!includeStreamScope || q.isBlank()) emptyList()
-        else savedRadioStations.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.genre.contains(q, ignoreCase = true) ||
-                it.country.contains(q, ignoreCase = true)
-        }
-    }
-
     val totalMatchCount = remember(
         query,
         matchedArtists,
         matchedAlbums,
         matchedPlaylists,
         matchedFolders,
-        matchedSongs,
-        matchedPodcasts,
-        matchedPodcastEpisodes,
-        matchedRadios
+        matchedSongs
     ) {
         if (query.isBlank()) null
-        else matchedArtists.size + matchedAlbums.size + matchedPlaylists.size + matchedFolders.size +
-            matchedSongs.size + matchedPodcasts.size + matchedPodcastEpisodes.size + matchedRadios.size
+        else matchedArtists.size + matchedAlbums.size + matchedPlaylists.size + matchedFolders.size + matchedSongs.size
     }
     val showSearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
     val searchBottomPad = if (showSearchFab) 96.dp else CadenceSpacing.xl
@@ -2669,6 +2354,8 @@ fun SearchScreen(
                 EmptyStateView(
                     title = "Instant Local Search",
                     subtitle = "Search titles, artists, albums, playlists, folders, and normalized Persian/Arabic/Latin text.",
+                    actionLabel = "Smart Search",
+                    onAction = onOpenSmartSearch,
                     icon = Icons.Default.Search
                 )
             }
@@ -2686,10 +2373,6 @@ fun SearchScreen(
                     matchedPlaylists = matchedPlaylists,
                     matchedFolders = matchedFolders,
                     matchedSongs = matchedSongs,
-                    matchedPodcasts = matchedPodcasts,
-                    matchedPodcastEpisodes = matchedPodcastEpisodes,
-                    matchedRadios = matchedRadios,
-                    podcastTitleByFeed = podcastTitleByFeed,
                     playlistCoverMap = playlistCoverMap,
                     currentTrackId = playback.currentTrack?.id,
                     hPad = hPad,
@@ -2717,19 +2400,6 @@ fun SearchScreen(
                     onOpenAlbum = onOpenAlbum,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenFolder = onOpenFolder,
-                    onOpenPodcastDetail = onOpenPodcastDetail,
-                    onPlayPodcastEpisode = { ep ->
-                        viewModel.streamController.playEpisode(ep, podcastByFeed[ep.feedUrl], matchedPodcastEpisodes)
-                    },
-                    onPlayRadioStation = { st ->
-                        viewModel.streamController.playRadioStation(st)
-                    },
-                    onToggleEpisodeLiked = { ep ->
-                        viewModel.streamController.toggleEpisodeLiked(ep)
-                    },
-                    onToggleRadioFavorite = { st ->
-                        viewModel.streamController.toggleRadioFavorite(st)
-                    },
                     onTrackMore = onTrackMore,
                     onCollectionMore = onCollectionMore
                 )
@@ -2771,10 +2441,6 @@ private fun LazyListScope.searchResultsItems(
     matchedPlaylists: List<PlaylistWithCount>,
     matchedFolders: List<FolderSummary>,
     matchedSongs: List<TrackEntity>,
-    matchedPodcasts: List<com.example.data.db.PodcastEntity> = emptyList(),
-    matchedPodcastEpisodes: List<com.example.data.db.PodcastEpisodeEntity> = emptyList(),
-    matchedRadios: List<com.example.data.db.RadioStationEntity> = emptyList(),
-    podcastTitleByFeed: Map<String, String> = emptyMap(),
     playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
     currentTrackId: Long?,
     hPad: Dp,
@@ -2789,11 +2455,6 @@ private fun LazyListScope.searchResultsItems(
     onOpenAlbum: (AlbumSummary) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenFolder: (FolderSummary) -> Unit,
-    onOpenPodcastDetail: (String) -> Unit = {},
-    onPlayPodcastEpisode: (com.example.data.db.PodcastEpisodeEntity) -> Unit = {},
-    onPlayRadioStation: (com.example.data.db.RadioStationEntity) -> Unit = {},
-    onToggleEpisodeLiked: (com.example.data.db.PodcastEpisodeEntity) -> Unit = {},
-    onToggleRadioFavorite: (com.example.data.db.RadioStationEntity) -> Unit = {},
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit
 ) {
@@ -2881,115 +2542,8 @@ private fun LazyListScope.searchResultsItems(
         }
     }
 
-    if (selectedScope == 0 || selectedScope == 1) {
-        item(contentType = "header") {
-            val gesturePrefs = LocalGesturePrefs.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .cadenceDoubleTapHeaderToTop(
-                        enabled = gesturePrefs.doubleTapHeaderScrollTop,
-                        hapticFeedback = gesturePrefs.hapticFeedback,
-                        onDoubleTapToTop = onScrollToTop
-                    )
-                    .padding(start = hPad, end = CadenceSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Songs (${matchedSongs.size})",
-                    style = MaterialTheme.typography.subtitle2.tabular(),
-                    color = MaterialTheme.colors.primary,
-                    modifier = Modifier.weight(1f).padding(vertical = CadenceSpacing.sm)
-                )
-                if (matchedSongs.isNotEmpty()) {
-                    TextButton(
-                        onClick = {
-                            onCommitSearch()
-                            onPlaySongs(matchedSongs.shuffled(), 0)
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        SingleLineButtonLabel("SHUFFLE")
-                    }
-                    TextButton(
-                        onClick = {
-                            onCommitSearch()
-                            onPlaySongs(matchedSongs, 0)
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        SingleLineButtonLabel("PLAY ALL")
-                    }
-                }
-            }
-        }
-    }
-
-    if (matchedPodcasts.isNotEmpty()) {
-        item(contentType = "header") {
-            SearchSectionLabel("Podcasts (${matchedPodcasts.size})", hPad, onScrollToTop)
-        }
-        items(matchedPodcasts, key = { "spod_${it.feedUrl}" }, contentType = { "collection" }) { pod ->
-            CollectionListRow(
-                title = pod.title,
-                subtitle = pod.author.ifBlank { pod.category.ifBlank { "Subscribed Podcast" } },
-                artworkUri = pod.artworkUrl,
-                placeholderKind = ArtworkKind.ALBUM,
-                onClick = {
-                    onCommitSearch()
-                    onOpenPodcastDetail(pod.feedUrl)
-                },
-                onMoreClick = { onOpenPodcastDetail(pod.feedUrl) }
-            )
-        }
-    }
-
-    if (matchedPodcastEpisodes.isNotEmpty()) {
-        item(contentType = "header") {
-            SearchSectionLabel("Podcast Episodes (${matchedPodcastEpisodes.size})", hPad, onScrollToTop)
-        }
-        items(matchedPodcastEpisodes, key = { "sep_${it.episodeKey}" }, contentType = { "track" }) { ep ->
-            val track = com.example.data.stream.StreamRepository.episodeToTransientTrack(
-                ep,
-                podcastTitleFallback = podcastTitleByFeed[ep.feedUrl].orEmpty()
-            )
-            TrackListItem(
-                track = track,
-                isPlayingCurrent = currentTrackId == track.id,
-                onClick = {
-                    onCommitSearch()
-                    onPlayPodcastEpisode(ep)
-                },
-                onLongClick = { onTrackMore(track) },
-                onMoreClick = { onTrackMore(track) },
-                onToggleFavorite = { onToggleEpisodeLiked(ep) }
-            )
-        }
-    }
-
-    if (matchedRadios.isNotEmpty()) {
-        item(contentType = "header") {
-            SearchSectionLabel("Saved Radio Stations (${matchedRadios.size})", hPad, onScrollToTop)
-        }
-        items(matchedRadios, key = { "srad_${it.stationKey}" }, contentType = { "track" }) { st ->
-            val track = com.example.data.stream.StreamRepository.radioToTransientTrack(st)
-            TrackListItem(
-                track = track,
-                isPlayingCurrent = currentTrackId == track.id,
-                onClick = {
-                    onCommitSearch()
-                    onPlayRadioStation(st)
-                },
-                onLongClick = { onTrackMore(track) },
-                onMoreClick = { onTrackMore(track) },
-                onToggleFavorite = { onToggleRadioFavorite(st) }
-            )
-        }
-    }
-
     if (matchedSongs.isEmpty() && matchedArtists.isEmpty() && matchedAlbums.isEmpty() &&
-        matchedPlaylists.isEmpty() && matchedFolders.isEmpty() &&
-        matchedPodcasts.isEmpty() && matchedPodcastEpisodes.isEmpty() && matchedRadios.isEmpty()
+        matchedPlaylists.isEmpty() && matchedFolders.isEmpty()
     ) {
         item(contentType = "empty") {
             EmptyStateView(
@@ -3001,21 +2555,120 @@ private fun LazyListScope.searchResultsItems(
             )
         }
     } else if (selectedScope == 0 || selectedScope == 1) {
-        itemsIndexed(matchedSongs, key = { _, t -> "sr_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
-            TrackListItem(
-                track = track,
-                isPlayingCurrent = currentTrackId == track.id,
-                onClick = {
-                    onCommitSearch()
-                    onPlaySongs(matchedSongs, idx)
-                },
-                onLongClick = { onTrackMore(track) },
-                onMoreClick = { onTrackMore(track) },
-                onToggleFavorite = { onToggleFavorite(track) },
-                onSwipePlayNext = { onSwipePlayNext(track) },
-                onSwipeAddToQueue = { onSwipeAddToQueue(track) }
+        searchTracksResultItems(
+            tracks = matchedSongs,
+            currentTrackId = currentTrackId,
+            hPad = hPad,
+            keyPrefix = "sr",
+            onHeaderAction = onCommitSearch,
+            onScrollToTop = onScrollToTop,
+            onPlaySongs = { list, idx ->
+                onCommitSearch()
+                onPlaySongs(list, idx)
+            },
+            onToggleFavorite = onToggleFavorite,
+            onSwipePlayNext = onSwipePlayNext,
+            onSwipeAddToQueue = onSwipeAddToQueue,
+            onTrackMore = onTrackMore
+        )
+    }
+}
+
+internal fun LazyListScope.searchTracksResultItems(
+    tracks: List<TrackEntity>,
+    currentTrackId: Long?,
+    hPad: Dp,
+    keyPrefix: String = "sr",
+    selectedIds: Set<Long> = emptySet(),
+    emptyTitle: String = "No Matching Songs",
+    emptySubtitle: String = "Adjust your search or rule filters to match more tracks.",
+    emptyActionLabel: String? = null,
+    onEmptyAction: (() -> Unit)? = null,
+    onHeaderAction: () -> Unit = {},
+    onScrollToTop: () -> Unit = {},
+    onPlaySongs: (List<TrackEntity>, Int) -> Unit,
+    onTrackClickOverride: ((TrackEntity, Int) -> Unit)? = null,
+    onTrackLongClick: ((TrackEntity) -> Unit)? = null,
+    onToggleFavorite: (TrackEntity) -> Unit,
+    onSwipePlayNext: (TrackEntity) -> Unit,
+    onSwipeAddToQueue: (TrackEntity) -> Unit,
+    onTrackMore: (TrackEntity) -> Unit
+) {
+    if (tracks.isEmpty()) {
+        item(contentType = "empty") {
+            EmptyStateView(
+                title = emptyTitle,
+                subtitle = emptySubtitle,
+                actionLabel = emptyActionLabel,
+                onAction = onEmptyAction,
+                icon = Icons.Default.Search
             )
         }
+        return
+    }
+
+    item(key = "${keyPrefix}_songs_header", contentType = "header") {
+        val gesturePrefs = LocalGesturePrefs.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .cadenceDoubleTapHeaderToTop(
+                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                    hapticFeedback = gesturePrefs.hapticFeedback,
+                    onDoubleTapToTop = onScrollToTop
+                )
+                .padding(start = hPad, end = CadenceSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Songs (${tracks.size})",
+                style = MaterialTheme.typography.subtitle2.tabular(),
+                color = MaterialTheme.colors.primary,
+                modifier = Modifier.weight(1f).padding(vertical = CadenceSpacing.sm)
+            )
+            TextButton(
+                onClick = {
+                    onHeaderAction()
+                    onPlaySongs(tracks.shuffled(), 0)
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("${keyPrefix}_shuffle_btn")
+            ) {
+                SingleLineButtonLabel("SHUFFLE")
+            }
+            TextButton(
+                onClick = {
+                    onHeaderAction()
+                    onPlaySongs(tracks, 0)
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.testTag("${keyPrefix}_play_all_btn")
+            ) {
+                SingleLineButtonLabel("PLAY ALL")
+            }
+        }
+    }
+
+    itemsIndexed(tracks, key = { _, t -> "${keyPrefix}_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
+        val isSelected = track.id in selectedIds
+        TrackListItem(
+            track = track,
+            isPlayingCurrent = currentTrackId == track.id,
+            isSelected = isSelected,
+            selectionMode = selectedIds.isNotEmpty(),
+            onClick = {
+                if (onTrackClickOverride != null) {
+                    onTrackClickOverride(track, idx)
+                } else {
+                    onPlaySongs(tracks, idx)
+                }
+            },
+            onLongClick = { onTrackLongClick?.invoke(track) ?: onTrackMore(track) },
+            onMoreClick = { onTrackMore(track) },
+            onToggleFavorite = { onToggleFavorite(track) },
+            onSwipePlayNext = { onSwipePlayNext(track) },
+            onSwipeAddToQueue = { onSwipeAddToQueue(track) }
+        )
     }
 }
 

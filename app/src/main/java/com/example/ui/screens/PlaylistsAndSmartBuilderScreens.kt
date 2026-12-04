@@ -237,14 +237,11 @@ fun PlaylistsLibraryPane(
 
     if (showCreatePlaylistDialog) {
         CreatePlaylistDialog(
-            allTracks = allTracks,
-            queueTracks = queueTracks,
             existingPlaylistNames = playlists.map { it.name }.toSet(),
-            onCreate = { name, desc, initialIds ->
+            onCreate = { name, desc ->
                 viewModel.createPlaylist(
                     name = name,
                     description = desc,
-                    initialTrackIds = initialIds,
                     openTrackPickerAfter = true
                 )
                 showCreatePlaylistDialog = false
@@ -904,14 +901,25 @@ fun SmartRuleEditorScreen(
         }
     }
 
-    var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
+    val defaultSmartName = remember(initial) {
+        if (initial != null) {
+            initial.name
+        } else {
+            com.example.ui.components.suggestDefaultPlaylistName(
+                existingNames = viewModel.smartPlaylists.value.map { it.name },
+                baseName = "Smart Mix"
+            )
+        }
+    }
+
+    var name by remember(initial) { mutableStateOf(defaultSmartName) }
     var description by remember(initial) { mutableStateOf(initial?.description ?: "") }
     var definition by remember(initial) { mutableStateOf(defaultDefinition) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showPreviewTracks by remember { mutableStateOf(false) }
 
-    val hasUnsavedChanges = remember(name, description, definition, initial, defaultDefinition) {
-        name != (initial?.name ?: "") ||
+    val hasUnsavedChanges = remember(name, description, definition, initial, defaultDefinition, defaultSmartName) {
+        name != defaultSmartName ||
             description != (initial?.description ?: "") ||
             definition != defaultDefinition
     }
@@ -937,7 +945,7 @@ fun SmartRuleEditorScreen(
     }
 
     fun buildEntity(asNew: Boolean): SmartPlaylistEntity {
-        val baseName = name.trim().ifBlank { "Smart Mix" }
+        val baseName = name.trim().ifBlank { defaultSmartName }
         val finalName = if (asNew && initial != null && baseName == initial.name) "$baseName (Copy)" else baseName
         return SmartPlaylistEntity(
             id = if (asNew) 0L else (initial?.id ?: 0L),
@@ -991,7 +999,7 @@ fun SmartRuleEditorScreen(
                 navigationContentDescription = "Close Smart Rule Editor",
                 onNavigateBack = { attemptDismiss() },
                 onResetRules = {
-                    name = initial?.name ?: ""
+                    name = defaultSmartName
                     description = initial?.description ?: ""
                     definition = defaultDefinition
                 },
@@ -1654,31 +1662,6 @@ internal fun ConditionRowEditor(
                         }
                     }
                 }
-                SmartField.USER_TAGS -> {
-                    Column(modifier = Modifier.padding(top = 4.dp)) {
-                        OutlinedTextField(
-                            value = condition.value,
-                            onValueChange = { onUpdate(condition.copy(value = it)) },
-                            label = { Text("Tag name") },
-                            placeholder = { Text("e.g. Workout") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            listOf("Workout", "Chill", "Focus", "Drive", "Late Night", "Study", "Live").forEach { tag ->
-                                CadenceFilterChip(
-                                    selected = condition.value.equals(tag, ignoreCase = true),
-                                    onClick = { onUpdate(condition.copy(value = tag)) },
-                                    label = tag
-                                )
-                            }
-                        }
-                    }
-                }
                 else -> {
                     val kb = if (condition.field.kind == SmartFieldKind.NUMBER) KeyboardType.Number else KeyboardType.Text
                     val hintText = when (condition.field) {
@@ -1699,7 +1682,9 @@ internal fun ConditionRowEditor(
                             placeholder = hintText?.let { { Text(it) } },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = kb),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("smart_condition_value_${condition.id}")
                         )
                         if (condition.operator == SmartOperator.BETWEEN) {
                             OutlinedTextField(

@@ -18,30 +18,23 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
@@ -53,20 +46,15 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.ScrollableTabRow
 import androidx.compose.material.Surface
 import androidx.compose.material.Switch
 import androidx.compose.material.Tab
-import androidx.compose.material.TabRowDefaults
-import androidx.compose.material.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -84,28 +72,25 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.core.util.TextNormalizer
+import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.TrackEntity
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
 import com.example.ui.components.CadenceButtonDefaults
-import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CadenceLibraryPickerScreen
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SettingsActionRow
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadencePressScale
-import com.example.ui.components.cleanUiTag
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
@@ -365,7 +350,24 @@ fun TagFixerScreen(
     onBack: () -> Unit,
     onOpenSettings: (String) -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
+    var showTrackPicker by rememberSaveable { mutableStateOf(false) }
+    var selectedBatchTrackIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+
+    BackHandler(enabled = !showTrackPicker, onBack = onBack)
+
+    if (showTrackPicker) {
+        ToolsTagFixerLibraryPicker(
+            viewModel = viewModel,
+            initialSelectedTrackIds = selectedBatchTrackIds,
+            onConfirm = { pickedIds ->
+                selectedBatchTrackIds = pickedIds
+                showTrackPicker = false
+            },
+            onDismiss = { showTrackPicker = false }
+        )
+        return
+    }
+
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -393,6 +395,9 @@ fun TagFixerScreen(
             networkAllowed = settings.networkLookupsEnabled,
             autoTagOnScan = settings.autoFetchTagsForNewTracks,
             hPad = hPad,
+            selectedBatchTrackIds = selectedBatchTrackIds,
+            onClearBatchSelection = { selectedBatchTrackIds = emptyList() },
+            onOpenBatchPicker = { showTrackPicker = true },
             onToggleAutoTagOnScan = { enabled ->
                 viewModel.updateSettings { it.copy(autoFetchTagsForNewTracks = enabled) }
             },
@@ -410,7 +415,24 @@ fun LyricFetcherScreen(
     onBack: () -> Unit,
     onOpenSettings: (String) -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
+    var showTrackPicker by rememberSaveable { mutableStateOf(false) }
+    var selectedBatchTrackIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+
+    BackHandler(enabled = !showTrackPicker, onBack = onBack)
+
+    if (showTrackPicker) {
+        ToolsLyricFetcherLibraryPicker(
+            viewModel = viewModel,
+            initialSelectedTrackIds = selectedBatchTrackIds,
+            onConfirm = { pickedIds ->
+                selectedBatchTrackIds = pickedIds
+                showTrackPicker = false
+            },
+            onDismiss = { showTrackPicker = false }
+        )
+        return
+    }
+
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -439,6 +461,9 @@ fun LyricFetcherScreen(
             autoLyricsOnScan = settings.autoFetchLyricsForNewTracks,
             storageModeLabel = settings.lyricsStorageMode.label,
             hPad = hPad,
+            selectedBatchTrackIds = selectedBatchTrackIds,
+            onClearBatchSelection = { selectedBatchTrackIds = emptyList() },
+            onOpenBatchPicker = { showTrackPicker = true },
             onToggleAutoLyricsOnScan = { enabled ->
                 viewModel.updateSettings { it.copy(autoFetchLyricsForNewTracks = enabled) }
             },
@@ -458,7 +483,11 @@ fun ToolsScreen(
     onBack: () -> Unit,
     onOpenSettings: (String) -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
+    var activePickerTab by rememberSaveable { mutableStateOf<Int?>(null) }
+    var tagSelectedBatchIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var lyricSelectedBatchIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+
+    BackHandler(enabled = activePickerTab == null, onBack = onBack)
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -476,6 +505,33 @@ fun ToolsScreen(
     if (selectedTab == 4 || (selectedTab == 3 && initialMergeTrackIds.isNotEmpty())) {
         AudioMergerScreen(initialTrackIds = initialMergeTrackIds, viewModel = viewModel, onBack = onBack)
         return
+    }
+
+    when (activePickerTab) {
+        1 -> {
+            ToolsTagFixerLibraryPicker(
+                viewModel = viewModel,
+                initialSelectedTrackIds = tagSelectedBatchIds,
+                onConfirm = { pickedIds ->
+                    tagSelectedBatchIds = pickedIds
+                    activePickerTab = null
+                },
+                onDismiss = { activePickerTab = null }
+            )
+            return
+        }
+        2 -> {
+            ToolsLyricFetcherLibraryPicker(
+                viewModel = viewModel,
+                initialSelectedTrackIds = lyricSelectedBatchIds,
+                onConfirm = { pickedIds ->
+                    lyricSelectedBatchIds = pickedIds
+                    activePickerTab = null
+                },
+                onDismiss = { activePickerTab = null }
+            )
+            return
+        }
     }
 
     Column(
@@ -567,6 +623,9 @@ fun ToolsScreen(
                     networkAllowed = settings.networkLookupsEnabled,
                     autoTagOnScan = settings.autoFetchTagsForNewTracks,
                     hPad = hPad,
+                    selectedBatchTrackIds = tagSelectedBatchIds,
+                    onClearBatchSelection = { tagSelectedBatchIds = emptyList() },
+                    onOpenBatchPicker = { activePickerTab = 1 },
                     onToggleAutoTagOnScan = { enabled ->
                         viewModel.updateSettings { it.copy(autoFetchTagsForNewTracks = enabled) }
                     },
@@ -581,6 +640,9 @@ fun ToolsScreen(
                     autoLyricsOnScan = settings.autoFetchLyricsForNewTracks,
                     storageModeLabel = settings.lyricsStorageMode.label,
                     hPad = hPad,
+                    selectedBatchTrackIds = lyricSelectedBatchIds,
+                    onClearBatchSelection = { lyricSelectedBatchIds = emptyList() },
+                    onOpenBatchPicker = { activePickerTab = 2 },
                     onToggleAutoLyricsOnScan = { enabled ->
                         viewModel.updateSettings { it.copy(autoFetchLyricsForNewTracks = enabled) }
                     },
@@ -852,11 +914,124 @@ private fun DeduplicatorTab(
 }
 
 @Composable
+private fun ToolBatchTargetSelectorBand(
+    allTracks: List<TrackEntity>,
+    selectedTrackIds: Set<Long>,
+    emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    emptyTitle: String,
+    emptySubtitle: String,
+    selectedSubtitle: String,
+    hPad: Dp,
+    enabled: Boolean,
+    selectorTestTag: String,
+    clearTestTag: String,
+    onOpenPicker: () -> Unit,
+    onClearSelection: () -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
+    val selectedTracks = remember(selectedTrackIds, tracksById) {
+        selectedTrackIds.mapNotNull { tracksById[it] }
+    }
+    Surface(
+        color = ext.elevatedSurface,
+        elevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .cadencePressScale(enabled = enabled)
+            .clickable(enabled = enabled, onClick = onOpenPicker)
+            .testTag(selectorTestTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectedTracks.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ext.tonalSurface,
+                    border = BorderStroke(0.6.dp, ext.subtleBorder),
+                    elevation = 0.dp,
+                    modifier = Modifier.size(50.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = emptyIcon,
+                            contentDescription = null,
+                            tint = ext.subtleText,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            } else {
+                val coverTuples = remember(selectedTracks) {
+                    selectedTracks.take(4).map {
+                        PlaylistCoverTuple(
+                            playlistId = 0L,
+                            artworkUri = it.artworkUri,
+                            contentUri = it.contentUri,
+                            title = it.title
+                        )
+                    }
+                }
+                PlaylistCollageArtwork(
+                    items = coverTuples,
+                    playlistName = emptyTitle,
+                    cornerRadius = 8.dp,
+                    modifier = Modifier.size(50.dp)
+                )
+            }
+            Spacer(Modifier.width(CadenceSpacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (selectedTrackIds.isEmpty()) emptyTitle else "${selectedTrackIds.size} track(s) selected",
+                    style = MaterialTheme.typography.subtitle1,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (selectedTrackIds.isNotEmpty()) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (selectedTrackIds.isEmpty()) emptySubtitle else selectedSubtitle,
+                    style = MaterialTheme.typography.caption,
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (selectedTrackIds.isNotEmpty()) {
+                Spacer(Modifier.width(4.dp))
+                TextButton(
+                    onClick = onClearSelection,
+                    enabled = enabled,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag(clearTestTag)
+                ) {
+                    SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            OutlinedButton(
+                onClick = onOpenPicker,
+                enabled = enabled,
+                shape = MaterialTheme.shapes.small,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                SingleLineButtonLabel(if (selectedTrackIds.isEmpty()) "SELECT" else "EDIT")
+            }
+        }
+    }
+}
+
+@Composable
 private fun AutoTagFixerTab(
     viewModel: MainViewModel,
     networkAllowed: Boolean,
     autoTagOnScan: Boolean,
-    hPad: androidx.compose.ui.unit.Dp,
+    hPad: Dp,
+    selectedBatchTrackIds: List<Long>,
+    onClearBatchSelection: () -> Unit,
+    onOpenBatchPicker: () -> Unit,
     onToggleAutoTagOnScan: (Boolean) -> Unit,
     onEnableOnlineLookups: () -> Unit,
     onOpenSettings: () -> Unit
@@ -867,8 +1042,6 @@ private fun AutoTagFixerTab(
     var onlyMissingMetadata by rememberSaveable { mutableStateOf(true) }
     var overwriteExisting by rememberSaveable { mutableStateOf(false) }
     var embedCoverArt by rememberSaveable { mutableStateOf(true) }
-    var selectedBatchTrackIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
-    var showTrackPickerDialog by rememberSaveable { mutableStateOf(false) }
     val selectedBatchSet = remember(selectedBatchTrackIds) { selectedBatchTrackIds.toSet() }
 
     val writePermissionHelper = rememberStorageWritePermissionHelper { msg ->
@@ -896,43 +1069,36 @@ private fun AutoTagFixerTab(
         )
     }
 
-    if (showTrackPickerDialog) {
-        TagFixerTrackPickerDialog(
-            allTracks = allTracks,
-            initialSelectedIds = selectedBatchSet,
-            hPad = hPad,
-            onConfirmSelection = { chosenIds ->
-                selectedBatchTrackIds = chosenIds.toList()
-                showTrackPickerDialog = false
-            },
-            onDismiss = { showTrackPickerDialog = false }
-        )
-    }
-
     val selectedCount = state.proposals.count { it.selected }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("tag_fixer_tab"),
         contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
     ) {
-        item {
+        item(key = "tag_fixer_header") {
             Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "Auto Tag Fixer & Online Fetcher",
-                            style = MaterialTheme.typography.subtitle1,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(CadenceSpacing.sm))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "METADATA & COVER ART",
+                                style = MaterialTheme.typography.overline,
+                                color = MaterialTheme.colors.primary
+                            )
+                            Text(
+                                text = "Auto Tag Fixer & Online Fetcher",
+                                style = MaterialTheme.typography.subtitle1,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         IconButton(
                             onClick = onOpenSettings,
                             modifier = Modifier
@@ -949,131 +1115,121 @@ private fun AutoTagFixerTab(
                         }
                     }
                     Text(
-                        "Clean noisy filenames/tags offline (removes [Official Video], underscores, parses Artist - Title & track #) or fetch missing tags & high-res artwork online.",
+                        text = "Clean noisy filenames/tags offline or fetch missing tags & high-res artwork online.",
                         style = MaterialTheme.typography.caption,
                         color = ext.subtleText
                     )
-                    Surface(
-                        color = ext.tonalSurface,
-                        shape = RoundedCornerShape(CadenceRadius.sm),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleAutoTagOnScan(!autoTagOnScan) }
-                            .testTag("tag_fixer_auto_scan_toggle")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Auto-Tag on New Files Scan",
-                                    style = MaterialTheme.typography.body2,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    if (networkAllowed) {
-                                        "Automatically cleans filenames and matches missing metadata when new songs are scanned"
-                                    } else {
-                                        "Cleans filenames offline when new songs are scanned (enable online lookups for remote tags)"
-                                    },
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText
-                                )
-                            }
-                            Switch(
-                                checked = autoTagOnScan,
-                                onCheckedChange = onToggleAutoTagOnScan
-                            )
-                        }
-                    }
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
 
-                    // Batch Track Selection Row for Online Fetching
+        item(key = "tag_fixer_target_selector") {
+            ToolBatchTargetSelectorBand(
+                allTracks = allTracks,
+                selectedTrackIds = selectedBatchSet,
+                emptyIcon = AppIcons.AutoFixHigh,
+                emptyTitle = if (onlyMissingMetadata) "Auto Target: Missing Info & Art" else "Auto Target: Library Batch (40)",
+                emptySubtitle = "Tap to browse Songs, Albums, Artists & Playlists",
+                selectedSubtitle = "Offline scan & online fetch will target selected tracks",
+                hPad = hPad,
+                enabled = !state.isRunning,
+                selectorTestTag = "tag_fixer_select_tracks_btn",
+                clearTestTag = "tag_fixer_clear_selection_btn",
+                onOpenPicker = onOpenBatchPicker,
+                onClearSelection = onClearBatchSelection
+            )
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
+
+        item(key = "tag_fixer_options_actions") {
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                ) {
                     Surface(
                         color = ext.tonalSurface,
                         shape = RoundedCornerShape(CadenceRadius.sm),
-                        border = BorderStroke(0.8.dp, if (selectedBatchSet.isNotEmpty()) MaterialTheme.colors.primary.copy(alpha = 0.55f) else ext.subtleBorder),
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (selectedBatchSet.isEmpty()) "Online Target: Auto Batch" else "Selected Batch: ${selectedBatchSet.size} track(s)",
-                                    style = MaterialTheme.typography.body2,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (selectedBatchSet.isNotEmpty()) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                                )
-                                Text(
-                                    if (selectedBatchSet.isEmpty()) {
-                                        if (onlyMissingMetadata) "Targets up to 40 tracks missing metadata or artwork"
-                                        else "Targets up to 40 tracks in library"
-                                    } else {
-                                        "Fetch online tags specifically for your selected tracks"
-                                    },
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText
-                                )
-                            }
-                            if (selectedBatchSet.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { selectedBatchTrackIds = emptyList() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("tag_fixer_clear_selection_btn")
-                                ) {
-                                    SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = { showTrackPickerDialog = true },
-                                enabled = !state.isRunning,
-                                shape = MaterialTheme.shapes.small,
-                                contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
                                 modifier = Modifier
-                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                    .testTag("tag_fixer_select_tracks_btn")
+                                    .fillMaxWidth()
+                                    .clickable { onToggleAutoTagOnScan(!autoTagOnScan) }
+                                    .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
+                                    .testTag("tag_fixer_auto_scan_toggle"),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SingleLineButtonLabel(
-                                    if (selectedBatchSet.isEmpty()) "SELECT SONGS" else "EDIT (${selectedBatchSet.size})"
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Auto-Tag on New Files Scan",
+                                        style = MaterialTheme.typography.body2,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        if (networkAllowed) {
+                                            "Clean filenames and match missing tags when new songs arrive"
+                                        } else {
+                                            "Clean filenames offline when new songs arrive"
+                                        },
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Switch(
+                                    checked = autoTagOnScan,
+                                    onCheckedChange = onToggleAutoTagOnScan
                                 )
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onlyMissingMetadata = !onlyMissingMetadata }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = onlyMissingMetadata, onCheckedChange = { onlyMissingMetadata = it })
+                                Text(
+                                    if (selectedBatchSet.isNotEmpty()) {
+                                        "Only auto-target missing info when target cleared"
+                                    } else {
+                                        "Only target tracks missing metadata or art"
+                                    },
+                                    style = MaterialTheme.typography.body2
+                                )
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { embedCoverArt = !embedCoverArt }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = embedCoverArt, onCheckedChange = { embedCoverArt = it })
+                                Text("Download & embed cover art on apply", style = MaterialTheme.typography.body2)
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { overwriteExisting = !overwriteExisting }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = overwriteExisting, onCheckedChange = { overwriteExisting = it })
+                                Text("Allow overwriting existing online fields", style = MaterialTheme.typography.body2)
                             }
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onlyMissingMetadata = !onlyMissingMetadata },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = onlyMissingMetadata, onCheckedChange = { onlyMissingMetadata = it })
-                        Text(
-                            if (selectedBatchSet.isNotEmpty()) "Only auto-target missing metadata when batch cleared" else "Only target tracks missing metadata/art",
-                            style = MaterialTheme.typography.body2
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { embedCoverArt = !embedCoverArt },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = embedCoverArt, onCheckedChange = { embedCoverArt = it })
-                        Text("Download & embed cover art on apply", style = MaterialTheme.typography.body2)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { overwriteExisting = !overwriteExisting },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = overwriteExisting, onCheckedChange = { overwriteExisting = it })
-                        Text("Allow overwriting existing online fields", style = MaterialTheme.typography.body2)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
                         OutlinedButton(
-                            onClick = { viewModel.scanOfflineTagFixes() },
+                            onClick = { viewModel.scanOfflineTagFixes(selectedTrackIds = selectedBatchSet) },
                             enabled = !state.isRunning,
                             shape = MaterialTheme.shapes.small,
                             contentPadding = CadenceButtonDefaults.CompactContentPadding,
@@ -1181,7 +1337,7 @@ private fun AutoTagFixerTab(
             item {
                 EmptyStateView(
                     title = "No Pending Tag Fixes",
-                    subtitle = "Run Offline Fix Scan to inspect filenames & capitalization, or Fetch Online to match missing metadata & covers.",
+                    subtitle = "Choose target tracks or run Offline Fix Scan / Fetch Online above.",
                     icon = AppIcons.AutoFixHigh
                 )
             }
@@ -1235,16 +1391,21 @@ private fun AutoLyricFetcherTab(
     networkAllowed: Boolean,
     autoLyricsOnScan: Boolean,
     storageModeLabel: String,
-    hPad: androidx.compose.ui.unit.Dp,
+    hPad: Dp,
+    selectedBatchTrackIds: List<Long>,
+    onClearBatchSelection: () -> Unit,
+    onOpenBatchPicker: () -> Unit,
     onToggleAutoLyricsOnScan: (Boolean) -> Unit,
     onEnableOnlineLookups: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val state by viewModel.batchLyricFetchState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     var onlyMissingLyrics by rememberSaveable { mutableStateOf(true) }
     var preferSynced by rememberSaveable { mutableStateOf(true) }
+    val selectedBatchSet = remember(selectedBatchTrackIds) { selectedBatchTrackIds.toSet() }
     val writePermissionHelper = rememberStorageWritePermissionHelper { msg ->
         viewModel.showMessage(msg)
     }
@@ -1253,31 +1414,34 @@ private fun AutoLyricFetcherTab(
         modifier = Modifier.fillMaxSize().testTag("lyric_fetcher_tab"),
         contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
     ) {
-        item {
+        item(key = "lyric_fetcher_header") {
             Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            "Batch Auto Lyric Fetcher",
-                            style = MaterialTheme.typography.subtitle1,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(CadenceSpacing.sm))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SYNCED & PLAIN LYRICS",
+                                style = MaterialTheme.typography.overline,
+                                color = MaterialTheme.colors.primary
+                            )
+                            Text(
+                                text = "Batch Auto Lyric Fetcher",
+                                style = MaterialTheme.typography.subtitle1,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         IconButton(
                             onClick = onOpenSettings,
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
-                                .background(ext.tonalSurface)
-                                .border(0.8.dp, ext.subtleBorder, CircleShape)
                                 .cadencePressScale()
                                 .testTag("lyric_fetcher_open_settings_inline_btn")
                         ) {
@@ -1290,59 +1454,105 @@ private fun AutoLyricFetcherTab(
                         }
                     }
                     Text(
-                        "Automatically searches enabled lyric providers (LRCLIB & configured keys) across your library and saves synchronized .LRC or plain lyrics using your preferred storage mode ($storageModeLabel).",
+                        text = "Search enabled lyric providers and save .LRC or plain lyrics using storage mode ($storageModeLabel).",
                         style = MaterialTheme.typography.caption,
                         color = ext.subtleText
                     )
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
+
+        item(key = "lyric_fetcher_target_selector") {
+            ToolBatchTargetSelectorBand(
+                allTracks = allTracks,
+                selectedTrackIds = selectedBatchSet,
+                emptyIcon = AppIcons.Lyrics,
+                emptyTitle = if (onlyMissingLyrics) "Auto Target: Missing Lyrics" else "Auto Target: Library Batch (50)",
+                emptySubtitle = "Tap to browse Songs, Albums, Artists & Playlists",
+                selectedSubtitle = "Batch lyric fetch will target selected tracks",
+                hPad = hPad,
+                enabled = !state.isRunning,
+                selectorTestTag = "lyric_fetcher_select_tracks_btn",
+                clearTestTag = "lyric_fetcher_clear_selection_btn",
+                onOpenPicker = onOpenBatchPicker,
+                onClearSelection = onClearBatchSelection
+            )
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
+
+        item(key = "lyric_fetcher_options_actions") {
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                ) {
                     Surface(
                         color = ext.tonalSurface,
                         shape = RoundedCornerShape(CadenceRadius.sm),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleAutoLyricsOnScan(!autoLyricsOnScan) }
-                            .testTag("lyric_fetcher_auto_scan_toggle")
+                        border = BorderStroke(0.6.dp, ext.subtleBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "Auto-Fetch Lyrics on New Files Scan",
-                                    style = MaterialTheme.typography.body2,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    if (networkAllowed) {
-                                        "Automatically searches & saves missing lyrics when new audio files are scanned"
-                                    } else {
-                                        "Requires online lookups enabled to fetch lyrics on scan"
-                                    },
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleAutoLyricsOnScan(!autoLyricsOnScan) }
+                                    .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm)
+                                    .testTag("lyric_fetcher_auto_scan_toggle"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "Auto-Fetch Lyrics on New Files Scan",
+                                        style = MaterialTheme.typography.body2,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        if (networkAllowed) {
+                                            "Search and save missing lyrics automatically for new songs"
+                                        } else {
+                                            "Requires online lookups enabled to fetch lyrics on scan"
+                                        },
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Switch(
+                                    checked = autoLyricsOnScan,
+                                    onCheckedChange = onToggleAutoLyricsOnScan
                                 )
                             }
-                            Switch(
-                                checked = autoLyricsOnScan,
-                                onCheckedChange = onToggleAutoLyricsOnScan
-                            )
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onlyMissingLyrics = !onlyMissingLyrics }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = onlyMissingLyrics, onCheckedChange = { onlyMissingLyrics = it })
+                                Text(
+                                    if (selectedBatchSet.isNotEmpty()) {
+                                        "Only tracks missing lyrics when target cleared"
+                                    } else {
+                                        "Only tracks missing lyrics"
+                                    },
+                                    style = MaterialTheme.typography.body2
+                                )
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { preferSynced = !preferSynced }
+                                    .padding(horizontal = CadenceSpacing.sm, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = preferSynced, onCheckedChange = { preferSynced = it })
+                                Text("Prefer time-synced LRC lyrics", style = MaterialTheme.typography.body2)
+                            }
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { onlyMissingLyrics = !onlyMissingLyrics },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = onlyMissingLyrics, onCheckedChange = { onlyMissingLyrics = it })
-                        Text("Only tracks missing lyrics", style = MaterialTheme.typography.body2)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clickable { preferSynced = !preferSynced },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(checked = preferSynced, onCheckedChange = { preferSynced = it })
-                        Text("Prefer time-synced LRC lyrics", style = MaterialTheme.typography.body2)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
@@ -1355,30 +1565,43 @@ private fun AutoLyricFetcherTab(
                                     writePermissionHelper.requestRuntimeStoragePermission {
                                         viewModel.startBatchLyricFetch(
                                             onlyMissingLyrics = onlyMissingLyrics,
-                                            preferSynced = preferSynced
+                                            preferSynced = preferSynced,
+                                            selectedTrackIds = selectedBatchSet
                                         )
                                     }
                                 } else {
                                     viewModel.startBatchLyricFetch(
                                         onlyMissingLyrics = onlyMissingLyrics,
-                                        preferSynced = preferSynced
+                                        preferSynced = preferSynced,
+                                        selectedTrackIds = selectedBatchSet
                                     )
                                 }
                             },
                             enabled = !state.isRunning && networkAllowed,
                             shape = MaterialTheme.shapes.small,
+                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
                             elevation = cadenceButtonElevation(),
-                            modifier = Modifier.weight(1f).testTag("lyric_fetcher_start_btn")
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                .testTag("lyric_fetcher_start_btn")
                         ) {
                             Icon(AppIcons.Lyrics, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel(if (state.isRunning) "FETCHING..." else "FETCH LYRICS")
+                            SingleLineButtonLabel(
+                                when {
+                                    state.isRunning -> "FETCHING..."
+                                    selectedBatchSet.isNotEmpty() -> "FETCH SELECTED (${selectedBatchSet.size})"
+                                    else -> "FETCH LYRICS"
+                                }
+                            )
                         }
                         if (state.isRunning) {
                             OutlinedButton(
                                 onClick = { viewModel.cancelBatchLyricFetch() },
                                 shape = MaterialTheme.shapes.small,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colors.error)
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colors.error),
+                                modifier = Modifier.heightIn(min = CadenceButtonDefaults.MinVisualHeight)
                             ) {
                                 SingleLineButtonLabel("STOP", color = MaterialTheme.colors.error)
                             }
@@ -1407,7 +1630,7 @@ private fun AutoLyricFetcherTab(
             Divider(color = ext.dividerColor)
         }
 
-        item {
+        item(key = "lyric_fetcher_status") {
             if (state.isRunning || state.summaryText.isNotBlank()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (state.isRunning) {
@@ -1448,7 +1671,7 @@ private fun AutoLyricFetcherTab(
             } else {
                 EmptyStateView(
                     title = "Fetch Missing Library Lyrics",
-                    subtitle = "Tap Fetch Lyrics above to automatically populate synchronized LRC files across your library.",
+                    subtitle = "Choose target tracks or tap Fetch Lyrics above to populate synchronized .LRC files.",
                     icon = AppIcons.Lyrics
                 )
             }
@@ -1457,237 +1680,66 @@ private fun AutoLyricFetcherTab(
 }
 
 @Composable
-private fun TagFixerTrackPickerDialog(
-    allTracks: List<TrackEntity>,
-    initialSelectedIds: Set<Long>,
-    hPad: Dp,
-    onConfirmSelection: (Set<Long>) -> Unit,
+private fun ToolsTagFixerLibraryPicker(
+    viewModel: MainViewModel,
+    initialSelectedTrackIds: List<Long>,
+    onConfirm: (List<Long>) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val ext = LocalCadenceTheme.current
-    var query by remember { mutableStateOf("") }
-    var onlyMissingFilter by remember { mutableStateOf(false) }
-    var draftSelected by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+    CadenceLibraryPickerScreen(
+        title = "Select Tracks for Tag Fixer",
+        subtitle = "Browse Songs, Albums, Artists & Playlists",
+        allTracks = allTracks,
+        playlists = playlists,
+        playlistCoverMap = playlistCoverMap,
+        onLoadPlaylistTracks = { plId ->
+            viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
+        },
+        multiSelect = true,
+        initialSelectedTrackIds = initialSelectedTrackIds,
+        allowEmptyConfirm = true,
+        customFilterLabel = "Missing Info / Art",
+        customFilterPredicate = { t ->
+            t.artist.equals("Unknown Artist", true) ||
+                t.album.equals("Unknown Album", true) ||
+                t.genre.isBlank() ||
+                t.year == 0 ||
+                (!t.hasEmbeddedArtwork && t.artworkUri == null)
+        },
+        onConfirmMulti = onConfirm,
+        onDismiss = onDismiss
+    )
+}
 
-    val filteredTracks = remember(allTracks, query, onlyMissingFilter) {
-        val q = query.trim().lowercase()
-        allTracks.filter { t ->
-            val matchesFilter = if (onlyMissingFilter) {
-                t.artist.equals("Unknown Artist", true) ||
-                    t.album.equals("Unknown Album", true) ||
-                    t.genre.isBlank() ||
-                    t.year == 0 ||
-                    (!t.hasEmbeddedArtwork && t.artworkUri == null)
-            } else true
-            val matchesQuery = q.isEmpty() ||
-                t.title.lowercase().contains(q) ||
-                t.artist.lowercase().contains(q) ||
-                t.album.lowercase().contains(q) ||
-                t.fileName.lowercase().contains(q)
-            matchesFilter && matchesQuery
-        }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            color = MaterialTheme.colors.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("tag_fixer_track_picker_dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-            ) {
-                CadenceAdaptiveTopBar(
-                    title = {
-                        Text(
-                            text = "Select Tracks (${draftSelected.size})",
-                            style = MaterialTheme.typography.h6,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onDismiss, modifier = Modifier.minimumInteractiveComponentSize()) {
-                            Icon(Icons.Default.Close, contentDescription = "Close")
-                        }
-                    },
-                    actions = {
-                        TextButton(
-                            onClick = {
-                                val shownIds = filteredTracks.map { it.id }.toSet()
-                                val allShownSelected = shownIds.isNotEmpty() && shownIds.all { it in draftSelected }
-                                draftSelected = if (allShownSelected) {
-                                    draftSelected - shownIds
-                                } else {
-                                    draftSelected + shownIds
-                                }
-                            }
-                        ) {
-                            val shownIds = filteredTracks.map { it.id }
-                            val allShownSelected = shownIds.isNotEmpty() && shownIds.all { it in draftSelected }
-                            SingleLineButtonLabel(if (allShownSelected) "DESELECT" else "SELECT ALL")
-                        }
-                    }
-                )
-                Divider(color = ext.dividerColor)
-
-                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                    ) {
-                        OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            placeholder = { Text("Search title, artist, album, or filename", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (query.isNotEmpty()) {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(Icons.Default.Close, contentDescription = "Clear search")
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().height(56.dp).testTag("tag_fixer_picker_search")
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CadenceFilterChip(
-                                selected = !onlyMissingFilter,
-                                onClick = { onlyMissingFilter = false },
-                                label = "All (${allTracks.size})"
-                            )
-                            CadenceFilterChip(
-                                selected = onlyMissingFilter,
-                                onClick = { onlyMissingFilter = true },
-                                label = "Missing Info / Art"
-                            )
-                            Spacer(Modifier.weight(1f))
-                            if (draftSelected.isNotEmpty()) {
-                                TextButton(onClick = { draftSelected = emptySet() }) {
-                                    SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
-                                }
-                            }
-                        }
-                    }
-                }
-                Divider(color = ext.dividerColor)
-
-                if (filteredTracks.isEmpty()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        EmptyStateView(
-                            title = "No Matching Tracks",
-                            subtitle = "Adjust your search query or filter.",
-                            icon = Icons.Default.Search
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = CadenceSpacing.md)
-                    ) {
-                        items(filteredTracks, key = { it.id }, contentType = { "picker_track" }) { track ->
-                            val isSelected = track.id in draftSelected
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        draftSelected = if (isSelected) draftSelected - track.id else draftSelected + track.id
-                                    }
-                                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = isSelected,
-                                    onCheckedChange = { checked ->
-                                        draftSelected = if (checked) draftSelected + track.id else draftSelected - track.id
-                                    },
-                                    modifier = Modifier.testTag("tag_fixer_pick_track_${track.id}")
-                                )
-                                Spacer(Modifier.width(CadenceSpacing.xs))
-                                TrackArtwork(
-                                    artworkUri = track.artworkUri,
-                                    contentUri = track.contentUri,
-                                    contentDescription = track.title,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(CadenceRadius.xs))
-                                )
-                                Spacer(Modifier.width(CadenceSpacing.sm))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = cleanUiTag(track.title),
-                                        style = MaterialTheme.typography.body2,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val missingArt = !track.hasEmbeddedArtwork && track.artworkUri == null
-                                    val sub = buildString {
-                                        append(cleanUiTag(track.artist))
-                                        if (track.album.isNotBlank() && !track.album.equals("Unknown Album", true)) {
-                                            append(" • ${cleanUiTag(track.album)}")
-                                        }
-                                        if (missingArt) append(" • No Cover")
-                                    }
-                                    Text(
-                                        text = sub,
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Divider(color = ext.dividerColor.copy(alpha = 0.6f))
-                        }
-                    }
-                }
-
-                Divider(color = ext.dividerColor)
-                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                    ) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            shape = MaterialTheme.shapes.small,
-                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                        ) {
-                            SingleLineButtonLabel("CANCEL")
-                        }
-                        Button(
-                            onClick = { onConfirmSelection(draftSelected) },
-                            shape = MaterialTheme.shapes.small,
-                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                            elevation = cadenceButtonElevation(),
-                            modifier = Modifier
-                                .weight(1.4f)
-                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                .testTag("tag_fixer_picker_done_btn")
-                        ) {
-                            SingleLineButtonLabel("USE SELECTED (${draftSelected.size})")
-                        }
-                    }
-                }
-            }
-        }
-    }
+@Composable
+private fun ToolsLyricFetcherLibraryPicker(
+    viewModel: MainViewModel,
+    initialSelectedTrackIds: List<Long>,
+    onConfirm: (List<Long>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+    CadenceLibraryPickerScreen(
+        title = "Select Tracks for Lyrics",
+        subtitle = "Browse Songs, Albums, Artists & Playlists",
+        allTracks = allTracks,
+        playlists = playlists,
+        playlistCoverMap = playlistCoverMap,
+        onLoadPlaylistTracks = { plId ->
+            viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
+        },
+        multiSelect = true,
+        initialSelectedTrackIds = initialSelectedTrackIds,
+        allowEmptyConfirm = true,
+        customFilterLabel = "Missing Lyrics",
+        customFilterPredicate = { !it.hasLyrics },
+        defaultCustomFilterActive = true,
+        onConfirmMulti = onConfirm,
+        onDismiss = onDismiss
+    )
 }

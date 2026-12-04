@@ -17,14 +17,15 @@ import org.junit.Test
 class SmartPlaylistEvaluatorTest {
 
     @Test
-    fun buildSmartPlaylistQuery_compilesNestedGroupsCompletionStatsAndUserTags() {
+    fun buildSmartPlaylistQuery_compilesNestedGroupsCompletionStatsAndComment() {
+        assertTrue(SmartField.entries.none { it.name == "USER_TAGS" })
         val definition = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
                 id = "root",
                 combinator = SmartCombinator.ALL,
                 conditions = listOf(
                     SmartCondition("c1", SmartField.COMPLETION_PCT, SmartOperator.GREATER_THAN, "85"),
-                    SmartCondition("c2", SmartField.USER_TAGS, SmartOperator.CONTAINS, "workout"),
+                    SmartCondition("c2", SmartField.COMMENT, SmartOperator.CONTAINS, "workout"),
                     SmartCondition("c3", SmartField.SKIP_COUNT, SmartOperator.GREATER_THAN, "5", exclude = true)
                 ),
                 childGroups = listOf(
@@ -47,7 +48,7 @@ class SmartPlaylistEvaluatorTest {
 
         assertTrue(sql.contains("isAvailable = 1"))
         assertTrue(sql.contains("(totalListenMs * 100.0) / (durationMs * (playCount + skipCount))"))
-        assertTrue(sql.contains("customTags LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("comment LIKE '%' || ? || '%' COLLATE NOCASE"))
         assertTrue(sql.contains("NOT (skipCount > ?)"))
         assertTrue(sql.contains("genre = ? COLLATE NOCASE) OR (year BETWEEN ? AND ?"))
         assertTrue(sql.contains("ORDER BY playCount DESC"))

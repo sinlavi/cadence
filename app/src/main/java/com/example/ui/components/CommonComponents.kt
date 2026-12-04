@@ -250,13 +250,9 @@ import com.example.data.db.FolderSummary
 import com.example.data.db.GenreSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
-import com.example.data.db.STREAM_FEED_TAG_PREFIX
-import com.example.data.db.STREAM_KIND_TAG_PREFIX
 import com.example.data.db.SmartPlaylistEntity
-import com.example.data.db.StreamMediaKind
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
-import com.example.data.stream.StreamRepository
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.preferences.ScreenSortPreference
 import com.example.player.PlaybackProgressState
@@ -390,6 +386,7 @@ fun TrackListItem(
     dimContent: Boolean = false,
     placeholderKind: ArtworkKind = ArtworkKind.TRACK,
     trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
+    showMoreButton: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -531,7 +528,6 @@ fun TrackListItem(
             val displayTitle = cleanUiTag(track.title)
             val displayArtist = cleanUiTag(track.artist)
             val displayAlbum = cleanUiTag(track.album)
-            val isStreamItem = track.id <= -10_000L
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -606,16 +602,12 @@ fun TrackListItem(
                 }
                 Spacer(Modifier.width(4.dp))
             }
-            val qualityBadge = remember(track.format, track.bitDepth, track.sampleRateHz, isStreamItem) {
-                if (isStreamItem) {
-                    null
-                } else {
-                    val fmt = track.format.uppercase()
-                    when {
-                        track.bitDepth >= 24 || track.sampleRateHz >= 88200 -> if (fmt in HI_RES_ROW_FORMATS) "$fmt 24b" else "HI-RES"
-                        fmt in LOSSLESS_ROW_FORMATS -> fmt
-                        else -> null
-                    }
+            val qualityBadge = remember(track.format, track.bitDepth, track.sampleRateHz) {
+                val fmt = track.format.uppercase()
+                when {
+                    track.bitDepth >= 24 || track.sampleRateHz >= 88200 -> if (fmt in HI_RES_ROW_FORMATS) "$fmt 24b" else "HI-RES"
+                    fmt in LOSSLESS_ROW_FORMATS -> fmt
+                    else -> null
                 }
             }
             if (qualityBadge != null) {
@@ -669,25 +661,25 @@ fun TrackListItem(
                 }
                 Spacer(Modifier.width(4.dp))
             }
-            if (track.durationMs > 0L || !isStreamItem) {
-                Text(
-                    text = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) },
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = ext.subtleText
-                )
-            }
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("track_more_${track.id}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "Track actions",
-                    tint = ext.subtleText,
-                    modifier = Modifier.size(18.dp)
-                )
+            Text(
+                text = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) },
+                style = MaterialTheme.typography.caption.tabular(),
+                color = ext.subtleText
+            )
+            if (showMoreButton) {
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("track_more_${track.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Track actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
     }
     }
@@ -1067,10 +1059,12 @@ fun CollectionListRow(
     selectionMode: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
-    onMoreClick: () -> Unit,
+    onMoreClick: () -> Unit = {},
     showDivider: Boolean = true,
     onSwipePlayNext: (() -> Unit)? = null,
     onSwipeAddToQueue: (() -> Unit)? = null,
+    showMoreButton: Boolean = true,
+    trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -1215,16 +1209,22 @@ fun CollectionListRow(
                 color = ext.subtleText
             )
         }
-        IconButton(
-            onClick = onMoreClick,
-            modifier = Modifier.size(34.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "More actions for $title",
-                tint = ext.subtleText,
-                modifier = Modifier.size(18.dp)
-            )
+        if (trailingExtraContent != null) {
+            Spacer(Modifier.width(CadenceSpacing.xs))
+            trailingExtraContent()
+        }
+        if (showMoreButton) {
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More actions for $title",
+                    tint = ext.subtleText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
     }
@@ -1239,7 +1239,6 @@ fun CollectionBatchActionBar(
     onAddToQueue: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
     onBatchTagEdit: (() -> Unit)? = null,
-    onManageUserTags: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
@@ -1292,11 +1291,6 @@ fun CollectionBatchActionBar(
                 DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
                     DropdownMenuItem(onClick = { overflowOpen = false; onPlayNext() }) {
                         Text("Play Next")
-                    }
-                    if (onManageUserTags != null) {
-                        DropdownMenuItem(onClick = { overflowOpen = false; onManageUserTags() }) {
-                            Text("User Tags")
-                        }
                     }
                     if (onBatchTagEdit != null) {
                         DropdownMenuItem(onClick = { overflowOpen = false; onBatchTagEdit() }) {
@@ -2847,7 +2841,6 @@ fun TrackActionsSheet(
     onGoToAlbum: () -> Unit,
     onGoToArtist: () -> Unit,
     onOpenTagEditor: () -> Unit,
-    onManageUserTags: () -> Unit,
     onOpenLyrics: () -> Unit,
     onPlaySimilarRadio: (() -> Unit)? = null,
     onTrimAudio: (() -> Unit)? = null,
@@ -2857,33 +2850,10 @@ fun TrackActionsSheet(
     onShare: () -> Unit,
     onExcludeFolder: () -> Unit,
     onDelete: () -> Unit,
-    onUseCoverColorsAsTheme: (() -> Unit)? = null,
-    onOpenPodcastShow: (() -> Unit)? = null,
-    onOpenEpisodeReader: (() -> Unit)? = null,
-    onOpenShowSettings: (() -> Unit)? = null,
-    onToggleEpisodePlayed: (() -> Unit)? = null,
-    episodeIsPlayed: Boolean? = null,
-    onDownloadStream: (() -> Unit)? = null,
-    onCancelStreamDownload: (() -> Unit)? = null,
-    onDeleteStreamDownload: (() -> Unit)? = null,
-    onScheduleStreamDownload: (() -> Unit)? = null,
-    streamIsDownloaded: Boolean = false,
-    streamIsDownloading: Boolean = false,
-    streamIsScheduled: Boolean = false,
-    onCopyStreamUrl: (() -> Unit)? = null,
-    onTogglePinStream: (() -> Unit)? = null,
-    streamIsPinned: Boolean = false,
-    onRemoveStreamEntry: (() -> Unit)? = null
+    onUseCoverColorsAsTheme: (() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val ratingMode = LocalRatingSystemMode.current
-    val streamKind = remember(track.customTags) {
-        StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
-    }
-    val isTransientStream = track.id <= -10_000L || streamKind != null
-    val isPodcastEpisode = streamKind == StreamMediaKind.PODCAST_EPISODE.name
-    val isRadioStream = streamKind == StreamMediaKind.RADIO.name
-    val hasOfflineLocalFile = !isTransientStream || (track.filePath.isNotBlank() && java.io.File(track.filePath).exists())
 
     Column(
         modifier = Modifier
@@ -2902,52 +2872,43 @@ fun TrackActionsSheet(
                 artworkUri = track.artworkUri,
                 contentUri = track.contentUri,
                 contentDescription = track.title,
-                placeholderKind = if (isRadioStream) ArtworkKind.ARTIST else ArtworkKind.TRACK,
                 modifier = Modifier.size(48.dp)
             )
             Spacer(Modifier.width(CadenceSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(cleanUiTag(track.title), style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val headerSub = when {
-                    isPodcastEpisode -> "${cleanUiTag(track.artist)} • ${if (streamIsDownloaded) "Offline Podcast" else "Podcast Episode"}"
-                    isRadioStream -> "${cleanUiTag(track.artist)} • Live Radio"
-                    isTransientStream -> "${cleanUiTag(track.artist)} • ${track.album}"
-                    else -> "${cleanUiTag(track.artist)} • ${cleanUiTag(track.album)}"
-                }
-                Text(headerSub, style = MaterialTheme.typography.caption, color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${cleanUiTag(track.artist)} • ${cleanUiTag(track.album)}",
+                    style = MaterialTheme.typography.caption,
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
         if (onPlayNow != null) {
-            SheetActionRow(Icons.Default.PlayArrow, if (isRadioStream) "Tune Live" else "Play Now") { onPlayNow(); onDismiss() }
+            SheetActionRow(Icons.Default.PlayArrow, "Play Now") { onPlayNow(); onDismiss() }
         }
         SheetActionRow(AppIcons.PlaylistPlay, "Play Next") { onPlayNext(); onDismiss() }
         SheetActionRow(AppIcons.QueueMusic, "Add to Queue") { onAddToEnd(); onDismiss() }
-        if (!isTransientStream && onPlaySimilarRadio != null) {
+        if (onPlaySimilarRadio != null) {
             SheetActionRow(AppIcons.Radio, "Play Similar Radio") { onPlaySimilarRadio(); onDismiss() }
         }
-        if (!isTransientStream) {
-            SheetActionRow(AppIcons.PlaylistAdd, "Add to Playlist") { onAddToPlaylist(); onDismiss() }
-        }
+        SheetActionRow(AppIcons.PlaylistAdd, "Add to Playlist") { onAddToPlaylist(); onDismiss() }
         if (onRemoveFromPlaylist != null) {
             SheetActionRow(AppIcons.PlaylistRemove, "Remove from Playlist") { onRemoveFromPlaylist(); onDismiss() }
         }
-        val canFavoriteStream = isPodcastEpisode || isRadioStream
-        if (onToggleFavorite != null && (canFavoriteStream || (!isTransientStream && ratingMode == RatingSystemMode.HEARTS))) {
-            val favLabel = when {
-                isPodcastEpisode -> if (track.isFavorite) "Remove from Liked Episodes" else "Like & Add to Library"
-                isRadioStream -> if (track.isFavorite) "Remove Favorite Station" else "Save Favorite Station"
-                else -> if (track.isFavorite) "Remove from Favorites" else "Add to Favorites"
-            }
+        if (onToggleFavorite != null && ratingMode == RatingSystemMode.HEARTS) {
             SheetActionRow(
                 icon = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                label = favLabel,
+                label = if (track.isFavorite) "Remove from Favorites" else "Add to Favorites",
                 tint = if (track.isFavorite) MaterialTheme.colors.secondary else MaterialTheme.colors.onSurface
             ) {
                 onToggleFavorite()
                 onDismiss()
             }
-        } else if (!isTransientStream && ratingMode == RatingSystemMode.STARS && onSetRating != null) {
+        } else if (ratingMode == RatingSystemMode.STARS && onSetRating != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2979,95 +2940,31 @@ fun TrackActionsSheet(
             }
         }
         Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
-        if (isTransientStream) {
-            if (onOpenPodcastShow != null) {
-                SheetActionRow(AppIcons.Podcasts, "Go to Podcast Show") { onOpenPodcastShow(); onDismiss() }
-            }
-            if (onOpenEpisodeReader != null) {
-                SheetActionRow(AppIcons.MenuBook, "Open Episode Reader & Chapters") { onOpenEpisodeReader(); onDismiss() }
-            }
-            if (onOpenShowSettings != null) {
-                SheetActionRow(AppIcons.Tune, "Show Settings & Auto-Download") { onOpenShowSettings(); onDismiss() }
-            }
-            if (onToggleEpisodePlayed != null && episodeIsPlayed != null) {
-                SheetActionRow(
-                    icon = Icons.Default.Check,
-                    label = if (episodeIsPlayed) "Mark as Unplayed" else "Mark as Played"
-                ) { onToggleEpisodePlayed(); onDismiss() }
-            }
-            if (streamIsDownloading && onCancelStreamDownload != null) {
-                SheetActionRow(Icons.Default.Close, "Cancel Download", tint = MaterialTheme.colors.error) {
-                    onCancelStreamDownload()
-                    onDismiss()
-                }
-            } else if (streamIsDownloaded && onDeleteStreamDownload != null) {
-                SheetActionRow(AppIcons.CloudDone, "Delete Offline Copy", tint = MaterialTheme.colors.error) {
-                    onDeleteStreamDownload()
-                    onDismiss()
-                }
-            } else if (!isRadioStream) {
-                if (onDownloadStream != null) {
-                    SheetActionRow(AppIcons.FileDownload, "Download Offline") { onDownloadStream(); onDismiss() }
-                }
-                if (onScheduleStreamDownload != null) {
-                    SheetActionRow(
-                        AppIcons.Schedule,
-                        if (streamIsScheduled) "Cancel Scheduled Auto-Download" else "Schedule Auto-Download…"
-                    ) { onScheduleStreamDownload(); onDismiss() }
-                }
-            }
-            if (onTogglePinStream != null) {
-                SheetActionRow(AppIcons.PushPin, if (streamIsPinned) "Unpin from Top" else "Pin to Top") {
-                    onTogglePinStream()
-                    onDismiss()
-                }
-            }
-            if (onCopyStreamUrl != null) {
-                SheetActionRow(AppIcons.ContentCopy, "Copy Stream URL") { onCopyStreamUrl(); onDismiss() }
-            }
-            if (onUseCoverColorsAsTheme != null && !track.artworkUri.isNullOrBlank()) {
-                SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
-            }
-            if (hasOfflineLocalFile && onTrimAudio != null) {
-                SheetActionRow(AppIcons.ContentCut, "Trim Offline Audio") { onTrimAudio(); onDismiss() }
-            }
-            Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
-            SheetActionRow(Icons.Default.Info, "Stream & Codec Details") { onShowFileInfo(); onDismiss() }
-            SheetActionRow(Icons.Default.Share, "Share Stream Link") { onShare(); onDismiss() }
-            if (onRemoveStreamEntry != null) {
-                SheetActionRow(Icons.Default.Delete, "Remove", tint = MaterialTheme.colors.error) {
-                    onRemoveStreamEntry()
-                    onDismiss()
-                }
-            }
-        } else {
-            SheetActionRow(AppIcons.Album, "Go to Album") { onGoToAlbum(); onDismiss() }
-            SheetActionRow(AppIcons.Person, "Go to Artist") { onGoToArtist(); onDismiss() }
-            SheetActionRow(AppIcons.Lyrics, "Lyrics & Sync Studio") { onOpenLyrics(); onDismiss() }
-            SheetActionRow(Icons.Default.Edit, "Edit Tags & Artwork") { onOpenTagEditor(); onDismiss() }
-            SheetActionRow(AppIcons.Label, "User-Defined Tags") { onManageUserTags(); onDismiss() }
-            if (onUseCoverColorsAsTheme != null && (!track.artworkUri.isNullOrBlank() || track.hasEmbeddedArtwork)) {
-                SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
-            }
-            if (onTrimAudio != null) {
-                SheetActionRow(AppIcons.ContentCut, "Trim Audio") { onTrimAudio(); onDismiss() }
-            }
-            if (onMergeAudio != null) {
-                SheetActionRow(AppIcons.MergeType, "Merge Audio") { onMergeAudio(); onDismiss() }
-            }
-            if (onRenameFile != null) {
-                SheetActionRow(AppIcons.DriveFileRenameOutline, "Rename Audio File") { onRenameFile(); onDismiss() }
-            }
-            Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
-            SheetActionRow(Icons.Default.Info, "File & Codec Details") { onShowFileInfo(); onDismiss() }
-            SheetActionRow(Icons.Default.Share, "Share Audio File") { onShare(); onDismiss() }
-            if (track.folderPath.isNotBlank()) {
-                SheetActionRow(AppIcons.FolderOff, "Exclude Folder") { onExcludeFolder(); onDismiss() }
-            }
-            SheetActionRow(Icons.Default.Delete, "Delete File from Device", tint = MaterialTheme.colors.error) {
-                onDelete()
-                onDismiss()
-            }
+        SheetActionRow(AppIcons.Album, "Go to Album") { onGoToAlbum(); onDismiss() }
+        SheetActionRow(AppIcons.Person, "Go to Artist") { onGoToArtist(); onDismiss() }
+        SheetActionRow(AppIcons.Lyrics, "Lyrics & Sync Studio") { onOpenLyrics(); onDismiss() }
+        SheetActionRow(Icons.Default.Edit, "Edit Tags & Artwork") { onOpenTagEditor(); onDismiss() }
+        if (onUseCoverColorsAsTheme != null && (!track.artworkUri.isNullOrBlank() || track.hasEmbeddedArtwork)) {
+            SheetActionRow(AppIcons.Palette, "Set Cover Colors as Theme") { onUseCoverColorsAsTheme(); onDismiss() }
+        }
+        if (onTrimAudio != null) {
+            SheetActionRow(AppIcons.ContentCut, "Trim Audio") { onTrimAudio(); onDismiss() }
+        }
+        if (onMergeAudio != null) {
+            SheetActionRow(AppIcons.MergeType, "Merge Audio") { onMergeAudio(); onDismiss() }
+        }
+        if (onRenameFile != null) {
+            SheetActionRow(AppIcons.DriveFileRenameOutline, "Rename Audio File") { onRenameFile(); onDismiss() }
+        }
+        Divider(color = ext.dividerColor, modifier = Modifier.padding(vertical = CadenceSpacing.xs))
+        SheetActionRow(Icons.Default.Info, "File & Codec Details") { onShowFileInfo(); onDismiss() }
+        SheetActionRow(Icons.Default.Share, "Share Audio File") { onShare(); onDismiss() }
+        if (track.folderPath.isNotBlank()) {
+            SheetActionRow(AppIcons.FolderOff, "Exclude Folder") { onExcludeFolder(); onDismiss() }
+        }
+        SheetActionRow(Icons.Default.Delete, "Delete File from Device", tint = MaterialTheme.colors.error) {
+            onDelete()
+            onDismiss()
         }
     }
 }
@@ -3278,7 +3175,6 @@ fun CodecInfoDialog(
                 InfoRow("File Size", TextNormalizer.formatFileSize(track.fileSizeBytes))
                 InfoRow("ReplayGain", track.replayGainTrackDb?.let { "$it dB" } ?: "Not present")
                 InfoRow("Plays / Skips", "${track.playCount} plays • ${track.skipCount} skips")
-                InfoRow("User Tags", track.customTags.ifBlank { "None" })
                 InfoRow("Location", track.filePath.ifBlank { track.contentUri })
 
                 if (onUpdatePerTrackVolumeGain != null || onToggleMonoAudio != null || onChangeStereoBalance != null) {
@@ -3506,52 +3402,40 @@ fun SortAndFilterDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+fun suggestDefaultPlaylistName(
+    existingNames: Collection<String>,
+    baseName: String = "New Playlist"
+): String {
+    val cleanBase = baseName.trim().ifBlank { "New Playlist" }
+    val normalized = existingNames.map { it.trim().lowercase() }.toSet()
+    if (cleanBase.lowercase() !in normalized) return cleanBase
+    var index = 2
+    while (true) {
+        val candidate = "$cleanBase $index"
+        if (candidate.lowercase() !in normalized) return candidate
+        index++
+    }
+}
+
 @Composable
 fun CreatePlaylistDialog(
-    allTracks: List<TrackEntity> = emptyList(),
-    queueTracks: List<TrackEntity> = emptyList(),
     existingPlaylistNames: Set<String> = emptySet(),
     nameInputTestTag: String = "new_playlist_name_input",
     descInputTestTag: String = "new_playlist_desc_input",
     confirmButtonTestTag: String = "confirm_create_playlist_btn",
-    onCreate: (name: String, description: String, initialTrackIds: List<Long>) -> Unit,
+    onCreate: (name: String, description: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalCadenceTheme.current
     val accent = MaterialTheme.colors.primary
     val focusManager = LocalFocusManager.current
+    val defaultPlaylistName = remember(existingPlaylistNames) {
+        suggestDefaultPlaylistName(existingPlaylistNames)
+    }
 
-    var name by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(defaultPlaylistName) }
     var description by rememberSaveable { mutableStateOf("") }
-    var trackQuery by rememberSaveable { mutableStateOf("") }
-    var selectedTrackIds by rememberSaveable(
-        stateSaver = listSaver(
-            save = { ArrayList(it) },
-            restore = { it.toList() }
-        )
-    ) { mutableStateOf<List<Long>>(emptyList()) }
-    var activeTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Details, 1 = Add Tracks
-    var trackFilterMode by rememberSaveable { mutableIntStateOf(0) } // 0 = All, 1 = Selected, 2 = Favorites, 3 = Queue
 
-    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
-    val selectedIdSet = remember(selectedTrackIds) { selectedTrackIds.toSet() }
-    val selectedTracks = remember(tracksById, selectedTrackIds) {
-        selectedTrackIds.mapNotNull { tracksById[it] }
-    }
-    val previewCoverItems = remember(selectedTracks) {
-        selectedTracks.take(4).map { tr ->
-            PlaylistCoverTuple(
-                playlistId = 0L,
-                artworkUri = tr.artworkUri,
-                contentUri = tr.contentUri,
-                title = tr.title
-            )
-        }
-    }
-    val totalSelectedDurationMs = remember(selectedTracks) {
-        selectedTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
-    }
     val normalizedExisting = remember(existingPlaylistNames) {
         existingPlaylistNames.map { it.trim().lowercase() }.toSet()
     }
@@ -3559,55 +3443,10 @@ fun CreatePlaylistDialog(
     val duplicateExists = cleanName.isNotEmpty() && cleanName.lowercase() in normalizedExisting
     val canCreate = cleanName.isNotEmpty() && !duplicateExists
 
-    val queueIds = remember(queueTracks) { queueTracks.map { it.id }.distinct() }
-    val queueIdSet = remember(queueIds) { queueIds.toSet() }
-    val favoriteTracks = remember(allTracks) { allTracks.filter { it.isFavorite } }
-    val favoriteIds = remember(favoriteTracks) { favoriteTracks.map { it.id }.distinct() }
-    val favoriteIdSet = remember(favoriteIds) { favoriteIds.toSet() }
-    val mostPlayedIds = remember(allTracks) {
-        allTracks.filter { it.playCount > 0 }.sortedByDescending { it.playCount }.take(25).map { it.id }.distinct()
-    }
-    val mostPlayedIdSet = remember(mostPlayedIds) { mostPlayedIds.toSet() }
-    val recentIds = remember(allTracks) {
-        allTracks.sortedByDescending { it.dateAddedSec }.take(25).map { it.id }.distinct()
-    }
-    val recentIdSet = remember(recentIds) { recentIds.toSet() }
-    val losslessIds = remember(allTracks) {
-        allTracks.filter {
-            com.example.core.util.AudioFormatSupport.isLosslessFormat(it.format, it.codec, it.bitDepth)
-        }.take(30).map { it.id }.distinct()
-    }
-    val losslessIdSet = remember(losslessIds) { losslessIds.toSet() }
-
-    val baseTrackPool = remember(allTracks, selectedTracks, favoriteTracks, queueTracks, trackFilterMode) {
-        when (trackFilterMode) {
-            1 -> selectedTracks
-            2 -> favoriteTracks
-            3 -> queueTracks
-            else -> allTracks
-        }
-    }
-    val filteredTracks = remember(baseTrackPool, trackQuery) {
-        val q = TextNormalizer.normalizeForSearch(trackQuery.trim())
-        if (q.isBlank()) baseTrackPool else baseTrackPool.filter { tr ->
-            TextNormalizer.normalizeForSearch("${tr.title} ${tr.artist} ${tr.album}").contains(q)
-        }
-    }
-    val quickIdeas = remember {
-        listOf(
-            "Late Night" to "Moody nocturnal rotation for after-hours listening",
-            "Focus" to "Clean, distraction-free flow session",
-            "Workout" to "High-energy tempo tracks to keep moving",
-            "Road Trip" to "Cruising anthems and singalong favorites",
-            "Audiophile" to "Lossless highlights and crisp production",
-            "Chill Mix" to "Laid-back tracks for unwinding"
-        )
-    }
-
     fun submitCreate() {
         if (canCreate) {
             focusManager.clearFocus()
-            onCreate(cleanName, description.trim(), selectedTrackIds)
+            onCreate(cleanName, description.trim())
             onDismiss()
         }
     }
@@ -3622,13 +3461,7 @@ fun CreatePlaylistDialog(
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
         val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
-        BackHandler {
-            if (activeTab == 1) {
-                activeTab = 0
-            } else {
-                onDismiss()
-            }
-        }
+        BackHandler(onBack = onDismiss)
         Surface(
             color = MaterialTheme.colors.background,
             elevation = 0.dp,
@@ -3640,6 +3473,7 @@ fun CreatePlaylistDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = statusTopInset)
+                    .imePadding()
             ) {
                 CadenceAdaptiveTopBar(
                     elevation = 0.dp,
@@ -3652,12 +3486,8 @@ fun CreatePlaylistDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (selectedTrackIds.isEmpty()) {
-                                    "Empty playlist • Add details or songs"
-                                } else {
-                                    "${selectedTrackIds.size} track(s) • ${TextNormalizer.formatDuration(totalSelectedDurationMs)}"
-                                },
-                                style = MaterialTheme.typography.caption.tabular(),
+                                text = "Enter a name, then pick songs from your library",
+                                style = MaterialTheme.typography.caption,
                                 color = ext.subtleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -3691,7 +3521,6 @@ fun CreatePlaylistDialog(
                 )
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-                // Compact Live Preview Header
                 Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
@@ -3701,136 +3530,88 @@ fun CreatePlaylistDialog(
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
                     ) {
                         PlaylistCollageArtwork(
-                            items = previewCoverItems,
-                            playlistName = cleanName.ifBlank { "New Playlist" },
+                            items = emptyList(),
+                            playlistName = cleanName.ifBlank { defaultPlaylistName },
                             cornerRadius = CadenceRadius.sm,
                             modifier = Modifier.size(60.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = cleanName.ifBlank { "Untitled Playlist" },
+                                text = cleanName.ifBlank { defaultPlaylistName },
                                 style = MaterialTheme.typography.subtitle1,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (cleanName.isBlank()) ext.subtleText else MaterialTheme.colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (description.isNotBlank()) {
-                                Text(
-                                    text = description.trim(),
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Text(
-                                    text = if (selectedTrackIds.isEmpty()) "Cover updates automatically from first 4 songs" else "${selectedTrackIds.size} songs queued",
-                                    style = MaterialTheme.typography.caption.tabular(),
-                                    color = ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = description.trim().ifBlank { "Cover updates automatically once songs are added" },
+                                style = MaterialTheme.typography.caption,
+                                color = ext.subtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-                // Clean 2-Tab Bar (prevents text-field focus loss inside LazyColumn)
-                if (allTracks.isNotEmpty()) {
-                    Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                        ) {
-                            listOf(
-                                0 to "Details",
-                                1 to "Add Tracks (${selectedTrackIds.size})"
-                            ).forEach { (tabIdx, label) ->
-                                val selected = activeTab == tabIdx
-                                val tag = if (tabIdx == 0) "create_playlist_tab_details" else "create_playlist_tab_tracks"
-                                Surface(
-                                    color = if (selected) accent.copy(alpha = 0.14f) else ext.tonalSurface,
-                                    shape = RoundedCornerShape(CadenceRadius.sm),
-                                    border = BorderStroke(1.dp, if (selected) accent else ext.dividerColor),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(CadenceRadius.sm))
-                                        .clickable {
-                                            focusManager.clearFocus()
-                                            activeTab = tabIdx
-                                        }
-                                        .testTag(tag)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.subtitle2,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) accent else MaterialTheme.colors.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { if (it.length <= 80) name = it },
+                            label = { Text("Playlist Name") },
+                            placeholder = { Text(defaultPlaylistName) },
+                            singleLine = true,
+                            isError = duplicateExists,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next
+                            ),
+                            trailingIcon = {
+                                if (name.isNotEmpty()) {
+                                    IconButton(onClick = { name = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear name", modifier = Modifier.size(18.dp))
                                     }
                                 }
-                            }
-                        }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                }
-
-                if (activeTab == 0 || allTracks.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                            OutlinedTextField(
-                                value = name,
-                                onValueChange = { if (it.length <= 80) name = it },
-                                label = { Text("Playlist Name") },
-                                placeholder = { Text("e.g. Midnight Drive") },
-                                singleLine = true,
-                                isError = duplicateExists,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next
-                                ),
-                                trailingIcon = {
-                                    if (name.isNotEmpty()) {
-                                        IconButton(onClick = { name = "" }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear name", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(nameInputTestTag)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    duplicateExists -> "A playlist named \"$cleanName\" already exists."
+                                    cleanName.isEmpty() -> "Enter a playlist name or use \"$defaultPlaylistName\""
+                                    else -> "Ready to create — edit name or tap Create"
                                 },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag(nameInputTestTag)
+                                style = MaterialTheme.typography.caption,
+                                color = if (duplicateExists) MaterialTheme.colors.error else ext.subtleText,
+                                modifier = Modifier.weight(1f)
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (duplicateExists) {
-                                        "A playlist named \"$cleanName\" already exists."
-                                    } else {
-                                        "Required"
-                                    },
-                                    style = MaterialTheme.typography.caption,
-                                    color = if (duplicateExists) MaterialTheme.colors.error else ext.subtleText
-                                )
+                            if (cleanName.isEmpty()) {
+                                TextButton(
+                                    onClick = { name = defaultPlaylistName },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("use_default_playlist_name_btn")
+                                ) {
+                                    SingleLineButtonLabel("USE DEFAULT")
+                                }
+                            } else {
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "${cleanName.length}/80",
                                     style = MaterialTheme.typography.caption.tabular(),
@@ -3838,324 +3619,41 @@ fun CreatePlaylistDialog(
                                 )
                             }
                         }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                            OutlinedTextField(
-                                value = description,
-                                onValueChange = { if (it.length <= 140) description = it },
-                                label = { Text("Description (optional)") },
-                                placeholder = { Text("Mood, genre, or notes for this mix") },
-                                minLines = 2,
-                                maxLines = 3,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Sentences,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                                trailingIcon = {
-                                    if (description.isNotEmpty()) {
-                                        IconButton(onClick = { description = "" }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear description", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag(descInputTestTag)
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                Text(
-                                    text = "${description.length}/140",
-                                    style = MaterialTheme.typography.caption.tabular(),
-                                    color = ext.subtleText
-                                )
-                            }
-                        }
-
-                        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                            Text(
-                                text = "VIBE & TITLE TEMPLATES",
-                                style = MaterialTheme.typography.overline,
-                                color = accent
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                            ) {
-                                quickIdeas.forEach { (idea, suggestedDesc) ->
-                                    CadenceFilterChip(
-                                        selected = cleanName.equals(idea, ignoreCase = true),
-                                        onClick = {
-                                            name = idea
-                                            if (description.isBlank()) description = suggestedDesc
-                                        },
-                                        label = idea
-                                    )
-                                }
-                            }
-                        }
-
-                        if (allTracks.isNotEmpty() || queueTracks.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                                Text(
-                                    text = "QUICK-FILL STARTER TRACKS",
-                                    style = MaterialTheme.typography.overline,
-                                    color = accent
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                                ) {
-                                    CadenceFilterChip(
-                                        selected = selectedTrackIds.isEmpty(),
-                                        onClick = { selectedTrackIds = emptyList() },
-                                        label = "Start Empty"
-                                    )
-                                    if (queueIds.isNotEmpty()) {
-                                        CadenceFilterChip(
-                                            selected = selectedIdSet == queueIdSet,
-                                            onClick = { selectedTrackIds = queueIds },
-                                            label = "Queue (${queueIds.size})"
-                                        )
-                                    }
-                                    if (favoriteIds.isNotEmpty()) {
-                                        CadenceFilterChip(
-                                            selected = selectedIdSet == favoriteIdSet,
-                                            onClick = { selectedTrackIds = favoriteIds },
-                                            label = "Favorites (${favoriteIds.size})"
-                                        )
-                                    }
-                                    if (mostPlayedIds.isNotEmpty()) {
-                                        CadenceFilterChip(
-                                            selected = selectedIdSet == mostPlayedIdSet,
-                                            onClick = { selectedTrackIds = mostPlayedIds },
-                                            label = "Most Played (${mostPlayedIds.size})"
-                                        )
-                                    }
-                                    if (recentIds.isNotEmpty()) {
-                                        CadenceFilterChip(
-                                            selected = selectedIdSet == recentIdSet,
-                                            onClick = { selectedTrackIds = recentIds },
-                                            label = "Recent (${recentIds.size})"
-                                        )
-                                    }
-                                    if (losslessIds.isNotEmpty()) {
-                                        CadenceFilterChip(
-                                            selected = selectedIdSet == losslessIdSet,
-                                            onClick = { selectedTrackIds = losslessIds },
-                                            label = "Lossless (${losslessIds.size})"
-                                        )
-                                    }
-                                }
-                                if (allTracks.isNotEmpty()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    OutlinedButton(
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            activeTab = 1
-                                        },
-                                        shape = RoundedCornerShape(CadenceRadius.sm),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("create_playlist_open_tracks_btn")
-                                    ) {
-                                        SingleLineButtonLabel(
-                                            text = if (selectedTrackIds.isEmpty()) {
-                                                "Browse & Pick Songs"
-                                            } else {
-                                                "Review or Pick More Songs (${selectedTrackIds.size})"
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
-                } else {
-                    // Tab 2: Pinned Search + Filter Bar above LazyColumn
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    ) {
-                        Column(
+
+                    Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
+                        OutlinedTextField(
+                            value = description,
+                            onValueChange = { if (it.length <= 140) description = it },
+                            label = { Text("Description (optional)") },
+                            placeholder = { Text("Notes for this playlist") },
+                            minLines = 2,
+                            maxLines = 3,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            trailingIcon = {
+                                if (description.isNotEmpty()) {
+                                    IconButton(onClick = { description = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear description", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(MaterialTheme.colors.surface)
-                                .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                .testTag(descInputTestTag)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
                         ) {
-                            OutlinedTextField(
-                                value = trackQuery,
-                                onValueChange = { trackQuery = it },
-                                placeholder = { Text("Search songs, artists, albums...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                trailingIcon = {
-                                    if (trackQuery.isNotEmpty()) {
-                                        IconButton(onClick = { trackQuery = "" }) {
-                                            Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                                    .testTag("create_playlist_track_search")
+                            Text(
+                                text = "${description.length}/140",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.subtleText
                             )
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CadenceFilterChip(
-                                    selected = trackFilterMode == 0,
-                                    onClick = { trackFilterMode = 0 },
-                                    label = "All (${allTracks.size})"
-                                )
-                                CadenceFilterChip(
-                                    selected = trackFilterMode == 1,
-                                    onClick = { trackFilterMode = 1 },
-                                    label = "Selected (${selectedTrackIds.size})"
-                                )
-                                if (favoriteTracks.isNotEmpty()) {
-                                    CadenceFilterChip(
-                                        selected = trackFilterMode == 2,
-                                        onClick = { trackFilterMode = 2 },
-                                        label = "Favorites (${favoriteTracks.size})"
-                                    )
-                                }
-                                if (queueTracks.isNotEmpty()) {
-                                    CadenceFilterChip(
-                                        selected = trackFilterMode == 3,
-                                        onClick = { trackFilterMode = 3 },
-                                        label = "Queue (${queueTracks.size})"
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                if (filteredTracks.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = {
-                                            selectedTrackIds = (selectedTrackIds + filteredTracks.take(100).map { it.id }).distinct()
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        SingleLineButtonLabel("ADD SHOWN")
-                                    }
-                                }
-                                if (selectedTrackIds.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = { selectedTrackIds = emptyList() },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
-                                    }
-                                }
-                            }
-                        }
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-                        if (filteredTracks.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .padding(CadenceSpacing.xl),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = when {
-                                        trackQuery.isNotBlank() -> "No songs match \"$trackQuery\"."
-                                        trackFilterMode == 1 -> "No songs selected yet."
-                                        else -> "No songs available in this filter."
-                                    },
-                                    style = MaterialTheme.typography.body2,
-                                    color = ext.subtleText,
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
-                            ) {
-                                items(filteredTracks, key = { "pl_pick_${it.id}" }) { track ->
-                                    val isChecked = track.id in selectedIdSet
-                                    Surface(
-                                        color = if (isChecked) ext.primaryContainer.copy(alpha = 0.25f) else MaterialTheme.colors.surface,
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .minimumInteractiveComponentSize()
-                                                    .clickable {
-                                                        selectedTrackIds = if (isChecked) {
-                                                            selectedTrackIds - track.id
-                                                        } else {
-                                                            selectedTrackIds + track.id
-                                                        }
-                                                    }
-                                                    .padding(horizontal = CadenceSpacing.lg, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                TrackArtwork(
-                                                    artworkUri = track.artworkUri,
-                                                    contentUri = track.contentUri,
-                                                    contentDescription = track.title,
-                                                    cornerRadius = CadenceRadius.xs,
-                                                    modifier = Modifier.size(42.dp)
-                                                )
-                                                Spacer(Modifier.width(CadenceSpacing.md))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = cleanUiTag(track.title),
-                                                        style = MaterialTheme.typography.subtitle2,
-                                                        color = if (isChecked) accent else MaterialTheme.colors.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = "${cleanUiTag(track.artist)} • ${TextNormalizer.formatDuration(track.durationMs)}",
-                                                        style = MaterialTheme.typography.caption.tabular(),
-                                                        color = ext.subtleText,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                Spacer(Modifier.width(CadenceSpacing.sm))
-                                                Checkbox(
-                                                    checked = isChecked,
-                                                    onCheckedChange = { checked ->
-                                                        selectedTrackIds = if (checked) {
-                                                            if (track.id in selectedIdSet) selectedTrackIds else selectedTrackIds + track.id
-                                                        } else {
-                                                            selectedTrackIds - track.id
-                                                        }
-                                                    }
-                                                )
-                                            }
-                                            Divider(
-                                                color = ext.dividerColor,
-                                                thickness = 0.6.dp,
-                                                modifier = Modifier.padding(start = 70.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -4197,9 +3695,7 @@ fun CreatePlaylistDialog(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel(
-                                if (selectedTrackIds.isEmpty()) "CREATE PLAYLIST" else "CREATE (${selectedTrackIds.size})"
-                            )
+                            SingleLineButtonLabel("CREATE PLAYLIST")
                         }
                     }
                 }
@@ -4217,7 +3713,11 @@ fun AddToPlaylistDialog(
     onDismiss: () -> Unit
 ) {
     val ext = LocalCadenceTheme.current
-    var newName by rememberSaveable { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val defaultNewName = remember(playlists) {
+        suggestDefaultPlaylistName(playlists.map { it.name })
+    }
+    var newName by rememberSaveable { mutableStateOf(defaultNewName) }
     val normalizedExisting = remember(playlists) { playlists.map { it.name.trim().lowercase() }.toSet() }
     val cleanNewName = newName.trim()
     val duplicateExists = cleanNewName.isNotEmpty() && cleanNewName.lowercase() in normalizedExisting
@@ -4244,6 +3744,7 @@ fun AddToPlaylistDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = statusTopInset, bottom = bottomInset)
+                    .imePadding()
             ) {
                 CadenceAdaptiveTopBar(
                     elevation = 0.dp,
@@ -4269,9 +3770,22 @@ fun AddToPlaylistDialog(
                             value = newName,
                             onValueChange = { if (it.length <= 80) newName = it },
                             label = { Text("Create new playlist") },
-                            placeholder = { Text("Enter playlist name…") },
+                            placeholder = { Text(defaultNewName) },
                             isError = duplicateExists,
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    if (canCreateNew) {
+                                        focusManager.clearFocus()
+                                        onCreateNew(cleanNewName)
+                                        onDismiss()
+                                    }
+                                }
+                            ),
                             trailingIcon = {
                                 if (newName.isNotEmpty()) {
                                     IconButton(onClick = { newName = "" }) {
@@ -4279,7 +3793,9 @@ fun AddToPlaylistDialog(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("add_to_playlist_new_name_input")
                         )
                         if (duplicateExists) {
                             Text(
@@ -4291,6 +3807,7 @@ fun AddToPlaylistDialog(
                         Button(
                             onClick = {
                                 if (canCreateNew) {
+                                    focusManager.clearFocus()
                                     onCreateNew(cleanNewName)
                                     onDismiss()
                                 }
@@ -4715,71 +4232,6 @@ fun CadenceCircularDial(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun UserTagsDialog(
-    initialTagsCsv: String,
-    trackCount: Int,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var tagsText by remember { mutableStateOf(initialTagsCsv) }
-    val activeSet = remember(tagsText) {
-        tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    }
-    val suggestedTags = listOf("Workout", "Chill", "Focus", "Drive", "Late Night", "Study", "Acoustic", "Live", "Party")
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (trackCount == 1) "User-Defined Track Tags" else "User Tags ($trackCount Tracks)") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "Tag tracks with custom labels to use in dynamic Smart Playlist rules.",
-                    style = MaterialTheme.typography.caption
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = tagsText,
-                    onValueChange = { tagsText = it },
-                    label = { Text("Comma-separated tags") },
-                    placeholder = { Text("e.g. Workout, High Energy") },
-                    modifier = Modifier.fillMaxWidth().testTag("user_tags_input")
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("Quick Toggle Tags", style = MaterialTheme.typography.subtitle2)
-                Spacer(Modifier.height(4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    suggestedTags.forEach { tag ->
-                        val selected = activeSet.any { it.equals(tag, ignoreCase = true) }
-                        CadenceFilterChip(
-                            selected = selected,
-                            onClick = {
-                                val next = if (selected) {
-                                    activeSet.filterNot { it.equals(tag, ignoreCase = true) }
-                                } else {
-                                    activeSet + tag
-                                }
-                                tagsText = next.joinToString(", ")
-                            },
-                            label = tag
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onSave(tagsText)
-                onDismiss()
-            }) { SingleLineButtonLabel("SAVE TAGS") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { SingleLineButtonLabel("CANCEL") }
-        }
-    )
 }
 
 @Composable
@@ -7348,7 +6800,6 @@ fun TrackCardGridItem(
     val ratingMode = LocalRatingSystemMode.current
     val displayTitle = cleanUiTag(track.title)
     val displayArtist = cleanUiTag(track.artist)
-    val isStreamItem = track.id <= -10_000L
     val gesturePrefs = LocalGesturePrefs.current
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -7470,10 +6921,9 @@ fun TrackCardGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                     val durLabel = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) }
-                    val subtitleLine = remember(subtitleOverride, displayArtist, durLabel, isStreamItem, track.durationMs) {
+                    val subtitleLine = remember(subtitleOverride, displayArtist, durLabel) {
                         when {
                             !subtitleOverride.isNullOrBlank() -> subtitleOverride
-                            isStreamItem && track.durationMs <= 0L -> displayArtist.ifBlank { "Stream" }
                             displayArtist.isNotBlank() -> "$displayArtist • $durLabel"
                             else -> durLabel
                         }
@@ -8870,7 +8320,6 @@ fun navIconForDestination(key: NavDestinationKey): ImageVector {
         NavDestinationKey.SMART_VIEWS -> AppIcons.AutoAwesome
         NavDestinationKey.TOOLS -> AppIcons.Build
         NavDestinationKey.LIBRARY -> AppIcons.LibraryMusic
-        NavDestinationKey.STREAM -> AppIcons.Podcasts
         NavDestinationKey.SEARCH -> Icons.Default.Search
         NavDestinationKey.SETTINGS -> Icons.Default.Settings
     }

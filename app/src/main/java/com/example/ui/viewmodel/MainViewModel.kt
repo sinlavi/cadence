@@ -61,7 +61,12 @@ import com.example.core.model.ReviewRankedAlbum
 import com.example.core.model.ReviewRankedArtist
 import com.example.core.model.ReviewRankedTrack
 import com.example.core.model.ListeningReviewSummary
+import com.example.core.model.SmartCombinator
+import com.example.core.model.SmartCondition
+import com.example.core.model.SmartField
+import com.example.core.model.SmartOperator
 import com.example.core.model.SmartPlaylistDefinition
+import com.example.core.model.SmartRuleGroup
 import com.example.core.model.SmartSortSpec
 import com.example.core.model.SmartViewCategory
 import com.example.core.model.SortDirection
@@ -317,17 +322,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val playbackState = container.playerConnection.uiState
     val playbackProgress = container.playerConnection.progressState
-    val streamController: StreamController by lazy(LazyThreadSafetyMode.NONE) {
-        StreamController(
-            application = getApplication(),
-            scope = viewModelScope,
-            repository = container.streamRepository,
-            scheduler = container.streamBackgroundScheduler,
-            settingsFlow = settings,
-            playerConnection = container.playerConnection,
-            showMessage = ::showMessage
-        )
-    }
     private val _demoModeUiState = MutableStateFlow(DemoModeUiState())
     val demoModeUiState: StateFlow<DemoModeUiState> = _demoModeUiState.asStateFlow()
     val lyricsSyncState by lazy(LazyThreadSafetyMode.NONE) { container.lyricsSyncEngine.state }
@@ -436,7 +430,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 (x.lastResumePosMs > 15_000L) != (y.lastResumePosMs > 15_000L) ||
                 x.isFavorite != y.isFavorite ||
                 x.rating != y.rating ||
-                x.customTags != y.customTags ||
                 x.artworkUri != y.artworkUri ||
                 x.hasEmbeddedArtwork != y.hasEmbeddedArtwork ||
                 x.contentUri != y.contentUri
@@ -695,36 +688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            // 3. User-Defined Mood / Custom Tag Mixes (up to 3)
-            val tagBuckets = linkedMapOf<String, MutableList<TrackEntity>>()
-            tracks.forEach { track ->
-                track.customTags.split(",")
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinctBy { it.lowercase() }
-                    .forEach { tag ->
-                        val key = tag.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-                        tagBuckets.getOrPut(key) { mutableListOf() }.add(track)
-                    }
-            }
-            tagBuckets.entries
-                .filter { it.value.size >= 2 }
-                .sortedByDescending { entry -> entry.value.sumOf { it.playCount + 1 } }
-                .take(3)
-                .forEach { (moodName, moodTracks) ->
-                    val sorted = moodTracks.sortedByDescending { it.score() }.take(25)
-                    mixes += GeneratedSmartMix(
-                        id = "mood_${moodName.lowercase().replace(SLUG_REGEX, "_")}",
-                        title = "$moodName Mood",
-                        subtitle = "${sorted.size} tracks • From your user tags",
-                        badge = "MOOD MIX",
-                        artworkUri = sorted.firstNotNullOfOrNull { it.artworkUri },
-                        fallbackContentUri = sorted.first().contentUri,
-                        trackIds = sorted.map { it.id }
-                    )
-                }
-
-            // 4. Top Genre Stations (up to 2)
+            // 3. Top Genre Stations (up to 2)
             val topGenres = tracks
                 .filter { it.genre.isNotBlank() && !it.genre.equals("Unknown Genre", ignoreCase = true) }
                 .groupBy { it.genre.trim() }
@@ -1379,12 +1343,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // --- Smart Rule Search ---
-    private val _smartSearchDef = MutableStateFlow(
-        SmartPlaylistDefinition(
-            sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
-            maxResults = 300
-        )
-    )
+    private val _smartSearchDef = MutableStateFlow(defaultSmartSearchDefinition())
     val smartSearchDef: StateFlow<SmartPlaylistDefinition> = _smartSearchDef.asStateFlow()
 
     val smartSearchResults: StateFlow<List<TrackEntity>> = _smartSearchDef
@@ -1393,6 +1352,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun defaultSmartSearchDefinition(): SmartPlaylistDefinition = SmartPlaylistDefinition(
+        rootGroup = SmartRuleGroup(
+            id = "smart_search_root",
+            combinator = SmartCombinator.ALL,
+            conditions = listOf(
+                SmartCondition(
+                    id = "smart_search_default_title",
+                    field = SmartField.TITLE,
+                    operator = SmartOperator.CONTAINS,
+                    value = ""
+                )
+            )
+        ),
+        sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
+        maxResults = 300
+    )
 
     fun updateSmartSearchDefinition(def: SmartPlaylistDefinition) {
         _smartSearchDef.value = def
@@ -1672,10 +1648,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(track: TrackEntity) {
-        if (track.id <= -10_000L) {
-            streamController.toggleFavoriteFromTransientTrack(track)
-            return
-        }
         val next = !track.isFavorite
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().setFavorite(track.id, next)
@@ -1688,22 +1660,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().setRating(trackId, rating.coerceIn(0, 5))
             container.playerConnection.refreshCurrentTrackFromDb()
-        }
-    }
-
-    fun updateTrackCustomTags(trackIds: List<Long>, customTagsCsv: String) {
-        if (trackIds.isEmpty()) return
-        val cleaned = customTagsCsv.split(",")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
-            .joinToString(", ")
-        viewModelScope.launch(Dispatchers.IO) {
-            trackIds.chunked(200).forEach { chunk ->
-                db.trackDao().updateCustomTagsBatch(chunk, cleaned)
-            }
-            container.playerConnection.refreshCurrentTrackFromDb()
-            showMessage("Updated user tags on ${trackIds.size} track(s).")
         }
     }
 
@@ -1730,6 +1686,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun openPlaylistTrackPicker(
+        playlistId: Long,
+        playlistName: String,
+        preselectedTrackIds: List<Long> = emptyList()
+    ) {
+        _pendingPlaylistTrackPicker.value = PostCreatePlaylistTrackPickerState(
+            playlistId = playlistId,
+            playlistName = playlistName,
+            preselectedTrackIds = preselectedTrackIds
+        )
     }
 
     fun dismissPlaylistTrackPicker() {
@@ -1869,7 +1837,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pool = allTracks.value
             if (pool.isEmpty()) return@launch
             val splitEnabled = settings.value.splitArtistNamesEnabled
-            val seedTags = seed.customTags.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
             val seedGenre = seed.genre.trim().lowercase()
             val seedArtists = TextNormalizer.splitArtistNamesIfEnabled(seed.artist, splitEnabled)
                 .map { TextNormalizer.normalizeForSearch(it) }
@@ -1894,10 +1861,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (seedAlbumArtists.isNotEmpty() && cAlbumArtists.any { it in seedAlbumArtists }) score += 12
                 if (seed.year > 0 && cand.year > 0 && abs(seed.year - cand.year) <= 5) score += 15
                 if (seed.bpm > 0 && cand.bpm > 0 && abs(seed.bpm - cand.bpm) <= 12) score += 12
-                if (seedTags.isNotEmpty() && cand.customTags.isNotBlank()) {
-                    val cTags = cand.customTags.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-                    score += cTags.count { it in seedTags } * 18
-                }
                 if (cand.isFavorite) score += 4
                 score += cand.rating * 2
                 score
@@ -2455,24 +2418,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
         viewModelScope.launch(Dispatchers.IO) {
-            val prev = settings.value
             container.settingsRepository.updateSettings(transform)
-            val next = container.settingsRepository.currentSettings()
-            if (
-                prev.streamBatterySaverEnabled != next.streamBatterySaverEnabled ||
-                prev.streamBatterySaverThresholdPct != next.streamBatterySaverThresholdPct ||
-                prev.podcastBackgroundSyncEnabled != next.podcastBackgroundSyncEnabled ||
-                prev.podcastSyncIntervalHours != next.podcastSyncIntervalHours ||
-                prev.podcastAutoDownloadNewEpisodes != next.podcastAutoDownloadNewEpisodes ||
-                prev.podcastAutoDownloadScheduleMode != next.podcastAutoDownloadScheduleMode ||
-                prev.podcastAutoDownloadHour != next.podcastAutoDownloadHour ||
-                prev.podcastAutoDownloadMinute != next.podcastAutoDownloadMinute ||
-                prev.podcastDownloadWifiOnly != next.podcastDownloadWifiOnly ||
-                prev.podcastDownloadOnlyWhenCharging != next.podcastDownloadOnlyWhenCharging
-            ) {
-                container.streamBackgroundScheduler.syncSchedule(next)
-                streamController.refreshPolicyStatus()
-            }
         }
     }
 
@@ -2901,7 +2847,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun scanOfflineTagFixes() {
+    fun scanOfflineTagFixes(selectedTrackIds: Set<Long> = emptySet()) {
         tagFetchJob?.cancel()
         tagFetchJob = viewModelScope.launch(Dispatchers.Default) {
             _autoTagFixerState.value = AutoTagFixerState(
@@ -2909,27 +2855,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 statusText = "Inspecting tags and filenames..."
             )
             val all = db.trackDao().getAllAvailableTracks()
+            val targets = if (selectedTrackIds.isNotEmpty()) {
+                all.filter { it.id in selectedTrackIds }
+            } else {
+                all
+            }
             val proposals = mutableListOf<TagFixProposal>()
 
-            all.forEachIndexed { idx, track ->
+            targets.forEachIndexed { idx, track ->
                 buildOfflineTagFixProposal(track)?.let { proposals.add(it) }
 
                 if (idx % 25 == 0) {
                     _autoTagFixerState.value = _autoTagFixerState.value.copy(
                         processed = idx + 1,
-                        total = all.size
+                        total = targets.size
                     )
                 }
             }
 
             _autoTagFixerState.value = AutoTagFixerState(
                 isRunning = false,
-                processed = all.size,
-                total = all.size,
-                statusText = if (proposals.isEmpty()) {
-                    "All scanned track tags look clean."
-                } else {
-                    "Found ${proposals.size} tag improvement(s) ready to review & apply."
+                processed = targets.size,
+                total = targets.size,
+                statusText = when {
+                    targets.isEmpty() -> "No matching tracks available to inspect."
+                    proposals.isEmpty() -> "All scanned track tags look clean."
+                    else -> "Found ${proposals.size} tag improvement(s) ready to review & apply."
                 },
                 proposals = proposals
             )
@@ -3193,6 +3144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startBatchLyricFetch(
         onlyMissingLyrics: Boolean = true,
         preferSynced: Boolean = true,
+        selectedTrackIds: Set<Long> = emptySet(),
         maxTracks: Int = 50
     ) {
         val currentSettings = settings.value
@@ -3203,14 +3155,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lyricFetchJob?.cancel()
         lyricFetchJob = viewModelScope.launch(Dispatchers.IO) {
             val all = db.trackDao().getAllAvailableTracks()
-            val targets = all.filter { t ->
-                if (onlyMissingLyrics) !t.hasLyrics else true
-            }.take(maxTracks)
+            val targets = if (selectedTrackIds.isNotEmpty()) {
+                all.filter { it.id in selectedTrackIds }
+            } else {
+                all.filter { t ->
+                    if (onlyMissingLyrics) !t.hasLyrics else true
+                }.take(maxTracks)
+            }
 
             if (targets.isEmpty()) {
                 _batchLyricFetchState.value = BatchLyricFetchState(
                     isRunning = false,
-                    summaryText = "All tracks already have lyrics."
+                    summaryText = if (selectedTrackIds.isNotEmpty()) {
+                        "No selected tracks available to fetch lyrics for."
+                    } else {
+                        "All tracks already have lyrics."
+                    }
                 )
                 return@launch
             }
@@ -3234,7 +3194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentTrackTitle = "${track.artist} — ${track.title}"
                 )
                 val existingLyr = db.lyricsDao().getLyricsForTrack(track.id)
-                if (onlyMissingLyrics && existingLyr?.isSynced == true) {
+                if (selectedTrackIds.isEmpty() && onlyMissingLyrics && existingLyr?.isSynced == true) {
                     skippedCount++
                     return@forEachIndexed
                 }

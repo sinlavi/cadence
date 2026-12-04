@@ -45,7 +45,7 @@ import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.KaraokeControlsDialog
 import com.example.ui.components.KaraokeQuickStrip
 import com.example.ui.components.PersistentMiniPlayer
-import com.example.ui.components.PlaylistTrackPickerDialog
+import com.example.ui.components.PlaylistTrackPickerScreen
 import com.example.ui.components.SmartKaraokeControlsBody
 import com.example.ui.navigation.CadenceRoute
 import com.example.ui.screens.EqualizerScreen
@@ -1525,25 +1525,18 @@ class SmartKaraokeTest {
     }
 
     @Test
-    fun `create playlist dialog validates duplicate names, switches tabs, picks tracks, and creates playlist`() {
-        val tracks = listOf(
-            TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH", durationMs = 210_000L),
-            TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "LP", durationMs = 190_000L)
-        )
+    fun `create playlist dialog validates duplicate names without vibe templates or track tabs`() {
         var createdName: String? = null
         var createdDesc: String? = null
-        var createdTrackIds: List<Long>? = null
         var dismissed = false
 
         composeRule.setContent {
             CadenceTheme(themeConfig = ThemeConfig()) {
                 CreatePlaylistDialog(
-                    allTracks = tracks,
                     existingPlaylistNames = setOf("Favorites"),
-                    onCreate = { name, desc, ids ->
+                    onCreate = { name, desc ->
                         createdName = name
                         createdDesc = desc
-                        createdTrackIds = ids
                     },
                     onDismiss = { dismissed = true }
                 )
@@ -1552,6 +1545,12 @@ class SmartKaraokeTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("create_playlist_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("create_playlist_tab_tracks").assertDoesNotExist()
+        // Default name "New Playlist" is pre-filled and immediately creatable
+        composeRule.onNodeWithTag("confirm_create_playlist_btn").assertIsEnabled()
+
+        // Clearing name disables creation until a name or default is supplied
+        composeRule.onNodeWithTag("new_playlist_name_input").performTextClearance()
         composeRule.onNodeWithTag("confirm_create_playlist_btn").assertIsNotEnabled()
 
         // Duplicate name blocks creation
@@ -1564,20 +1563,35 @@ class SmartKaraokeTest {
         composeRule.onNodeWithTag("new_playlist_desc_input").performTextInput("Late city cruise")
         composeRule.onNodeWithTag("confirm_create_playlist_btn").assertIsEnabled()
 
-        // Switch to Add Tracks tab, search, and pick a song
-        composeRule.onNodeWithTag("create_playlist_tab_tracks").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("create_playlist_track_search").performTextInput("Star")
-        composeRule.onNodeWithText("Starlight").performClick()
-
         // Create playlist
         composeRule.onNodeWithTag("confirm_create_playlist_btn").performClick()
         composeRule.waitForIdle()
 
         assertEquals("Night Drive", createdName)
         assertEquals("Late city cruise", createdDesc)
-        assertEquals(listOf(10L), createdTrackIds)
         assertTrue(dismissed)
+    }
+
+    @Test
+    fun `create playlist dialog increments default name to New Playlist 2 when New Playlist already exists`() {
+        var createdName: String? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                CreatePlaylistDialog(
+                    existingPlaylistNames = setOf("new playlist", "Favorites"),
+                    onCreate = { name, _ -> createdName = name },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_create_playlist_btn").assertIsEnabled()
+        composeRule.onNodeWithTag("confirm_create_playlist_btn").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("New Playlist 2", createdName)
     }
 
     @Test
@@ -1683,7 +1697,7 @@ class SmartKaraokeTest {
 
         composeRule.setContent {
             CadenceTheme(themeConfig = ThemeConfig()) {
-                PlaylistTrackPickerDialog(
+                PlaylistTrackPickerScreen(
                     playlistName = "Night Drive",
                     allTracks = tracks,
                     onConfirm = { ids -> confirmedIds = ids },
@@ -1710,17 +1724,17 @@ class SmartKaraokeTest {
     }
 
     @Test
-    fun `track picker search fab applies filter fields and shows selectable results list`() {
+    fun `library track picker supports browsing albums tab, drilling down, and selecting album tracks`() {
         val tracks = listOf(
-            TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", durationMs = 240_000L, isFavorite = true),
-            TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "LP", durationMs = 190_000L, isFavorite = false)
+            TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", albumId = 101L, durationMs = 240_000L),
+            TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "Innerspeaker", albumId = 102L, durationMs = 190_000L)
         )
         var confirmedIds: List<Long>? = null
 
         composeRule.setContent {
             CadenceTheme(themeConfig = ThemeConfig()) {
-                PlaylistTrackPickerDialog(
-                    playlistName = "Favs",
+                PlaylistTrackPickerScreen(
+                    playlistName = "Album Picks",
                     allTracks = tracks,
                     onConfirm = { ids -> confirmedIds = ids },
                     onSkip = {}
@@ -1729,18 +1743,13 @@ class SmartKaraokeTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("search_smart_filter_fab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("picker_smart_search_editor").assertIsDisplayed()
-        composeRule.onNodeWithText("Favorites").performClick()
+        composeRule.onNodeWithText("BH&R").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("picker_smart_search_apply_btn").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("playlist_track_picker_smart_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Starlight").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("library_picker_drill_select_all_btn").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("playlist_track_picker_add_btn").assertIsEnabled().performClick()
         composeRule.waitForIdle()
 

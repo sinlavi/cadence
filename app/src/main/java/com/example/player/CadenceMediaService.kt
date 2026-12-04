@@ -1543,7 +1543,7 @@ class CadenceMediaService : MediaLibraryService() {
             currentTrackIsFavorite = extras?.getBoolean("isFavorite", false) ?: false
             currentTrackArtworkUri = currentItem?.mediaMetadata?.artworkUri?.toString()
             currentTrackContentUri = currentItem?.localConfiguration?.uri?.toString()
-            val codec = extras?.getString("codec").orEmpty().ifBlank { "STREAM" }
+            val codec = extras?.getString("codec").orEmpty().ifBlank { "AUDIO" }
             val br = extras?.getInt("bitrateKbps", 0) ?: 0
             currentTrackFormatBadge = if (br > 0) "$codec • ${br}k" else codec
             currentReplayGainFactor = 1.0f

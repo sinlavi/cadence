@@ -117,7 +117,6 @@ object SmartPlaylistEvaluator {
                     SmartField.PUBLISHER -> track.publisher
                     SmartField.FOLDER_PATH -> track.folderPath
                     SmartField.FORMAT -> track.format
-                    SmartField.USER_TAGS -> track.customTags
                     else -> ""
                 }
                 val needle = cond.value.trim()
@@ -445,7 +444,6 @@ object SmartPlaylistEvaluator {
             SmartField.BITRATE -> "bitrateKbps"
             SmartField.SAMPLE_RATE -> "sampleRateHz"
             SmartField.BIT_DEPTH -> "bitDepth"
-            SmartField.USER_TAGS -> "customTags"
             SmartField.DATE_ADDED_DAYS_AGO -> "(($nowSec - dateAddedSec) / 86400.0)"
             SmartField.LAST_PLAYED_DAYS_AGO -> "(CASE WHEN lastPlayedAt = 0 THEN 999999.0 ELSE (($nowMs - lastPlayedAt) / 86400000.0) END)"
         }

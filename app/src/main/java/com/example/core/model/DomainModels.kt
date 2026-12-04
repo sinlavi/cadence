@@ -267,7 +267,6 @@ enum class NavDestinationKey(val label: String) {
     SMART_VIEWS("Smart Views"),
     TOOLS("Tools"),
     LIBRARY("Library"),
-    STREAM("Stream"),
     SEARCH("Search"),
     SETTINGS("Settings")
 }
@@ -296,11 +295,10 @@ object NavBarLayoutPresets {
         id = "main",
         label = "Main",
         badge = "Default",
-        description = "Home, Library, Stream, Search & Settings",
+        description = "Home, Library, Search & Settings",
         visibleTabs = listOf(
             NavDestinationKey.HOME,
             NavDestinationKey.LIBRARY,
-            NavDestinationKey.STREAM,
             NavDestinationKey.SEARCH,
             NavDestinationKey.SETTINGS
         )
@@ -533,7 +531,6 @@ enum class SmartField(val label: String, val kind: SmartFieldKind) {
     PUBLISHER("Publisher", SmartFieldKind.TEXT),
     FOLDER_PATH("Folder Path", SmartFieldKind.TEXT),
     FORMAT("Audio Format", SmartFieldKind.TEXT),
-    USER_TAGS("User-Defined Tags", SmartFieldKind.TEXT),
     LYRICS("Lyrics", SmartFieldKind.PRESENCE_BOOL),
     ARTWORK("Artwork", SmartFieldKind.PRESENCE_BOOL),
     FAVORITE("Favorite", SmartFieldKind.BOOL),
@@ -664,7 +661,6 @@ data class EditableTrackTags(
     val grouping: String = "",
     val subtitle: String = "",
     val language: String = "",
-    val customTags: String = "",
     val isCompilation: Boolean = false,
     val rating: Int = 0
 )
@@ -1016,20 +1012,3 @@ enum class SearchFabAction(val label: String, val description: String) {
     CLEAR_SEARCH("Clear Search Query", "Reset the active search query text"),
     HIDDEN("Hidden", "Hide the search filter floating button")
 }
-
-@Serializable
-enum class PodcastDownloadScheduleMode(val label: String, val description: String) {
-    OFF("Manual Only", "Download only when requested manually"),
-    ON_FEED_SYNC("When New Episodes Sync", "Automatically queue and fetch new episodes when feeds refresh"),
-    EVERY_6_HOURS("Every 6 Hours", "Periodically download queued & new episodes every 6 hours"),
-    EVERY_12_HOURS("Every 12 Hours", "Periodically download queued & new episodes every 12 hours"),
-    DAILY_TIME("Daily at Specific Time", "Download queued & new episodes once a day at your chosen time")
-}
-
-@Serializable
-data class PodcastChapter(
-    val startMs: Long,
-    val title: String,
-    val url: String? = null
-)
-

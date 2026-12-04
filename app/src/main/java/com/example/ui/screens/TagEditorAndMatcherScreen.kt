@@ -147,10 +147,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val SUGGESTED_CUSTOM_TAGS = listOf(
-    "Workout", "Chill", "Focus", "Drive", "Late Night", "Study", "Acoustic", "Live", "Party"
-)
-
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterialApi::class)
 @Composable
 fun TagEditorScreen(
@@ -230,7 +226,6 @@ fun TagEditorScreen(
         if (tags.encoder != initialTags.encoder) count++
         if (tags.grouping != initialTags.grouping) count++
         if (tags.language != initialTags.language) count++
-        if (tags.customTags != initialTags.customTags) count++
         if (tags.comment != initialTags.comment) count++
         if (tags.rating != initialTags.rating) count++
         if (tags.lyrics != initialTags.lyrics) count++
@@ -298,7 +293,6 @@ fun TagEditorScreen(
             readResult = read
             if (read != null) {
                 val loadedTags = read.tags.copy(
-                    customTags = read.tags.customTags.ifBlank { t.customTags },
                     rating = if (read.tags.rating > 0) read.tags.rating else t.rating
                 )
                 initialTags = loadedTags
@@ -338,8 +332,7 @@ fun TagEditorScreen(
                     subtitle = t.subtitle,
                     language = t.language,
                     isCompilation = t.isCompilation,
-                    rating = t.rating,
-                    customTags = t.customTags
+                    rating = t.rating
                 )
                 initialTags = fallback
                 tags = fallback
@@ -353,8 +346,7 @@ fun TagEditorScreen(
                 album = if (loaded.all { it.album == first.album }) first.album else "",
                 albumArtist = if (loaded.all { it.albumArtist == first.albumArtist }) first.albumArtist else "",
                 genre = if (loaded.all { it.genre == first.genre }) first.genre else "",
-                year = if (loaded.all { it.year == first.year && it.year > 0 }) first.year.toString() else "",
-                customTags = if (loaded.all { it.customTags == first.customTags }) first.customTags else ""
+                year = if (loaded.all { it.year == first.year && it.year > 0 }) first.year.toString() else ""
             )
             initialTags = batchInitial
             tags = batchInitial
@@ -1218,14 +1210,14 @@ fun TagEditorScreen(
                             }
                         }
 
-                        // Section 3: Credits, Musical & User Tags
+                        // Section 3: Credits & Musical Tags
                         val creditsPopulatedCount = listOf(
                             tags.composer, tags.conductor, tags.bpm, tags.musicalKey,
-                            tags.isrc, tags.grouping, tags.language, tags.customTags, tags.comment
+                            tags.isrc, tags.grouping, tags.language, tags.comment
                         ).count { it.isNotBlank() }
 
                         TagSectionCard(
-                            title = "Credits, Musical & User Tags",
+                            title = "Credits & Musical Tags",
                             badge = "$creditsPopulatedCount set",
                             expanded = showCreditsSection,
                             onToggle = { showCreditsSection = !showCreditsSection },
@@ -1333,35 +1325,6 @@ fun TagEditorScreen(
                             TagFieldRow("Grouping", tags.grouping, isBatch, batchSel.grouping, { batchSel = batchSel.copy(grouping = it) }) {
                                 updateTags(tags.copy(grouping = it))
                                 if (isBatch) batchSel = batchSel.copy(grouping = true)
-                            }
-                            TagFieldRow("User-Defined Tags (Smart Rules)", tags.customTags, isBatch, batchSel.customTags, { batchSel = batchSel.copy(customTags = it) }) {
-                                updateTags(tags.copy(customTags = it))
-                                if (isBatch) batchSel = batchSel.copy(customTags = true)
-                            }
-                            // Quick toggle chips for user-defined tags
-                            val activeCustomSet = remember(tags.customTags) {
-                                tags.customTags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                SUGGESTED_CUSTOM_TAGS.forEach { preset ->
-                                    val selected = activeCustomSet.any { it.equals(preset, ignoreCase = true) }
-                                    CadenceFilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            val nextList = if (selected) {
-                                                activeCustomSet.filterNot { it.equals(preset, ignoreCase = true) }
-                                            } else {
-                                                activeCustomSet + preset
-                                            }
-                                            updateTags(tags.copy(customTags = nextList.joinToString(", ")))
-                                            if (isBatch) batchSel = batchSel.copy(customTags = true)
-                                        },
-                                        label = preset
-                                    )
-                                }
                             }
                             Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
                                 if (isBatch) {
@@ -1750,29 +1713,6 @@ private fun TrackDetailsTabContent(
                     value = value.ifBlank { "—" },
                     muted = value.isBlank()
                 )
-            }
-
-            val customTagList = remember(tags.customTags) {
-                tags.customTags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-            }
-            if (customTagList.isNotEmpty() || showEmptyTags) {
-                Divider(color = ext.dividerColor.copy(alpha = 0.6f))
-                Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                    Text("USER TAGS", style = MaterialTheme.typography.overline, color = ext.subtleText)
-                    Spacer(Modifier.height(6.dp))
-                    if (customTagList.isEmpty()) {
-                        Text("—", style = MaterialTheme.typography.body2, color = ext.subtleText)
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            customTagList.forEach { tag ->
-                                DetailSpecPill(tag, highlighted = true)
-                            }
-                        }
-                    }
-                }
             }
 
             if (tags.lyrics.isNotBlank() || track.hasLyrics) {

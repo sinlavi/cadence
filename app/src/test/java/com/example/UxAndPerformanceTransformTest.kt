@@ -27,11 +27,14 @@ import com.example.core.model.ThemeConfig
 import com.example.core.util.TextNormalizer
 import com.example.data.preferences.SettingsRepository
 import com.example.ui.components.FailedArtworkUriCache
+import com.example.ui.screens.AudioMergerScreen
 import com.example.ui.screens.FirstTimeSetupScreen
 import com.example.ui.screens.LyricFetcherScreen
 import com.example.ui.screens.OnlineMetadataMatcherDialog
+import com.example.ui.screens.SmartSearchScreen
 import com.example.ui.screens.TagFixerScreen
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.test.performTextInput
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -354,7 +357,7 @@ class UxAndPerformanceTransformTest {
     }
 
     @Test
-    fun `tag fixer opens batch track picker dialog from select songs button`() {
+    fun `tag fixer opens unified library picker from selector band and returns on confirm`() {
         val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
         val vm = MainViewModel(app)
 
@@ -373,8 +376,12 @@ class UxAndPerformanceTransformTest {
             .assertIsDisplayed()
             .performClick()
 
-        composeRule.onNodeWithTag("tag_fixer_track_picker_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("tag_fixer_picker_done_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_custom_filter_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_confirm_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tag_fixer_tab").assertIsDisplayed()
     }
 
     @Test
@@ -566,5 +573,93 @@ class UxAndPerformanceTransformTest {
         )
         assertEquals(null, removedEntity.artworkUri)
         assertFalse(removedEntity.hasEmbeddedArtwork)
+    }
+
+    @Test
+    fun `audio merger starts empty with trimmer style selector band and opens unified library picker`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                AudioMergerScreen(
+                    viewModel = vm,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("audio_merger_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("merger_pick_tracks").assertIsDisplayed()
+        composeRule.onNodeWithText("No Tracks Selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("merger_export_btn").assertIsNotEnabled()
+        composeRule.onNodeWithTag("merger_load_album_btn").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("merger_pick_tracks").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_tab_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_cancel_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("audio_merger_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun `lyric fetcher selector band opens unified library picker with missing lyrics filter chip`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                LyricFetcherScreen(
+                    viewModel = vm,
+                    onBack = {},
+                    onOpenSettings = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("lyric_fetcher_select_tracks_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_custom_filter_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_confirm_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyric_fetcher_tab").assertIsDisplayed()
+    }
+
+    @Test
+    fun `smart search defaults to editable title condition and renders inline results ui`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        val defaultCond = vm.smartSearchDef.value.rootGroup.conditions.firstOrNull()
+        assertEquals(com.example.core.model.SmartField.TITLE, defaultCond?.field)
+        assertEquals(com.example.core.model.SmartOperator.CONTAINS, defaultCond?.operator)
+        assertEquals("", defaultCond?.value)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                SmartSearchScreen(
+                    viewModel = vm,
+                    currentTrackId = null,
+                    onBack = {},
+                    onTrackMore = {},
+                    onOpenArtist = {},
+                    onOpenAlbum = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("smart_search_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("smart_condition_value_smart_search_default_title")
+            .assertIsDisplayed()
+            .performTextInput("Starlight")
+        composeRule.waitForIdle()
+        assertEquals("Starlight", vm.smartSearchDef.value.rootGroup.conditions.first().value)
     }
 }

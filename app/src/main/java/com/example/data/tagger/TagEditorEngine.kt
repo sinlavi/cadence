@@ -71,7 +71,6 @@ data class BatchFieldSelection(
     val bpm: Boolean = false,
     val grouping: Boolean = false,
     val language: Boolean = false,
-    val customTags: Boolean = false,
     val isCompilation: Boolean = false,
     val autoIncrementTrackNumber: Boolean = false,
     val startTrackNumber: Int = 1,
@@ -152,7 +151,6 @@ class TagEditorEngine(
                 grouping = firstVal(map, "GROUPING"),
                 subtitle = firstVal(map, "SUBTITLE"),
                 language = firstVal(map, "LANGUAGE"),
-                customTags = firstVal(map, "CADENCE_TAGS", "KEYWORDS"),
                 isCompilation = firstVal(map, "COMPILATION") == "1" || firstVal(map, "COMPILATION").equals("true", true),
                 rating = firstVal(map, "RATING").toIntOrNull()?.coerceIn(0, 5) ?: 0
             )
@@ -277,7 +275,6 @@ class TagEditorEngine(
             grouping = track.grouping,
             subtitle = track.subtitle,
             language = track.language,
-            customTags = track.customTags,
             isCompilation = track.isCompilation,
             rating = track.rating
         )
@@ -519,7 +516,6 @@ class TagEditorEngine(
                 bpm = if (selection.bpm) templateTags.bpm else current.bpm,
                 grouping = if (selection.grouping) templateTags.grouping else current.grouping,
                 language = if (selection.language) templateTags.language else current.language,
-                customTags = if (selection.customTags) templateTags.customTags else current.customTags.ifBlank { track.customTags },
                 isCompilation = if (selection.isCompilation) templateTags.isCompilation else current.isCompilation,
                 trackNumber = if (selection.autoIncrementTrackNumber) (selection.startTrackNumber + idx).toString() else current.trackNumber,
                 totalTracks = if (selection.setTotalTracksToBatchSize) tracks.size.toString() else current.totalTracks
@@ -993,7 +989,6 @@ class TagEditorEngine(
         putOrRemove("GROUPING", tags.grouping)
         putOrRemove("SUBTITLE", tags.subtitle)
         putOrRemove("LANGUAGE", tags.language)
-        putOrRemove("CADENCE_TAGS", tags.customTags)
         if (tags.isCompilation) map["COMPILATION"] = arrayOf("1") else map.remove("COMPILATION")
         if (tags.rating > 0) map["RATING"] = arrayOf(tags.rating.coerceIn(1, 5).toString()) else map.remove("RATING")
     }
@@ -1025,7 +1020,6 @@ class TagEditorEngine(
             grouping = tags.grouping,
             subtitle = tags.subtitle,
             language = tags.language,
-            customTags = tags.customTags.trim(),
             isrc = tags.isrc,
             musicalKey = tags.musicalKey,
             releaseDate = tags.releaseDate,

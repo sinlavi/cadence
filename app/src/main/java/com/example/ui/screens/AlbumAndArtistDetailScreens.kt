@@ -116,7 +116,6 @@ fun AlbumDetailScreen(
     onOpenArtist: (String, Boolean) -> Unit,
     onAddToPlaylist: (List<Long>) -> Unit,
     onBatchTagEdit: (List<Long>) -> Unit,
-    onManageUserTags: (List<Long>) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onAlbumMore: (CollectionSheetTarget.Album) -> Unit,
     onOpenTrimAndMerge: (List<Long>) -> Unit = {},
@@ -269,10 +268,6 @@ fun AlbumDetailScreen(
                 },
                 onBatchTagEdit = {
                     onBatchTagEdit(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onManageUserTags = {
-                    onManageUserTags(selectedIds.toList())
                     selectedIds = emptySet()
                 },
                 onShare = {
@@ -729,7 +724,6 @@ fun ArtistDetailScreen(
     onOpenAlbum: (String, String) -> Unit,
     onAddToPlaylist: (List<Long>) -> Unit,
     onBatchTagEdit: (List<Long>) -> Unit,
-    onManageUserTags: (List<Long>) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onAlbumMore: (CollectionSheetTarget.Album) -> Unit,
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
@@ -896,10 +890,6 @@ fun ArtistDetailScreen(
                 },
                 onBatchTagEdit = {
                     onBatchTagEdit(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onManageUserTags = {
-                    onManageUserTags(selectedIds.toList())
                     selectedIds = emptySet()
                 },
                 onShare = {

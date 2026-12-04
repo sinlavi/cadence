@@ -98,7 +98,6 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
 import com.example.data.preferences.ScreenSortPreference
-import com.example.data.stream.StreamRepository
 import com.example.ui.components.ArtistCardGridItem
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -154,7 +153,6 @@ fun LibraryScreen(
     onOpenSmartView: (SmartViewCategory) -> Unit,
     onOpenYear: (Int) -> Unit,
     onOpenBatchTagEditor: (List<Long>) -> Unit,
-    onManageBatchUserTags: (List<Long>) -> Unit,
     onAddTracksToPlaylist: (List<Long>) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
@@ -173,12 +171,6 @@ fun LibraryScreen(
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val noTracksIndexed = (libraryStats?.totalTracks ?: 0) == 0
-    val likedEpisodes by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
-    val subscribedPodcasts by viewModel.streamController.subscribedPodcasts.collectAsStateWithLifecycle()
-    val streamDownloadProgress by viewModel.streamController.downloadProgress.collectAsStateWithLifecycle()
-    val podcastTitleByFeed = remember(subscribedPodcasts) {
-        subscribedPodcasts.associate { it.feedUrl to it.title }
-    }
 
     val tabs = remember(settings.libraryTabOrder, settings.hiddenLibraryTabs) {
         settings.libraryTabOrder
@@ -491,10 +483,6 @@ fun LibraryScreen(
                     onOpenBatchTagEditor(selectedTrackIds.toList())
                     selectedTrackIds = emptySet()
                 },
-                onManageUserTags = {
-                    onManageBatchUserTags(selectedTrackIds.toList())
-                    selectedTrackIds = emptySet()
-                },
                 onShare = {
                     val chosen = activeTrackList.filter { it.id in selectedTrackIds }
                     viewModel.shareTracks(chosen)
@@ -548,13 +536,6 @@ fun LibraryScreen(
                     scope.launch {
                         val tracks = resolveSelectedCollectionTracks()
                         if (tracks.isNotEmpty()) onOpenBatchTagEditor(tracks.map { it.id })
-                        selectedCollectionKeys = emptySet()
-                    }
-                },
-                onManageUserTags = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) onManageBatchUserTags(tracks.map { it.id })
                         selectedCollectionKeys = emptySet()
                     }
                 },
@@ -785,41 +766,6 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = listFabBottomPad)
                                 ) {
-                                    if (likedEpisodes.isNotEmpty() && normFilter.isBlank()) {
-                                        item(key = "songs_liked_episodes_banner") {
-                                            CollectionListRow(
-                                                title = "Liked Podcast Episodes",
-                                                subtitle = "Tap to view inside Favorites collection",
-                                                trailingMeta = "${likedEpisodes.size} ep.",
-                                                customLeading = {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(if (isCompact) 44.dp else 48.dp)
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .background(ext.primaryContainer.copy(alpha = 0.65f)),
-                                                        contentAlignment = Alignment.Center
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = AppIcons.Podcasts,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colors.primary,
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
-                                                    }
-                                                },
-                                                onClick = {
-                                                    activeSmartView = SmartViewCategory.FAVORITES
-                                                    onTabSelected(LibraryTabKey.COLLECTIONS)
-                                                    onOpenSmartView(SmartViewCategory.FAVORITES)
-                                                },
-                                                onMoreClick = {
-                                                    activeSmartView = SmartViewCategory.FAVORITES
-                                                    onTabSelected(LibraryTabKey.COLLECTIONS)
-                                                    onOpenSmartView(SmartViewCategory.FAVORITES)
-                                                }
-                                            )
-                                        }
-                                    }
                                     itemsIndexed(filteredSongs, key = { _, t -> "lib_song_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(
@@ -1462,16 +1408,7 @@ fun LibraryScreen(
                                         SmartViewCategory.SUSPICIOUS_DURATION -> AppIcons.Build
                                     }
                                     val catTracks = smartViewResultsMap[cat].orEmpty()
-                                    val totalItemsInCat = if (cat == SmartViewCategory.FAVORITES) {
-                                        catTracks.size + likedEpisodes.size
-                                    } else {
-                                        catTracks.size
-                                    }
-                                    val countMeta = if (cat == SmartViewCategory.FAVORITES && likedEpisodes.isNotEmpty()) {
-                                        "${catTracks.size} tracks • ${likedEpisodes.size} ep."
-                                    } else {
-                                        "$totalItemsInCat tracks"
-                                    }
+                                    val countMeta = "${catTracks.size} tracks"
                                     var smartMenuOpen by remember(cat.name) { mutableStateOf(false) }
 
                                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -1573,15 +1510,6 @@ fun LibraryScreen(
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            val showFavEpisodes = activeSmartView == SmartViewCategory.FAVORITES && likedEpisodes.isNotEmpty()
-                            val filteredLikedEpisodes = remember(likedEpisodes, normFilter, showFavEpisodes) {
-                                if (!showFavEpisodes) emptyList()
-                                else if (normFilter.isBlank()) likedEpisodes
-                                else likedEpisodes.filter { ep ->
-                                    val show = podcastTitleByFeed[ep.feedUrl].orEmpty()
-                                    TextNormalizer.normalizeForSearch("${ep.title} $show").contains(normFilter)
-                                }
-                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1593,12 +1521,11 @@ fun LibraryScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(activeSmartView!!.label, style = MaterialTheme.typography.subtitle1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val subtitleText = if (filteredLikedEpisodes.isNotEmpty()) {
-                                        "${filteredSmartViewTracks.size} tracks • ${filteredLikedEpisodes.size} liked episode(s)"
-                                    } else {
-                                        "${filteredSmartViewTracks.size} tracks"
-                                    }
-                                    Text(subtitleText, style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText)
+                                    Text(
+                                        "${filteredSmartViewTracks.size} tracks",
+                                        style = MaterialTheme.typography.caption.tabular(),
+                                        color = ext.subtleText
+                                    )
                                 }
                                 if (filteredSmartViewTracks.isNotEmpty()) {
                                     IconButton(onClick = { viewModel.container.playerConnection.playTracks(filteredSmartViewTracks, 0) }) {
@@ -1610,7 +1537,7 @@ fun LibraryScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor)
-                            if (filteredSmartViewTracks.isEmpty() && filteredLikedEpisodes.isEmpty()) {
+                            if (filteredSmartViewTracks.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Tracks",
                                     subtitle = "No tracks currently belong to ${activeSmartView!!.label}.",
@@ -1623,41 +1550,6 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = listFabBottomPad)
                                 ) {
-                                    if (filteredLikedEpisodes.isNotEmpty()) {
-                                        item(key = "sv_liked_ep_hdr") {
-                                            StreamSectionHeader(
-                                                title = "Liked Podcast Episodes (${filteredLikedEpisodes.size})",
-                                                hPad = hPad
-                                            )
-                                        }
-                                        items(filteredLikedEpisodes, key = { "sv_ep_${it.episodeKey}" }) { ep ->
-                                            val showTitle = podcastTitleByFeed[ep.feedUrl].orEmpty()
-                                            val tid = StreamRepository.transientTrackIdForKey(ep.episodeKey)
-                                            PodcastEpisodeRow(
-                                                episode = ep,
-                                                podcastTitle = showTitle,
-                                                isPlayingCurrent = playback.currentTrack?.id == tid,
-                                                downloadProgress = streamDownloadProgress[ep.episodeKey],
-                                                onPlay = { viewModel.streamController.playEpisode(ep, null, filteredLikedEpisodes) },
-                                                onQueueNext = { viewModel.streamController.queueEpisodeNext(ep) },
-                                                onDownload = { viewModel.streamController.downloadEpisode(ep, showTitle) },
-                                                onCancelDownload = { viewModel.streamController.cancelDownload(ep.episodeKey) },
-                                                onDeleteDownload = { viewModel.streamController.deleteEpisodeDownload(ep) },
-                                                onTogglePlayed = { viewModel.streamController.toggleEpisodePlayed(ep) },
-                                                onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(ep) },
-                                                onShowNotes = { onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle)) },
-                                                onMoreClick = { onTrackMore(StreamRepository.episodeToTransientTrack(ep, podcastTitleFallback = showTitle)) }
-                                            )
-                                        }
-                                    }
-                                    if (filteredLikedEpisodes.isNotEmpty() && filteredSmartViewTracks.isNotEmpty()) {
-                                        item(key = "sv_tracks_hdr") {
-                                            StreamSectionHeader(
-                                                title = "Favorite Tracks (${filteredSmartViewTracks.size})",
-                                                hPad = hPad
-                                            )
-                                        }
-                                    }
                                     itemsIndexed(filteredSmartViewTracks, key = { _, t -> "sv_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
                                         val isSelected = track.id in selectedTrackIds
                                         TrackListItem(
@@ -1973,7 +1865,6 @@ fun TrackCollectionDetailScreen(
     onQueueTracks: (List<TrackEntity>) -> Unit,
     onAddToPlaylist: (List<Long>) -> Unit,
     onBatchTagEdit: (List<Long>) -> Unit,
-    onManageUserTags: (List<Long>) -> Unit,
     onShareTracks: (List<TrackEntity>) -> Unit,
     onToggleFavorite: (TrackEntity) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
@@ -1985,6 +1876,7 @@ fun TrackCollectionDetailScreen(
     playlistCoverItems: List<PlaylistCoverTuple>? = null,
     onReorderTracks: ((List<Long>) -> Unit)? = null,
     onDeduplicate: (() -> Unit)? = null,
+    onAddTracksFromPicker: (() -> Unit)? = null,
     onShareTracklist: ((String, List<TrackEntity>) -> Unit)? = null,
     isBookmarked: Boolean = false,
     onToggleBookmark: (() -> Unit)? = null,
@@ -2095,10 +1987,6 @@ fun TrackCollectionDetailScreen(
                 },
                 onBatchTagEdit = {
                     onBatchTagEdit(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onManageUserTags = {
-                    onManageUserTags(selectedIds.toList())
                     selectedIds = emptySet()
                 },
                 onShare = {
@@ -2214,6 +2102,14 @@ fun TrackCollectionDetailScreen(
                                     Text("Save Mix as Playlist")
                                 }
                             }
+                            if (onAddTracksFromPicker != null) {
+                                DropdownMenuItem(onClick = {
+                                    menuOpen = false
+                                    onAddTracksFromPicker()
+                                }) {
+                                    Text("Add / Manage Tracks")
+                                }
+                            }
                             if (onEditSmartRules != null) {
                                 DropdownMenuItem(onClick = { menuOpen = false; onEditSmartRules() }) {
                                     Text("Edit Smart Rules")
@@ -2295,9 +2191,17 @@ fun TrackCollectionDetailScreen(
         if (tracks.isEmpty()) {
             EmptyStateView(
                 title = "No Tracks",
-                subtitle = "No matching audio files in this collection.",
-                actionLabel = if (onEditSmartRules != null) "Edit Rules" else null,
-                onAction = onEditSmartRules
+                subtitle = if (onAddTracksFromPicker != null) {
+                    "Browse your library to add songs, albums, or artists to this playlist."
+                } else {
+                    "No matching audio files in this collection."
+                },
+                actionLabel = when {
+                    onAddTracksFromPicker != null -> "Add Tracks"
+                    onEditSmartRules != null -> "Edit Rules"
+                    else -> null
+                },
+                onAction = onAddTracksFromPicker ?: onEditSmartRules
             )
         } else {
             if (playlistCoverItems != null) {

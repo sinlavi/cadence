@@ -23,13 +23,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TagEditHistoryEntity::class,
         MetadataCacheEntity::class,
         ScanFolderEntity::class,
-        SearchHistoryEntity::class,
-        PodcastEntity::class,
-        PodcastEpisodeEntity::class,
-        RadioStationEntity::class,
-        StreamHistoryEntity::class
+        SearchHistoryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CadenceDatabase : RoomDatabase() {
@@ -39,7 +35,6 @@ abstract class CadenceDatabase : RoomDatabase() {
     abstract fun queueDao(): QueueDao
     abstract fun historyAndStatsDao(): HistoryAndStatsDao
     abstract fun customizationAndCacheDao(): CustomizationAndCacheDao
-    abstract fun streamDao(): StreamDao
 
     companion object {
         @Volatile
@@ -164,6 +159,15 @@ abstract class CadenceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `podcast_episodes`")
+                db.execSQL("DROP TABLE IF EXISTS `podcasts`")
+                db.execSQL("DROP TABLE IF EXISTS `radio_stations`")
+                db.execSQL("DROP TABLE IF EXISTS `stream_history`")
+            }
+        }
+
         fun getInstance(context: Context): CadenceDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -171,7 +175,7 @@ abstract class CadenceDatabase : RoomDatabase() {
                     CadenceDatabase::class.java,
                     "cadence_library.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : Callback() {
                         override fun onOpen(db: SupportSQLiteDatabase) {

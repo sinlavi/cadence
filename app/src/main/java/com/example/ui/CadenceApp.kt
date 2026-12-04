@@ -52,7 +52,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.BottomNavigation
@@ -147,20 +151,10 @@ import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.FolderSummary
 import com.example.data.db.PlaylistWithCount
-import com.example.data.db.PodcastEntity
-import com.example.data.db.PodcastEpisodeEntity
-import com.example.data.db.RadioStationEntity
-import com.example.data.db.STREAM_FEED_TAG_PREFIX
-import com.example.data.db.STREAM_KEY_TAG_PREFIX
-import com.example.data.db.STREAM_KIND_TAG_PREFIX
 import com.example.data.db.SmartPlaylistEntity
-import com.example.data.db.StreamDownloadStatus
-import com.example.data.db.StreamHistoryEntity
-import com.example.data.db.StreamMediaKind
 import com.example.data.db.TrackEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.smart.SmartPlaylistEvaluator
-import com.example.data.stream.StreamRepository
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.ArtistArtworkPrefs
 import com.example.ui.components.ArtistArtworkSearchDialog
@@ -185,7 +179,6 @@ import com.example.ui.components.PlaylistTrackPickerScreen
 import com.example.ui.components.RenameTrackFileDialog
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackActionsSheet
-import com.example.ui.components.UserTagsDialog
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.navIconForDestination
 import com.example.ui.components.rememberStorageWritePermissionHelper
@@ -208,18 +201,13 @@ import com.example.ui.screens.LyricFetcherScreen
 import com.example.ui.screens.LyricsScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.PlaybackSpeedScreen
-import com.example.ui.screens.PodcastDetailScreen
-import com.example.ui.screens.PodcastEpisodeReaderDialog
-import com.example.ui.screens.PodcastSettingsDialog
 import com.example.ui.screens.QueueScreen
-import com.example.ui.screens.ScheduleDownloadDialog
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShortcutsSettingsScreen
 import com.example.ui.screens.SleepTimerScreen
 import com.example.ui.screens.SmartRuleEditorScreen
 import com.example.ui.screens.SmartSearchScreen
-import com.example.ui.screens.StreamScreen
 import com.example.ui.screens.TabBarEditorScreen
 import com.example.ui.screens.TagEditorScreen
 import com.example.ui.screens.TagFixerScreen
@@ -298,7 +286,6 @@ private fun isLibraryLikeDestination(dest: NavDestination?): Boolean {
 private fun isTopLevelNavDestination(dest: NavDestination?): Boolean {
     if (dest == null) return false
     return dest.hasRoute<CadenceRoute.Home>() ||
-        dest.hasRoute<CadenceRoute.Stream>() ||
         dest.hasRoute<CadenceRoute.Search>() ||
         dest.hasRoute<CadenceRoute.Settings>() ||
         dest.hasRoute<CadenceRoute.ToolsHub>() ||
@@ -660,7 +647,6 @@ fun CadenceApp(
 
     var activeSheet by remember { mutableStateOf<ActiveSheetPayload?>(null) }
     var playlistTargetIds by remember { mutableStateOf<List<Long>?>(null) }
-    var userTagsTarget by remember { mutableStateOf<Pair<List<Long>, String>?>(null) }
     var codecInfoTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var deleteConfirmTrack by remember { mutableStateOf<TrackEntity?>(null) }
     var renameTrackTarget by remember { mutableStateOf<TrackEntity?>(null) }
@@ -674,10 +660,6 @@ fun CadenceApp(
     var pendingMergeTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var pendingMergeLabel by remember { mutableStateOf("Merged Album") }
     var showQuickCreatePlaylistDialog by remember { mutableStateOf(false) }
-    var readerDialogTarget by remember { mutableStateOf<Pair<PodcastEpisodeEntity, PodcastEntity?>?>(null) }
-    var scheduleDialogTarget by remember { mutableStateOf<Pair<PodcastEpisodeEntity, String>?>(null) }
-    var showSettingsDialogTarget by remember { mutableStateOf<PodcastEntity?>(null) }
-    val rootClipboard = LocalClipboardManager.current
 
     val albumMergeMp3Launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/mpeg")
@@ -900,7 +882,6 @@ fun CadenceApp(
     val isPrimaryTopLevel = currentDest?.let { dest ->
         dest.hasRoute<CadenceRoute.Home>() ||
             isLibraryLikeDestination(dest) ||
-            dest.hasRoute<CadenceRoute.Stream>() ||
             dest.hasRoute<CadenceRoute.Search>() ||
             (toolsPinnedInBar && dest.hasRoute<CadenceRoute.ToolsHub>()) ||
             (settingsPinnedInBar && dest.hasRoute<CadenceRoute.Settings>())
@@ -973,7 +954,6 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.ToolLyricFetcher>() -> "tools::lyric_fetcher" to "Lyric Fetcher"
             dest.hasRoute<CadenceRoute.ToolTrimmer>() -> "tools::trimmer" to "Audio Trimmer"
             dest.hasRoute<CadenceRoute.ToolMerger>() -> "tools::merger" to "Audio Merger"
-            dest.hasRoute<CadenceRoute.Stream>() -> "stream::stream" to "Stream"
             dest.hasRoute<CadenceRoute.Search>() -> "search::search" to "Search"
             dest.hasRoute<CadenceRoute.Settings>() -> "settings::settings" to "Settings"
             dest.hasRoute<CadenceRoute.Queue>() -> "queue::queue" to "Queue"
@@ -1110,25 +1090,16 @@ fun CadenceApp(
             }
 
             if (showQuickCreatePlaylistDialog) {
-                val allTracksForQuickCreate by viewModel.allTracks.collectAsStateWithLifecycle()
-                val queueItemsForQuickCreate by viewModel.queueItems.collectAsStateWithLifecycle()
                 val playlistsForQuickCreate by viewModel.playlists.collectAsStateWithLifecycle()
-                val queueTracksForQuickCreate = remember(queueItemsForQuickCreate, allTracksForQuickCreate) {
-                    val byId = allTracksForQuickCreate.associateBy { it.id }
-                    queueItemsForQuickCreate.mapNotNull { byId[it.trackId] }
-                }
                 CreatePlaylistDialog(
-                    allTracks = allTracksForQuickCreate,
-                    queueTracks = queueTracksForQuickCreate,
                     existingPlaylistNames = playlistsForQuickCreate.map { it.name }.toSet(),
                     nameInputTestTag = "quick_create_playlist_name",
                     descInputTestTag = "quick_create_playlist_desc",
                     confirmButtonTestTag = "quick_create_playlist_confirm",
-                    onCreate = { name, desc, initialTrackIds ->
+                    onCreate = { name, desc ->
                         viewModel.createPlaylist(
                             name = name,
                             description = desc,
-                            initialTrackIds = initialTrackIds,
                             openTrackPickerAfter = true
                         )
                         showQuickCreatePlaylistDialog = false
@@ -1241,15 +1212,6 @@ fun CadenceApp(
                 )
             }
 
-            userTagsTarget?.let { (ids, initialCsv) ->
-                UserTagsDialog(
-                    initialTagsCsv = initialCsv,
-                    trackCount = ids.size,
-                    onSave = { csv -> viewModel.updateTrackCustomTags(ids, csv) },
-                    onDismiss = { userTagsTarget = null }
-                )
-            }
-
             codecInfoTrack?.let { tr ->
                 CodecInfoDialog(track = tr, onDismiss = { codecInfoTrack = null })
             }
@@ -1309,27 +1271,62 @@ fun CadenceApp(
             }
 
             renamePlaylistTarget?.let { target ->
+                val allPlaylistsForRename by viewModel.playlists.collectAsStateWithLifecycle()
                 var name by remember(target.id) { mutableStateOf(target.name) }
+                val cleanRename = name.trim()
+                val duplicateRename = cleanRename.isNotEmpty() && allPlaylistsForRename.any {
+                    it.id != target.id && it.name.trim().equals(cleanRename, ignoreCase = true)
+                }
+                val canSaveRename = cleanRename.isNotEmpty() && !duplicateRename
                 AlertDialog(
                     onDismissRequest = { renamePlaylistTarget = null },
                     title = { Text("Rename Playlist") },
                     text = {
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            label = { Text("Name") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
+                            OutlinedTextField(
+                                value = name,
+                                onValueChange = { if (it.length <= 80) name = it },
+                                label = { Text("Name") },
+                                singleLine = true,
+                                isError = duplicateRename,
+                                trailingIcon = {
+                                    if (name.isNotEmpty()) {
+                                        IconButton(onClick = { name = "" }) {
+                                            Icon(Icons.Default.Close, contentDescription = "Clear name", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Words,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (canSaveRename) {
+                                            viewModel.renamePlaylist(target.id, cleanRename)
+                                            renamePlaylistTarget = null
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (duplicateRename) {
+                                Text(
+                                    text = "A playlist named \"$cleanRename\" already exists.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.error
+                                )
+                            }
+                        }
                     },
                     confirmButton = {
                         Button(
                             elevation = cadenceButtonElevation(),
                             onClick = {
-                                viewModel.renamePlaylist(target.id, name)
+                                viewModel.renamePlaylist(target.id, cleanRename)
                                 renamePlaylistTarget = null
                             },
-                            enabled = name.isNotBlank()
+                            enabled = canSaveRename
                         ) { SingleLineButtonLabel("SAVE") }
                     },
                     dismissButton = {
@@ -1438,155 +1435,37 @@ fun CadenceApp(
                             when (currentSheet) {
                                 is ActiveSheetPayload.Track -> {
                                     val track = currentSheet.track
-                                    val streamController = viewModel.streamController
-                                    val streamKind = remember(track.customTags) {
-                                        StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX)
-                                    }
-                                    val streamKey = remember(track.customTags) {
-                                        StreamRepository.extractStreamTag(track.customTags, STREAM_KEY_TAG_PREFIX)
-                                    }
-                                    val feedUrl = remember(track.customTags) {
-                                        StreamRepository.extractStreamTag(track.customTags, STREAM_FEED_TAG_PREFIX)
-                                    }
-                                    val recentEps by streamController.recentEpisodes.collectAsStateWithLifecycle()
-                                    val dlEps by streamController.downloadedEpisodes.collectAsStateWithLifecycle()
-                                    val likedEps by streamController.likedEpisodes.collectAsStateWithLifecycle()
-                                    val subPods by streamController.subscribedPodcasts.collectAsStateWithLifecycle()
-                                    val savedRadios by streamController.savedRadioStations.collectAsStateWithLifecycle()
-                                    val discRadios by streamController.discoverRadioStations.collectAsStateWithLifecycle()
-                                    val searchRadios by streamController.radioSearchResults.collectAsStateWithLifecycle()
-                                    val historyItems by streamController.streamHistory.collectAsStateWithLifecycle()
-                                    val dlProgressMap by streamController.downloadProgress.collectAsStateWithLifecycle()
-
-                                    var fetchedEpisodePair by remember(track.id) { mutableStateOf<Pair<PodcastEpisodeEntity, PodcastEntity?>?>(null) }
-                                    var fetchedRadio by remember(track.id) { mutableStateOf<RadioStationEntity?>(null) }
-                                    var fetchedHistory by remember(track.id) { mutableStateOf<StreamHistoryEntity?>(null) }
-
-                                    LaunchedEffect(track.id, track.customTags) {
-                                        if (track.id <= -10_000L || streamKind != null) {
-                                            fetchedEpisodePair = streamController.resolveEpisodeForTrack(track)
-                                            fetchedRadio = streamController.resolveRadioForTrack(track)
-                                            fetchedHistory = streamController.resolveStreamHistoryForTrack(track)
-                                        } else {
-                                            fetchedEpisodePair = null
-                                            fetchedRadio = null
-                                            fetchedHistory = null
-                                        }
-                                    }
-
-                                    val liveEpisode = remember(streamKind, streamKey, recentEps, dlEps, likedEps, fetchedEpisodePair) {
-                                        if (streamKind == StreamMediaKind.PODCAST_EPISODE.name && streamKey != null) {
-                                            recentEps.firstOrNull { it.episodeKey == streamKey }
-                                                ?: dlEps.firstOrNull { it.episodeKey == streamKey }
-                                                ?: likedEps.firstOrNull { it.episodeKey == streamKey }
-                                                ?: fetchedEpisodePair?.first
-                                        } else null
-                                    }
-                                    val livePodcast = remember(liveEpisode, feedUrl, subPods, fetchedEpisodePair) {
-                                        val fUrl = liveEpisode?.feedUrl ?: feedUrl
-                                        if (fUrl != null) {
-                                            subPods.firstOrNull { it.feedUrl == fUrl } ?: fetchedEpisodePair?.second
-                                        } else null
-                                    }
-                                    val liveRadio = remember(streamKind, streamKey, savedRadios, discRadios, searchRadios, fetchedRadio) {
-                                        if (streamKind == StreamMediaKind.RADIO.name && streamKey != null) {
-                                            savedRadios.firstOrNull { it.stationKey == streamKey }
-                                                ?: discRadios.firstOrNull { it.stationKey == streamKey }
-                                                ?: searchRadios.firstOrNull { it.stationKey == streamKey }
-                                                ?: fetchedRadio
-                                        } else null
-                                    }
-                                    val liveHistory = remember(streamKind, streamKey, historyItems, fetchedHistory) {
-                                        if (streamKind == StreamMediaKind.AUDIO.name && streamKey != null) {
-                                            historyItems.firstOrNull { it.streamUrl == streamKey } ?: fetchedHistory
-                                        } else null
-                                    }
-
-                                    val effectiveTrack = remember(track, liveEpisode, liveRadio) {
-                                        when {
-                                            liveEpisode != null && liveEpisode.isLiked != track.isFavorite ->
-                                                track.copy(isFavorite = liveEpisode.isLiked)
-                                            liveRadio != null && liveRadio.isFavorite != track.isFavorite ->
-                                                track.copy(isFavorite = liveRadio.isFavorite)
-                                            else -> track
-                                        }
-                                    }
-
-                                    val keyForProgress = liveEpisode?.episodeKey ?: liveHistory?.streamUrl ?: streamKey
-                                    val streamDownloaded = when {
-                                        liveEpisode != null -> liveEpisode.downloadStatus == StreamDownloadStatus.DOWNLOADED.name &&
-                                            !liveEpisode.localFilePath.isNullOrBlank() && File(liveEpisode.localFilePath).exists()
-                                        liveHistory != null -> liveHistory.downloadStatus == StreamDownloadStatus.DOWNLOADED.name &&
-                                            !liveHistory.localFilePath.isNullOrBlank() && File(liveHistory.localFilePath).exists()
-                                        else -> false
-                                    }
-                                    val streamDownloading = keyForProgress != null && (
-                                        dlProgressMap[keyForProgress]?.status == StreamDownloadStatus.DOWNLOADING ||
-                                            liveEpisode?.downloadStatus == StreamDownloadStatus.DOWNLOADING.name ||
-                                            liveHistory?.downloadStatus == StreamDownloadStatus.DOWNLOADING.name
-                                        )
-                                    val streamUrlToCopy = liveRadio?.streamUrl
-                                        ?: liveEpisode?.audioUrl
-                                        ?: liveHistory?.streamUrl
-                                        ?: track.contentUri.takeIf { it.startsWith("http", ignoreCase = true) }
-
                                     TrackActionsSheet(
-                                        track = effectiveTrack,
+                                        track = track,
                                         onDismiss = ::dismissSheet,
-                                        onPlayNow = currentSheet.onPlayNow ?: when {
-                                            liveEpisode != null -> {
-                                                { streamController.playEpisode(liveEpisode, livePodcast) }
-                                            }
-                                            liveRadio != null -> {
-                                                { streamController.playRadioStation(liveRadio) }
-                                            }
-                                            liveHistory != null -> {
-                                                { streamController.playStreamHistoryItem(liveHistory) }
-                                            }
-                                            else -> null
-                                        },
+                                        onPlayNow = currentSheet.onPlayNow,
                                         onPlayNext = {
-                                            if (liveEpisode != null) {
-                                                streamController.queueEpisodeNext(liveEpisode, livePodcast)
-                                            } else {
-                                                viewModel.container.playerConnection.addPlayNext(listOf(effectiveTrack))
-                                                viewModel.showMessage("Queued \"${effectiveTrack.title}\" next.")
-                                            }
+                                            viewModel.container.playerConnection.addPlayNext(listOf(track))
+                                            viewModel.showMessage("Playing \"${track.title}\" next.")
                                         },
                                         onAddToEnd = {
-                                            viewModel.container.playerConnection.addToEnd(listOf(effectiveTrack))
-                                            viewModel.showMessage("Added \"${effectiveTrack.title}\" to queue.")
+                                            viewModel.container.playerConnection.addToEnd(listOf(track))
+                                            viewModel.showMessage("Added \"${track.title}\" to queue.")
                                         },
                                         onAddToPlaylist = { playlistTargetIds = listOf(track.id) },
                                         onRemoveFromPlaylist = currentSheet.onRemoveFromPlaylist,
-                                        onToggleFavorite = { viewModel.toggleFavorite(effectiveTrack) },
+                                        onToggleFavorite = { viewModel.toggleFavorite(track) },
                                         onSetRating = { r -> viewModel.setTrackRating(track.id, r) },
                                         onGoToAlbum = {
                                             if (isPlayerOverlayOpen) closeNowPlaying(immediate = false)
-                                            if (!feedUrl.isNullOrBlank()) {
-                                                navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                            } else {
-                                                navController.navigate(
-                                                    CadenceRoute.AlbumDetail(
-                                                        albumName = track.album,
-                                                        albumArtist = track.albumArtist.ifBlank { track.artist }
-                                                    )
+                                            navController.navigate(
+                                                CadenceRoute.AlbumDetail(
+                                                    albumName = track.album,
+                                                    albumArtist = track.albumArtist.ifBlank { track.artist }
                                                 )
-                                            }
+                                            )
                                         },
                                         onGoToArtist = {
                                             if (isPlayerOverlayOpen) closeNowPlaying(immediate = false)
-                                            if (!feedUrl.isNullOrBlank()) {
-                                                navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                            } else {
-                                                openArtistOrChooser(track.artist, isAlbumArtist = false)
-                                            }
+                                            openArtistOrChooser(track.artist, isAlbumArtist = false)
                                         },
                                         onOpenTagEditor = {
                                             navController.navigate(CadenceRoute.TagEditor(track.id.toString()))
-                                        },
-                                        onManageUserTags = {
-                                            userTagsTarget = listOf(track.id) to track.customTags
                                         },
                                         onOpenLyrics = {
                                             navController.navigate(CadenceRoute.Lyrics(trackId = track.id, startInEditor = false))
@@ -1611,8 +1490,8 @@ fun CadenceApp(
                                         onRenameFile = {
                                             renameTrackTarget = track
                                         },
-                                        onShowFileInfo = { codecInfoTrack = effectiveTrack },
-                                        onShare = { viewModel.shareTracks(listOf(effectiveTrack)) },
+                                        onShowFileInfo = { codecInfoTrack = track },
+                                        onShare = { viewModel.shareTracks(listOf(track)) },
                                         onExcludeFolder = {
                                             viewModel.excludeFolder(track.folderPath, track.folderName)
                                         },
@@ -1623,74 +1502,6 @@ fun CadenceApp(
                                                 contentUri = track.contentUri,
                                                 label = TextNormalizer.stripUrlsForDisplay(track.title, settings.stripUrlsFromTagsInUi)
                                             )
-                                        },
-                                        onOpenPodcastShow = if (!feedUrl.isNullOrBlank()) {
-                                            {
-                                                if (isPlayerOverlayOpen) closeNowPlaying(immediate = false)
-                                                navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                            }
-                                        } else null,
-                                        onOpenEpisodeReader = if (liveEpisode != null) {
-                                            { readerDialogTarget = liveEpisode to livePodcast }
-                                        } else null,
-                                        onOpenShowSettings = if (livePodcast != null) {
-                                            { showSettingsDialogTarget = livePodcast }
-                                        } else null,
-                                        onToggleEpisodePlayed = if (liveEpisode != null) {
-                                            { streamController.toggleEpisodePlayed(liveEpisode) }
-                                        } else null,
-                                        episodeIsPlayed = liveEpisode?.isPlayed,
-                                        onDownloadStream = when {
-                                            liveEpisode != null -> {
-                                                { streamController.downloadEpisode(liveEpisode, livePodcast?.title ?: track.artist) }
-                                            }
-                                            liveHistory != null -> {
-                                                { streamController.downloadStreamUrl(liveHistory.streamUrl, liveHistory.title) }
-                                            }
-                                            else -> null
-                                        },
-                                        onCancelStreamDownload = if (keyForProgress != null) {
-                                            { streamController.cancelDownload(keyForProgress) }
-                                        } else null,
-                                        onDeleteStreamDownload = when {
-                                            liveEpisode != null -> {
-                                                { streamController.deleteEpisodeDownload(liveEpisode) }
-                                            }
-                                            liveHistory != null -> {
-                                                { streamController.deleteStreamDownload(liveHistory) }
-                                            }
-                                            else -> null
-                                        },
-                                        onScheduleStreamDownload = if (liveEpisode != null) {
-                                            {
-                                                if (liveEpisode.autoDownloadQueued) {
-                                                    streamController.cancelScheduledAutoDownload(liveEpisode)
-                                                } else {
-                                                    scheduleDialogTarget = liveEpisode to (livePodcast?.title ?: track.artist)
-                                                }
-                                            }
-                                        } else null,
-                                        streamIsDownloaded = streamDownloaded,
-                                        streamIsDownloading = streamDownloading,
-                                        streamIsScheduled = liveEpisode?.autoDownloadQueued == true,
-                                        onCopyStreamUrl = if (!streamUrlToCopy.isNullOrBlank()) {
-                                            {
-                                                rootClipboard.setText(AnnotatedString(streamUrlToCopy))
-                                                viewModel.showMessage("Copied URL to clipboard.")
-                                            }
-                                        } else null,
-                                        onTogglePinStream = if (liveHistory != null) {
-                                            { streamController.toggleStreamPinned(liveHistory) }
-                                        } else null,
-                                        streamIsPinned = liveHistory?.isPinned == true,
-                                        onRemoveStreamEntry = when {
-                                            liveRadio?.isCustom == true -> {
-                                                { streamController.deleteRadioStation(liveRadio) }
-                                            }
-                                            liveHistory != null -> {
-                                                { streamController.deleteStreamHistoryItem(liveHistory) }
-                                            }
-                                            else -> null
                                         }
                                     )
                                 }
@@ -1884,7 +1695,6 @@ fun CadenceApp(
                             NavDestinationKey.SMART_VIEWS -> CadenceRoute.SmartViews
                             NavDestinationKey.TOOLS -> CadenceRoute.ToolsHub
                             NavDestinationKey.LIBRARY -> CadenceRoute.Library(activeLibraryTab.name)
-                            NavDestinationKey.STREAM -> CadenceRoute.Stream
                             NavDestinationKey.SEARCH -> CadenceRoute.Search
                             NavDestinationKey.SETTINGS -> CadenceRoute.Settings()
                         }
@@ -1921,7 +1731,6 @@ fun CadenceApp(
                                     dest.hasRoute<CadenceRoute.ToolMerger>()
                                 NavDestinationKey.LIBRARY -> isLibraryLikeDestination(dest) &&
                                     (activeLibraryTab.toNavDestination() !in visibleTopItems)
-                                NavDestinationKey.STREAM -> dest.hasRoute<CadenceRoute.Stream>()
                                 NavDestinationKey.SEARCH -> dest.hasRoute<CadenceRoute.Search>()
                                 NavDestinationKey.SETTINGS -> dest.hasRoute<CadenceRoute.Settings>()
                             }
@@ -2027,7 +1836,6 @@ fun CadenceApp(
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
-                                "stream" -> navController.navigate(CadenceRoute.Stream)
                                 "search" -> navController.navigate(CadenceRoute.Search)
                                 "settings" -> navController.navigate(CadenceRoute.Settings())
                                 "queue" -> navController.navigate(CadenceRoute.Queue)
@@ -2208,7 +2016,6 @@ fun CadenceApp(
                                         val titleText = when {
                                             isNavSelected(NavDestinationKey.HOME) -> "Home"
                                             isLibraryDest -> activeLibraryTab.label
-                                            isNavSelected(NavDestinationKey.STREAM) -> "Stream"
                                             isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
                                             isNavSelected(NavDestinationKey.SEARCH) -> "Search"
                                             else -> "Cadence"
@@ -2594,12 +2401,6 @@ fun CadenceApp(
                                             onOpenBatchTagEditor = { ids ->
                                                 navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                             },
-                                            onManageBatchUserTags = { ids ->
-                                                scope.launch {
-                                                    val first = if (ids.size == 1) viewModel.getTrackById(ids.first()) else null
-                                                    userTagsTarget = ids to (first?.customTags.orEmpty())
-                                                }
-                                            },
                                             onAddTracksToPlaylist = { ids ->
                                                 playlistTargetIds = ids
                                             },
@@ -2723,13 +2524,7 @@ fun CadenceApp(
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { alb -> openCollectionSheet(CollectionSheetTarget.Album(alb)) },
                                                 onPlaylistMore = { pl -> openCollectionSheet(CollectionSheetTarget.Playlist(pl)) },
-                                                onCollectionMore = ::openCollectionSheet,
-                                                onOpenPodcastDetail = { feedUrl ->
-                                                    navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                                },
-                                                onOpenStream = {
-                                                    navigateToTopLevel(NavDestinationKey.STREAM)
-                                                }
+                                                onCollectionMore = ::openCollectionSheet
                                             )
                                         }
 
@@ -2752,36 +2547,6 @@ fun CadenceApp(
                                             RenderUnifiedLibrary(tab, smartView)
                                         }
 
-                                        composable<CadenceRoute.Stream> {
-                                            StreamScreen(
-                                                viewModel = viewModel,
-                                                onOpenPodcastDetail = { feedUrl ->
-                                                    navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                                },
-                                                onOpenSettings = {
-                                                    navController.navigate(CadenceRoute.Settings(initialCategory = "STREAM_PODCASTS"))
-                                                },
-                                                onTrackMore = { tr -> openTrackSheet(tr) },
-                                                onOpenSleepTimer = {
-                                                    navController.navigate(CadenceRoute.SleepTimer) { launchSingleTop = true }
-                                                },
-                                                onOpenNowPlaying = { openNowPlaying() }
-                                            )
-                                        }
-
-                                        composable<CadenceRoute.PodcastDetail> { entry ->
-                                            val route = entry.toRoute<CadenceRoute.PodcastDetail>()
-                                            PodcastDetailScreen(
-                                                feedUrl = route.feedUrl,
-                                                viewModel = viewModel,
-                                                onBack = { navController.popBackStack() },
-                                                onTrackMore = { tr -> openTrackSheet(tr) },
-                                                onOpenSleepTimer = {
-                                                    navController.navigate(CadenceRoute.SleepTimer) { launchSingleTop = true }
-                                                }
-                                            )
-                                        }
-
                                         composable<CadenceRoute.Search> {
                                             SearchScreen(
                                                 viewModel = viewModel,
@@ -2799,9 +2564,6 @@ fun CadenceApp(
                                                 },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onCollectionMore = ::openCollectionSheet,
-                                                onOpenPodcastDetail = { feedUrl ->
-                                                    navController.navigate(CadenceRoute.PodcastDetail(feedUrl))
-                                                },
                                                 onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
                                                 onCloseToHome = {
                                                     viewModel.updateSearchQuery("")
@@ -3175,12 +2937,6 @@ fun CadenceApp(
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                                 },
-                                                onManageUserTags = { ids ->
-                                                    scope.launch {
-                                                        val first = if (ids.size == 1) viewModel.getTrackById(ids.first()) else null
-                                                        userTagsTarget = ids to (first?.customTags.orEmpty())
-                                                    }
-                                                },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { target -> openCollectionSheet(target) },
                                                 onOpenTrimAndMerge = { ids ->
@@ -3204,12 +2960,6 @@ fun CadenceApp(
                                                 onAddToPlaylist = { ids -> playlistTargetIds = ids },
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
-                                                },
-                                                onManageUserTags = { ids ->
-                                                    scope.launch {
-                                                        val first = if (ids.size == 1) viewModel.getTrackById(ids.first()) else null
-                                                        userTagsTarget = ids to (first?.customTags.orEmpty())
-                                                    }
                                                 },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { target -> openCollectionSheet(target) },
@@ -3244,10 +2994,6 @@ fun CadenceApp(
                                                 onAddToPlaylist = { ids -> playlistTargetIds = ids },
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
-                                                },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
                                                 },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
@@ -3298,10 +3044,6 @@ fun CadenceApp(
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                                 },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
-                                                },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
                                                 onRemoveSelectedFromCollection = { selectedIds ->
@@ -3323,6 +3065,13 @@ fun CadenceApp(
                                                     viewModel.reorderPlaylistTracks(route.playlistId, orderedIds)
                                                 },
                                                 onDeduplicate = { viewModel.deduplicatePlaylist(route.playlistId) },
+                                                onAddTracksFromPicker = {
+                                                    viewModel.openPlaylistTrackPicker(
+                                                        playlistId = route.playlistId,
+                                                        playlistName = plTitle,
+                                                        preselectedTrackIds = tracks.map { it.id }
+                                                    )
+                                                },
                                                 isBookmarked = isPlBookmarked,
                                                 onToggleBookmark = {
                                                     viewModel.toggleBookmarkPage(HomeShortcutKind.PLAYLIST, plTitle, route.playlistId.toString())
@@ -3361,10 +3110,6 @@ fun CadenceApp(
                                                 onAddToPlaylist = { ids -> playlistTargetIds = ids },
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
-                                                },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
                                                 },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
@@ -3413,10 +3158,6 @@ fun CadenceApp(
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                                 },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
-                                                },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
                                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
@@ -3461,10 +3202,6 @@ fun CadenceApp(
                                                 onAddToPlaylist = { ids -> playlistTargetIds = ids },
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
-                                                },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
                                                 },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
@@ -3511,10 +3248,6 @@ fun CadenceApp(
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                                 },
-                                                onManageUserTags = { ids ->
-                                                    val first = tracks.firstOrNull { it.id in ids }
-                                                    userTagsTarget = ids to (if (ids.size == 1) first?.customTags.orEmpty() else "")
-                                                },
                                                 onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
                                                 onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
                                                 onToggleFavorite = { viewModel.toggleFavorite(it) },
@@ -3543,7 +3276,6 @@ fun CadenceApp(
                                 enabled = isPlayerOverlayOpen &&
                                     !modalSheetState.isVisible &&
                                     playlistTargetIds == null &&
-                                    userTagsTarget == null &&
                                     artistChooserTarget == null
                             ) {
                                 closeNowPlaying(immediate = false)
@@ -3579,28 +3311,13 @@ fun CadenceApp(
                                     },
                                     onOpenAlbum = { albName, albArtist ->
                                         closeNowPlaying(immediate = false)
-                                        val feed = playback.currentTrack?.let {
-                                            StreamRepository.extractStreamTag(it.customTags, STREAM_FEED_TAG_PREFIX)
-                                        }
-                                        if (!feed.isNullOrBlank()) {
-                                            navController.navigate(CadenceRoute.PodcastDetail(feed))
-                                        } else {
-                                            navController.navigate(CadenceRoute.AlbumDetail(albName, albArtist))
-                                        }
+                                        navController.navigate(CadenceRoute.AlbumDetail(albName, albArtist))
                                     },
                                     onOpenArtist = { artist ->
                                         closeNowPlaying(immediate = false)
-                                        val feed = playback.currentTrack?.let {
-                                            StreamRepository.extractStreamTag(it.customTags, STREAM_FEED_TAG_PREFIX)
-                                        }
-                                        if (!feed.isNullOrBlank()) {
-                                            navController.navigate(CadenceRoute.PodcastDetail(feed))
-                                        } else {
-                                            openArtistOrChooser(artist, false)
-                                        }
+                                        openArtistOrChooser(artist, false)
                                     },
                                     onAddToPlaylist = { trId -> playlistTargetIds = listOf(trId) },
-                                    onManageUserTags = { tr -> userTagsTarget = listOf(tr.id) to tr.customTags },
                                     onPlaySimilarRadio = { tr -> viewModel.playSimilarRadio(tr) },
                                     onOpenTrimmer = { tr ->
                                         closeNowPlaying(immediate = false)
@@ -3630,16 +3347,6 @@ fun CadenceApp(
                                         closeNowPlaying(immediate = false)
                                         navController.navigate(CadenceRoute.SleepTimer) { launchSingleTop = true }
                                     },
-                                    onOpenPodcastEpisodeReader = { tr ->
-                                        scope.launch {
-                                            val pair = viewModel.streamController.resolveEpisodeForTrack(tr)
-                                            if (pair != null) {
-                                                readerDialogTarget = pair
-                                            } else {
-                                                viewModel.showMessage("Episode show notes unavailable.")
-                                            }
-                                        }
-                                    },
                                     externalExpandProgress = playerExpandAnim,
                                     overlayContainerHeightPx = rootHeightPx,
                                     onRequestCollapse = { animate -> closeNowPlaying(immediate = !animate) },
@@ -3663,18 +3370,17 @@ fun CadenceApp(
                         val pendingPlaylistTrackPicker by viewModel.pendingPlaylistTrackPicker.collectAsStateWithLifecycle()
                         pendingPlaylistTrackPicker?.let { pickerState ->
                             val allTracksForPicker by viewModel.allTracks.collectAsStateWithLifecycle()
-                            val queueItemsForPicker by viewModel.queueItems.collectAsStateWithLifecycle()
-                            val queueTracksForPicker = remember(queueItemsForPicker, allTracksForPicker) {
-                                val byId = allTracksForPicker.associateBy { it.id }
-                                queueItemsForPicker.mapNotNull { byId[it.trackId] }
-                            }
+                            val playlistsForPicker by viewModel.playlists.collectAsStateWithLifecycle()
+                            val playlistCoverMapForPicker by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
                             PlaylistTrackPickerScreen(
                                 playlistName = pickerState.playlistName,
                                 allTracks = allTracksForPicker,
-                                queueTracks = queueTracksForPicker,
+                                playlists = playlistsForPicker,
+                                playlistCoverMap = playlistCoverMapForPicker,
+                                onLoadPlaylistTracks = { plId ->
+                                    viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
+                                },
                                 initialSelectedTrackIds = pickerState.preselectedTrackIds,
-                                searchFabAction = settings.searchSmartFabAction,
-                                onChangeSearchFabAction = { act -> viewModel.updateSearchFabAction(act) },
                                 onConfirm = { pickedIds ->
                                     viewModel.applyPlaylistTrackPickerSelection(
                                         playlistId = pickerState.playlistId,
@@ -3684,80 +3390,6 @@ fun CadenceApp(
                                 },
                                 onSkip = { viewModel.dismissPlaylistTrackPicker() },
                                 modifier = Modifier.zIndex(30f)
-                            )
-                        }
-
-                        readerDialogTarget?.let { (ep, show) ->
-                            val policyStatus by viewModel.streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
-                            val recentEps by viewModel.streamController.recentEpisodes.collectAsStateWithLifecycle()
-                            val likedEps by viewModel.streamController.likedEpisodes.collectAsStateWithLifecycle()
-                            val liveEp = recentEps.firstOrNull { it.episodeKey == ep.episodeKey }
-                                ?: likedEps.firstOrNull { it.episodeKey == ep.episodeKey }
-                                ?: ep
-                            val showTitle = show?.title.orEmpty()
-                            PodcastEpisodeReaderDialog(
-                                episode = liveEp,
-                                podcastTitle = showTitle,
-                                isPlayingCurrent = playback.currentTrack?.id == StreamRepository.transientTrackIdForKey(liveEp.episodeKey),
-                                onPlay = { viewModel.streamController.playEpisode(liveEp, show) },
-                                onPlayAtMs = { pos -> viewModel.streamController.playOrSeekEpisodeAt(liveEp, pos, show) },
-                                onToggleFavorite = { viewModel.streamController.toggleEpisodeLiked(liveEp) },
-                                onDownload = { viewModel.streamController.downloadEpisode(liveEp, showTitle) },
-                                onScheduleDownload = {
-                                    readerDialogTarget = null
-                                    scheduleDialogTarget = liveEp to showTitle
-                                },
-                                onQueueNext = { viewModel.streamController.queueEpisodeNext(liveEp, show) },
-                                onDismiss = { readerDialogTarget = null }
-                            )
-                        }
-
-                        scheduleDialogTarget?.let { (ep, showTitle) ->
-                            val policyStatus by viewModel.streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
-                            ScheduleDownloadDialog(
-                                episode = ep,
-                                wifiOnly = settings.podcastDownloadWifiOnly,
-                                batterySaverPaused = policyStatus.isBatterySaverPaused,
-                                scheduleLabel = settings.podcastAutoDownloadScheduleMode.label,
-                                onQueueAutoDownload = { viewModel.streamController.scheduleEpisodeAutoDownload(ep) },
-                                onDownloadNow = { viewModel.streamController.downloadEpisode(ep, showTitle) },
-                                onDismiss = { scheduleDialogTarget = null }
-                            )
-                        }
-
-                        showSettingsDialogTarget?.let { pod ->
-                            val policyStatus by viewModel.streamController.backgroundPolicyStatus.collectAsStateWithLifecycle()
-                            val recentEps by viewModel.streamController.recentEpisodes.collectAsStateWithLifecycle()
-                            val eps = recentEps.filter { it.feedUrl == pod.feedUrl }
-                            val dlCount = eps.count { it.downloadStatus == StreamDownloadStatus.DOWNLOADED.name }
-                            val unread = eps.count { !it.isPlayed }
-                            val policyText = buildString {
-                                append(if (settings.podcastDownloadWifiOnly) "Wi-Fi only" else "Wi-Fi or Mobile")
-                                append(" • ${settings.podcastAutoDownloadScheduleMode.label}")
-                                if (policyStatus.isBatterySaverPaused) append(" • Battery Saver active")
-                            }
-                            PodcastSettingsDialog(
-                                podcast = pod,
-                                totalEpisodesCount = eps.size,
-                                unplayedEpisodesCount = unread,
-                                downloadedEpisodesCount = dlCount,
-                                policySummary = policyText,
-                                onSave = { autoDl, spd, introSec, outroSec ->
-                                    viewModel.streamController.updatePodcastSettings(pod.feedUrl, autoDl, spd, introSec, outroSec)
-                                },
-                                onMarkOlderPlayed = {
-                                    val latest = eps.firstOrNull()?.publishedAtMs ?: System.currentTimeMillis()
-                                    viewModel.streamController.markOlderEpisodesPlayed(pod.feedUrl, latest)
-                                },
-                                onMarkAllPlayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = true) },
-                                onMarkAllUnplayed = { viewModel.streamController.setAllEpisodesPlayed(pod.feedUrl, played = false) },
-                                onSyncFeed = { viewModel.streamController.refreshPodcast(pod.feedUrl) },
-                                onDownloadUnplayed = { viewModel.streamController.downloadUnplayedEpisodes(pod.feedUrl, limit = 3) },
-                                onQueueUnplayedSchedule = { viewModel.streamController.queueUnplayedForAutoDownload(pod.feedUrl) },
-                                onDeleteShowDownloads = { viewModel.streamController.deleteDownloadsForPodcast(pod.feedUrl, pod.title) },
-                                onRemovePodcast = { viewModel.streamController.removePodcastAndDownloads(pod.feedUrl, pod.title) },
-                                onCopyFeedUrl = { viewModel.showMessage("Copied RSS feed URL.") },
-                                onDismiss = { showSettingsDialogTarget = null }
                             )
                         }
                     }

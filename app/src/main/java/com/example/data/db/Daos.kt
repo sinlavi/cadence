@@ -147,8 +147,7 @@ interface TrackDao {
             album LIKE '%' || :raw || '%' OR
             genre LIKE '%' || :raw || '%' OR
             composer LIKE '%' || :raw || '%' OR
-            folderName LIKE '%' || :raw || '%' OR
-            customTags LIKE '%' || :raw || '%'
+            folderName LIKE '%' || :raw || '%'
         )
         ORDER BY playCount DESC, title COLLATE NOCASE ASC
         LIMIT 250
@@ -195,12 +194,6 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET hasLyrics = :hasLyrics WHERE id = :trackId")
     suspend fun setHasLyrics(trackId: Long, hasLyrics: Boolean)
-
-    @Query("UPDATE tracks SET customTags = :customTags WHERE id = :trackId")
-    suspend fun updateCustomTags(trackId: Long, customTags: String)
-
-    @Query("UPDATE tracks SET customTags = :customTags WHERE id IN (:trackIds)")
-    suspend fun updateCustomTagsBatch(trackIds: List<Long>, customTags: String)
 
     @Query("UPDATE tracks SET lastResumePosMs = :posMs WHERE id = :trackId")
     suspend fun updateResumePosition(trackId: Long, posMs: Long)

@@ -190,7 +190,14 @@ class BackupManager(
             } ?: error("Unable to open backup file.")
 
             val raw = manifestJson ?: error("Invalid backup archive: cadence_backup_manifest.json missing.")
-            val manifest = json.decodeFromString<CadenceBackupManifest>(raw)
+            val sanitizedRaw = if (raw.contains("\"STREAM\"")) {
+                raw.replace(Regex(""",\s*"STREAM""""), "")
+                    .replace(Regex(""""STREAM"\s*,\s*"""), "")
+                    .replace("\"STREAM\"", "")
+            } else {
+                raw
+            }
+            val manifest = json.decodeFromString<CadenceBackupManifest>(sanitizedRaw)
             if (manifest.schemaVersion > 1) {
                 error("Backup was created by a newer Cadence version (schema v${manifest.schemaVersion}).")
             }

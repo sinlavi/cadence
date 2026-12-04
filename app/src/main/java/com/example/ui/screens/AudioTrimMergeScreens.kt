@@ -13,8 +13,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,31 +24,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
-import androidx.compose.material.Checkbox
 import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.minimumInteractiveComponentSize
@@ -91,8 +84,10 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.sign
 import com.example.core.util.TextNormalizer
+import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.TrackEntity
 import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceLibraryPickerScreen
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
@@ -114,7 +109,6 @@ import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.cadenceSurfaceElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
-import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -126,7 +120,6 @@ private fun formatPreciseClipTime(ms: Long): String {
     return "$base.$tenths"
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AudioTrimmerScreen(
     initialTrackId: Long = -1L,
@@ -134,7 +127,9 @@ fun AudioTrimmerScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit
 ) {
-    BackHandler {
+    var showTrackPicker by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = !showTrackPicker) {
         viewModel.container.playerConnection.clearAbLoop()
         onBack()
     }
@@ -148,6 +143,8 @@ fun AudioTrimmerScreen(
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
 
     var selectedTrackId by rememberSaveable(initialTrackId, initialExternalUri) {
@@ -177,8 +174,6 @@ fun AudioTrimmerScreen(
         mutableFloatStateOf(totalMs.coerceAtMost(30_000L).coerceAtLeast(1_000L).toFloat())
     }
     var activeTuneTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Start, 1 = End
-    var showTrackPicker by remember { mutableStateOf(false) }
-    var pickerQuery by remember { mutableStateOf("") }
     var isExporting by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf("") }
 
@@ -203,60 +198,25 @@ fun AudioTrimmerScreen(
     }
 
     if (showTrackPicker) {
-        val filtered = remember(allTracks, pickerQuery) {
-            val q = TextNormalizer.normalizeForSearch(pickerQuery.trim())
-            if (q.isBlank()) allTracks else allTracks.filter {
-                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}").contains(q)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showTrackPicker = false },
-            title = { Text("Choose Track to Trim", style = MaterialTheme.typography.h6) },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = pickerQuery,
-                        onValueChange = { pickerQuery = it },
-                        placeholder = { Text("Search songs...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().height(56.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.height(300.dp)) {
-                        items(filtered, key = { "trim_pick_${it.id}" }, contentType = { "track_pick" }) { tr ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.container.playerConnection.clearAbLoop()
-                                        selectedTrackId = tr.id
-                                        showTrackPicker = false
-                                    }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TrackArtwork(tr.artworkUri, tr.contentUri, tr.title, Modifier.size(40.dp), cornerRadius = 8.dp)
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cleanUiTag(tr.title), style = MaterialTheme.typography.body2, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${cleanUiTag(tr.artist)} • ${TextNormalizer.formatDuration(tr.durationMs)}",
-                                        style = MaterialTheme.typography.caption.tabular(),
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Divider(color = ext.dividerColor)
-                        }
-                    }
-                }
+        CadenceLibraryPickerScreen(
+            title = "Choose Track to Trim",
+            subtitle = "Browse Songs, Albums, Artists & Playlists",
+            allTracks = allTracks,
+            playlists = playlists,
+            playlistCoverMap = playlistCoverMap,
+            onLoadPlaylistTracks = { plId ->
+                viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
-            confirmButton = {
-                TextButton(onClick = { showTrackPicker = false }) { SingleLineButtonLabel("CLOSE") }
-            }
+            multiSelect = false,
+            initialSelectedTrackIds = listOfNotNull(selectedTrack?.id),
+            onSelectSingle = { tr ->
+                viewModel.container.playerConnection.clearAbLoop()
+                selectedTrackId = tr.id
+                showTrackPicker = false
+            },
+            onDismiss = { showTrackPicker = false }
         )
+        return
     }
 
     Column(
@@ -868,7 +828,6 @@ fun AudioTrimmerScreen(
 
 private data class MergerQueueItem(val uid: String, val track: TrackEntity)
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AudioMergerScreen(
     initialTrackIds: List<Long> = emptyList(),
@@ -876,24 +835,18 @@ fun AudioMergerScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    var showTrackPicker by rememberSaveable { mutableStateOf(false) }
+
+    BackHandler(enabled = !showTrackPicker, onBack = onBack)
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
-    val scope = rememberCoroutineScope()
 
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
-    val albums by viewModel.albums.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
-    val queueItems by viewModel.queueItems.collectAsStateWithLifecycle()
     val mergeState by viewModel.mergeState.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
-
-    val queueTracks = remember(queueItems, allTracks) {
-        val byId = allTracks.associateBy { it.id }
-        queueItems.mapNotNull { byId[it.trackId] }
-    }
 
     var uidSeq by remember { mutableIntStateOf(0) }
     var mergeQueue by remember { mutableStateOf<List<MergerQueueItem>>(emptyList()) }
@@ -927,13 +880,6 @@ fun AudioMergerScreen(
             seededKey = resolvedSeedKey
         }
     }
-
-    var showTrackPicker by remember { mutableStateOf(false) }
-    var trackPickerQuery by remember { mutableStateOf("") }
-    var checkedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var showAlbumPicker by remember { mutableStateOf(false) }
-    var albumPickerQuery by remember { mutableStateOf("") }
-    var showPlaylistPicker by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
     val reorderState = rememberDragReorderListState(
@@ -1002,185 +948,30 @@ fun AudioMergerScreen(
     }
 
     if (showTrackPicker) {
-        val filtered = remember(allTracks, trackPickerQuery) {
-            val q = TextNormalizer.normalizeForSearch(trackPickerQuery.trim())
-            if (q.isBlank()) allTracks else allTracks.filter {
-                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}").contains(q)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showTrackPicker = false },
-            title = { Text("Add Tracks to Merge", style = MaterialTheme.typography.h6) },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = trackPickerQuery,
-                        onValueChange = { trackPickerQuery = it },
-                        placeholder = { Text("Search songs...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().height(56.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.height(300.dp)) {
-                        items(filtered, key = { "mp_${it.id}" }, contentType = { "track_pick" }) { tr ->
-                            val checked = tr.id in checkedTrackIds
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        checkedTrackIds = if (checked) checkedTrackIds - tr.id else checkedTrackIds + tr.id
-                                    }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = checked,
-                                    onCheckedChange = {
-                                        checkedTrackIds = if (checked) checkedTrackIds - tr.id else checkedTrackIds + tr.id
-                                    }
-                                )
-                                TrackArtwork(tr.artworkUri, tr.contentUri, tr.title, Modifier.size(36.dp), cornerRadius = 8.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cleanUiTag(tr.title), style = MaterialTheme.typography.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${cleanUiTag(tr.artist)} • ${TextNormalizer.formatDuration(tr.durationMs)}",
-                                        style = MaterialTheme.typography.caption.tabular(),
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+        CadenceLibraryPickerScreen(
+            title = "Add Tracks to Merge",
+            subtitle = if (mergeQueue.isEmpty()) {
+                "Browse Songs, Albums, Artists & Playlists"
+            } else {
+                "${mergeQueue.size} already in merge queue"
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        appendTracks(allTracks.filter { it.id in checkedTrackIds })
-                        checkedTrackIds = emptySet()
-                        showTrackPicker = false
-                    },
-                    enabled = checkedTrackIds.isNotEmpty(),
-                    elevation = cadenceButtonElevation()
-                ) { SingleLineButtonLabel("ADD (${checkedTrackIds.size})") }
+            allTracks = allTracks,
+            playlists = playlists,
+            playlistCoverMap = playlistCoverMap,
+            onLoadPlaylistTracks = { plId ->
+                viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    checkedTrackIds = emptySet()
-                    showTrackPicker = false
-                }) { SingleLineButtonLabel("CANCEL") }
-            }
+            multiSelect = true,
+            initialSelectedTrackIds = emptyList(),
+            onConfirmMulti = { pickedIds ->
+                val byId = allTracks.associateBy { it.id }
+                val resolved = pickedIds.mapNotNull { byId[it] }
+                appendTracks(resolved, replace = false)
+                showTrackPicker = false
+            },
+            onDismiss = { showTrackPicker = false }
         )
-    }
-
-    if (showAlbumPicker) {
-        val filteredAlbums = remember(albums, albumPickerQuery) {
-            val q = TextNormalizer.normalizeForSearch(albumPickerQuery.trim())
-            if (q.isBlank()) albums else albums.filter {
-                TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}").contains(q)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = { showAlbumPicker = false },
-            title = { Text("Load Album to Merge", style = MaterialTheme.typography.h6) },
-            text = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    OutlinedTextField(
-                        value = albumPickerQuery,
-                        onValueChange = { albumPickerQuery = it },
-                        placeholder = { Text("Search albums...", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().height(56.dp)
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(modifier = Modifier.height(300.dp)) {
-                        items(filteredAlbums, key = { "ap_${it.album}_${it.albumArtist}" }, contentType = { "album_pick" }) { alb ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        scope.launch {
-                                            val albumTracks = viewModel.getTracksForAlbum(alb.album, alb.albumArtist)
-                                            appendTracks(albumTracks, replace = true)
-                                            showAlbumPicker = false
-                                        }
-                                    }
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TrackArtwork(
-                                    artworkUri = alb.artworkUri,
-                                    contentUri = alb.fallbackContentUri,
-                                    contentDescription = alb.album,
-                                    cornerRadius = 8.dp,
-                                    modifier = Modifier.size(40.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cleanUiTag(alb.album), style = MaterialTheme.typography.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${cleanUiTag(alb.albumArtist)} • ${alb.trackCount} tracks",
-                                        style = MaterialTheme.typography.caption.tabular(),
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Divider(color = ext.dividerColor)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showAlbumPicker = false }) { SingleLineButtonLabel("CLOSE") }
-            }
-        )
-    }
-
-    if (showPlaylistPicker) {
-        AlertDialog(
-            onDismissRequest = { showPlaylistPicker = false },
-            title = { Text("Load Playlist to Merge", style = MaterialTheme.typography.h6) },
-            text = {
-                LazyColumn(modifier = Modifier.height(300.dp)) {
-                    items(playlists, key = { "pl_m_${it.id}" }, contentType = { "playlist_pick" }) { pl ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    scope.launch {
-                                        val plTracks = viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
-                                        appendTracks(plTracks, replace = true)
-                                        showPlaylistPicker = false
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlaylistCollageArtwork(
-                                items = playlistCoverMap[pl.id].orEmpty(),
-                                playlistName = pl.name,
-                                cornerRadius = 8.dp,
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(cleanUiTag(pl.name), style = MaterialTheme.typography.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${pl.trackCount} tracks", style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText)
-                            }
-                        }
-                        Divider(color = ext.dividerColor)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showPlaylistPicker = false }) { SingleLineButtonLabel("CLOSE") }
-            }
-        )
+        return
     }
 
     Column(
@@ -1215,177 +1006,204 @@ fun AudioMergerScreen(
         ) {
             item(key = "merger_sources_card") {
                 val combinedMs = remember(mergeQueue) { mergeQueue.sumOf { it.track.durationMs } }
+                // 1. Track Selector Band (mirrors AudioTrimmerScreen's Track Selector Band, starting empty)
                 Surface(
                     color = ext.elevatedSurface,
                     elevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .cadencePressScale()
+                        .clickable { showTrackPicker = true }
+                        .testTag("merger_pick_tracks")
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "SOURCE TRACKS",
-                                style = MaterialTheme.typography.overline,
-                                color = MaterialTheme.colors.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (mergeQueue.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { mergeQueue = emptyList() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    SingleLineButtonLabel("CLEAR ALL", color = MaterialTheme.colors.error, style = MaterialTheme.typography.caption)
+                        if (mergeQueue.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = ext.tonalSurface,
+                                border = BorderStroke(0.6.dp, ext.subtleBorder),
+                                elevation = 0.dp,
+                                modifier = Modifier.size(50.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.MusicNote,
+                                        contentDescription = null,
+                                        tint = ext.subtleText,
+                                        modifier = Modifier.size(24.dp)
+                                    )
                                 }
                             }
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                        ) {
+                            Spacer(Modifier.width(CadenceSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "No Tracks Selected",
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Tap to browse Songs, Albums, Artists & Playlists",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = { showTrackPicker = true },
                                 shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("merger_add_tracks_btn")
                             ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
                                 SingleLineButtonLabel("ADD TRACKS")
                             }
-                            OutlinedButton(
-                                onClick = { showAlbumPicker = true },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.testTag("merger_load_album_btn")
+                        } else {
+                            val coverTuples = remember(mergeQueue) {
+                                mergeQueue.take(4).map {
+                                    PlaylistCoverTuple(
+                                        playlistId = 0L,
+                                        artworkUri = it.track.artworkUri,
+                                        contentUri = it.track.contentUri,
+                                        title = it.track.title
+                                    )
+                                }
+                            }
+                            PlaylistCollageArtwork(
+                                items = coverTuples,
+                                playlistName = "Merge Queue",
+                                cornerRadius = 8.dp,
+                                modifier = Modifier.size(50.dp)
+                            )
+                            Spacer(Modifier.width(CadenceSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${mergeQueue.size} track(s) selected",
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${TextNormalizer.formatDuration(combinedMs)} • .${mergeExtension.uppercase()}",
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(
+                                onClick = { mergeQueue = emptyList() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("merger_clear_all_btn")
                             ) {
-                                Icon(AppIcons.Album, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                SingleLineButtonLabel("LOAD ALBUM")
+                                SingleLineButtonLabel("CLEAR", color = MaterialTheme.colors.error)
                             }
-                            if (playlists.isNotEmpty()) {
-                                OutlinedButton(
-                                    onClick = { showPlaylistPicker = true },
-                                    shape = MaterialTheme.shapes.small
-                                ) {
-                                    Icon(AppIcons.PlaylistPlay, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    SingleLineButtonLabel("PLAYLIST")
-                                }
-                            }
-                            if (queueTracks.size >= 2) {
-                                OutlinedButton(
-                                    onClick = { appendTracks(queueTracks, replace = false) },
-                                    shape = MaterialTheme.shapes.small
-                                ) {
-                                    Icon(AppIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    SingleLineButtonLabel("ADD QUEUE")
-                                }
+                            OutlinedButton(
+                                onClick = { showTrackPicker = true },
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("merger_add_tracks_btn")
+                            ) {
+                                SingleLineButtonLabel("ADD MORE")
                             }
                         }
+                    }
+                }
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-                        if (mergeQueue.isNotEmpty()) {
-                            val compatText = when {
-                                allMp3 -> "Lossless direct MP3 frame join (.MP3)"
-                                allUniformAac -> "Lossless AAC/M4A stream mux (.M4A)"
-                                mergeQueue.size >= 2 -> "Mixed formats/rates — harmonized to 44.1kHz stereo .M4A"
-                                else -> "Add 1 more track to merge"
+                if (mergeQueue.isNotEmpty()) {
+                    val compatText = when {
+                        allMp3 -> "Lossless direct MP3 frame join (.MP3)"
+                        allUniformAac -> "Lossless AAC/M4A stream mux (.M4A)"
+                        mergeQueue.size >= 2 -> "Mixed formats/rates — harmonized to 44.1kHz stereo .M4A"
+                        else -> "Add 1 more track to merge"
+                    }
+                    Surface(
+                        color = ext.primaryContainer.copy(alpha = 0.45f),
+                        elevation = 0.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = compatText,
+                                style = MaterialTheme.typography.caption,
+                                color = ext.onPrimaryContainer.copy(alpha = 0.9f)
+                            )
+
+                            if (activePreviewTrack != null) {
+                                MergerPreviewProgressSection(
+                                    trackTitle = cleanUiTag(activePreviewTrack.title),
+                                    progressFlow = viewModel.playbackProgress
+                                )
                             }
-                            Surface(
-                                color = ext.primaryContainer.copy(alpha = 0.45f),
-                                elevation = 0.dp,
-                                modifier = Modifier.fillMaxWidth()
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(CadenceSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Button(
+                                    onClick = {
+                                        if (activePreviewTrack != null) {
+                                            viewModel.container.playerConnection.togglePlayPause()
+                                        } else {
+                                            previewMergeSequence(0)
+                                        }
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                    elevation = ButtonDefaults.elevation(0.dp, 0.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("merger_preview_btn")
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                "${mergeQueue.size} tracks • ${TextNormalizer.formatDuration(combinedMs)} • .${mergeExtension.uppercase()}",
-                                                style = MaterialTheme.typography.subtitle2.tabular(),
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = ext.onPrimaryContainer
-                                            )
-                                            Text(
-                                                compatText,
-                                                style = MaterialTheme.typography.caption,
-                                                color = ext.onPrimaryContainer.copy(alpha = 0.85f)
-                                            )
+                                    Icon(
+                                        imageVector = if (isPreviewPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    SingleLineButtonLabel(
+                                        when {
+                                            isPreviewPlaying -> "PAUSE PREVIEW"
+                                            activePreviewTrack != null -> "RESUME PREVIEW"
+                                            else -> "PREVIEW SEQUENCE"
                                         }
-                                    }
-
-                                    // Preview Sequence Controls
-                                    if (activePreviewTrack != null) {
-                                        MergerPreviewProgressSection(
-                                            trackTitle = cleanUiTag(activePreviewTrack.title),
-                                            progressFlow = viewModel.playbackProgress
-                                        )
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                if (activePreviewTrack != null) {
-                                                    viewModel.container.playerConnection.togglePlayPause()
-                                                } else {
-                                                    previewMergeSequence(0)
-                                                }
-                                            },
-                                            shape = MaterialTheme.shapes.small,
-                                            elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("merger_preview_btn")
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPreviewPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            SingleLineButtonLabel(
-                                                when {
-                                                    isPreviewPlaying -> "PAUSE PREVIEW"
-                                                    activePreviewTrack != null -> "RESUME PREVIEW"
-                                                    else -> "PREVIEW SEQUENCE"
-                                                }
-                                            )
-                                        }
-                                        if (mergeQueue.size >= 2) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val pc = viewModel.container.playerConnection
-                                                    if (activePreviewTrack == null) {
-                                                        previewMergeSequence(0)
-                                                    }
-                                                    val curDur = (activePreviewTrack?.durationMs
-                                                        ?: mergeQueue.first().track.durationMs)
-                                                    val jumpPos = (curDur - 4_000L).coerceAtLeast(0L)
-                                                    pc.seekTo(jumpPos)
-                                                },
-                                                shape = MaterialTheme.shapes.small,
-                                                modifier = Modifier.minimumInteractiveComponentSize(),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                                            ) {
-                                                SingleLineButtonLabel("TEST SEAM")
+                                    )
+                                }
+                                if (mergeQueue.size >= 2) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val pc = viewModel.container.playerConnection
+                                            if (activePreviewTrack == null) {
+                                                previewMergeSequence(0)
                                             }
-                                        }
+                                            val curDur = (activePreviewTrack?.durationMs
+                                                ?: mergeQueue.first().track.durationMs)
+                                            val jumpPos = (curDur - 4_000L).coerceAtLeast(0L)
+                                            pc.seekTo(jumpPos)
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        SingleLineButtonLabel("TEST SEAM")
                                     }
                                 }
                             }
                         }
                     }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 }
             }
 
@@ -1393,7 +1211,7 @@ fun AudioMergerScreen(
                 item(key = "merger_empty") {
                     EmptyStateView(
                         title = "Merge Queue Empty",
-                        subtitle = "Add tracks, load a full album, or import a playlist above. Drag rows by their handle to set track order.",
+                        subtitle = "Tap the selector above to add songs, albums, artists, or playlists. Drag rows by their handle to set track order.",
                         icon = AppIcons.MergeType
                     )
                 }

@@ -118,27 +118,18 @@ class AppContainer(private val application: Application) {
         )
     }
 
-    val streamRepository by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        com.example.data.stream.StreamRepository(
-            context = application,
-            streamDao = database.streamDao(),
-            okHttpClientProvider = { okHttpClient }
-        )
-    }
-
-    val streamBackgroundScheduler by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        com.example.data.stream.StreamBackgroundScheduler(
-            context = application,
-            streamRepository = streamRepository,
-            settingsRepository = settingsRepository
-        )
-    }
-
     val backupManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
         BackupManager(
             context = application,
             db = database,
             settingsRepository = settingsRepository
+        )
+    }
+
+    val githubUpdateManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        com.example.data.update.GitHubUpdateManager(
+            context = application,
+            okHttpClientProvider = { okHttpClient }
         )
     }
 
@@ -217,10 +208,6 @@ class CadenceApplication : Application(), ImageLoaderFactory {
                 if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
                     val powerMgr = getSystemService(Context.POWER_SERVICE) as? PowerManager
                     com.example.ui.theme.AdaptivePerformanceMonitor.setPowerSaveMode(powerMgr?.isPowerSaveMode == true)
-                    appInitScope.launch {
-                        val settings = container.settingsRepository.currentSettings()
-                        container.streamBackgroundScheduler.syncSchedule(settings)
-                    }
                 }
             }
         }
@@ -236,10 +223,9 @@ class CadenceApplication : Application(), ImageLoaderFactory {
         appInitScope.launch {
             createNotificationChannel()
             com.example.ui.theme.computeIsLiteSpeedDevice(this@CadenceApplication)
-            val initialSettings = container.settingsRepository.warmUp()
+            container.settingsRepository.warmUp()
             runCatching { container.database.openHelper.writableDatabase }
             container.seedInitialSmartPlaylistsIfNeeded()
-            container.streamBackgroundScheduler.syncSchedule(initialSettings)
         }
     }
 

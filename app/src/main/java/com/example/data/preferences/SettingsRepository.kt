@@ -30,7 +30,6 @@ import com.example.core.model.NavDestinationKey
 import com.example.core.model.PerformanceMode
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
-import com.example.core.model.PodcastDownloadScheduleMode
 import com.example.core.model.ProviderId
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.RepeatModeOption
@@ -229,28 +228,6 @@ data class AppSettingsSnapshot(
     val albumPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.SHUFFLE,
     val playlistPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY,
     val mixesPlayFabAction: PlayShuffleFabAction = PlayShuffleFabAction.PLAY,
-    // Stream, Podcasts & Radio
-    val homeShowStreamShelves: Boolean = true,
-    val streamBatterySaverEnabled: Boolean = true,
-    val streamBatterySaverThresholdPct: Int = 20,
-    val podcastBackgroundSyncEnabled: Boolean = true,
-    val podcastSyncIntervalHours: Int = 6,
-    val podcastAutoDownloadNewEpisodes: Boolean = false,
-    val podcastAutoDownloadScheduleMode: PodcastDownloadScheduleMode = PodcastDownloadScheduleMode.ON_FEED_SYNC,
-    val podcastAutoDownloadHour: Int = 3,
-    val podcastAutoDownloadMinute: Int = 0,
-    val podcastDownloadWifiOnly: Boolean = true,
-    val podcastDownloadOnlyWhenCharging: Boolean = false,
-    val podcastMaxDownloadedPerShow: Int = 5,
-    val podcastDeleteAfterPlayed: Boolean = false,
-    val podcastDefaultSpeed: Float = 1.0f,
-    val podcastSeekBackSec: Int = 15,
-    val podcastSeekForwardSec: Int = 30,
-    val podcastSkipSilence: Boolean = false,
-    val podcastAutoPlayNext: Boolean = true,
-    val podcastMarkPlayedAtPercent: Int = 95,
-    val streamWarnCellularData: Boolean = true,
-    val radioBufferPresetMs: Int = 1500,
     // Developer Tools / Demo Mode
     val developerDemoModeEnabled: Boolean = false,
     val developerDemoSavedUnavailableIds: Set<Long> = emptySet(),
@@ -336,10 +313,19 @@ class SettingsRepository(private val context: Context) {
     @Volatile
     private var lastSavedPosMs: Long = Long.MIN_VALUE
 
+    private fun sanitizeLegacyJson(raw: String): String {
+        if (!raw.contains("\"STREAM\"")) return raw
+        return raw
+            .replace(Regex(""",\s*"STREAM""""), "")
+            .replace(Regex(""""STREAM"\s*,\s*"""), "")
+            .replace("\"STREAM\"", "")
+    }
+
     private fun decodeSettingsCached(raw: String?): AppSettingsSnapshot {
         if (raw.isNullOrBlank()) return AppSettingsSnapshot()
         if (raw == lastRawSettingsJson) return lastParsedSettingsBase
-        val parsed = runCatching { json.decodeFromString<AppSettingsSnapshot>(raw) }
+        val sanitized = sanitizeLegacyJson(raw)
+        val parsed = runCatching { json.decodeFromString<AppSettingsSnapshot>(sanitized) }
             .getOrDefault(AppSettingsSnapshot())
         lastRawSettingsJson = raw
         lastParsedSettingsBase = parsed
@@ -365,32 +351,13 @@ class SettingsRepository(private val context: Context) {
             NavDestinationKey.FILES in base.navOrder
 
         val normalizedNavOrder = if (hasNewNavKeys) {
-            if (NavDestinationKey.STREAM in base.navOrder) {
-                (base.navOrder + NavDestinationKey.entries.filter { it !in base.navOrder }).distinct()
-            } else {
-                val mutable = base.navOrder.toMutableList()
-                val searchIdx = mutable.indexOf(NavDestinationKey.SEARCH)
-                val libIdx = mutable.indexOf(NavDestinationKey.LIBRARY)
-                val insertAt = when {
-                    libIdx >= 0 -> libIdx + 1
-                    searchIdx >= 0 -> searchIdx
-                    else -> mutable.size
-                }
-                mutable.add(insertAt, NavDestinationKey.STREAM)
-                (mutable + NavDestinationKey.entries.filter { it !in mutable }).distinct()
-            }
+            (base.navOrder + NavDestinationKey.entries.filter { it !in base.navOrder }).distinct()
         } else {
             AppSettingsSnapshot.defaultNavOrder()
         }
         val normalizedHiddenNav = if (hasNewNavKeys) {
-            val baseVisible = base.navOrder.filter { it !in base.hiddenNavItems }
-            val adjusted = if (NavDestinationKey.STREAM !in base.navOrder && baseVisible.size >= 5) {
-                base.hiddenNavItems + NavDestinationKey.STREAM
-            } else {
-                base.hiddenNavItems
-            }
-            val remaining = normalizedNavOrder.filter { it !in adjusted }
-            if (remaining.size < 2) AppSettingsSnapshot.defaultHiddenNavItems() else adjusted
+            val remaining = normalizedNavOrder.filter { it !in base.hiddenNavItems }
+            if (remaining.size < 2) AppSettingsSnapshot.defaultHiddenNavItems() else base.hiddenNavItems
         } else {
             AppSettingsSnapshot.defaultHiddenNavItems()
         }

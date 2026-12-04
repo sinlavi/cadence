@@ -175,13 +175,10 @@ import com.example.core.model.SortField
 import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
 import com.example.data.db.ArtistSummary
-import com.example.data.db.STREAM_KIND_TAG_PREFIX
-import com.example.data.db.StreamMediaKind
 import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsLookupResult
 import com.example.data.metadata.MetadataLookupResult
-import com.example.data.stream.StreamRepository
 import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
@@ -257,14 +254,12 @@ fun NowPlayingScreen(
     onOpenAlbum: (String, String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onAddToPlaylist: (Long) -> Unit,
-    onManageUserTags: (TrackEntity) -> Unit,
     onPlaySimilarRadio: ((TrackEntity) -> Unit)? = null,
     onOpenTrimmer: (TrackEntity) -> Unit = {},
     onOpenMerger: (TrackEntity) -> Unit = {},
     onOpenGestureSettings: () -> Unit = {},
     onOpenPlaybackSpeed: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
-    onOpenPodcastEpisodeReader: ((TrackEntity) -> Unit)? = null,
     externalExpandProgress: Animatable<Float, AnimationVector1D>? = null,
     overlayContainerHeightPx: Float = 0f,
     onRequestCollapse: ((Boolean) -> Unit)? = null,
@@ -385,8 +380,7 @@ fun NowPlayingScreen(
                         discNumber = targetTrack.discNumber.takeIf { it > 0 }?.toString().orEmpty(),
                         recordLabel = targetTrack.recordLabel,
                         isrc = targetTrack.isrc,
-                        rating = targetTrack.rating,
-                        customTags = targetTrack.customTags
+                        rating = targetTrack.rating
                     )
                 val mergedTags = baseTags.copy(
                     title = chosen.title.ifBlank { baseTags.title },
@@ -1624,18 +1618,6 @@ fun NowPlayingScreen(
                             modifier = Modifier.clickable { onOpenPlaybackSpeed() }
                         )
                     }
-                    if (StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX) == StreamMediaKind.PODCAST_EPISODE.name &&
-                        onOpenPodcastEpisodeReader != null
-                    ) {
-                        Text(
-                            text = "SHOW NOTES",
-                            style = MaterialTheme.typography.overline,
-                            color = accentColor,
-                            modifier = Modifier
-                                .clickable { onOpenPodcastEpisodeReader(track) }
-                                .testTag("np_podcast_reader_badge")
-                        )
-                    }
                     if (vocalRemoverSupported && settings.karaokeEnabled) {
                         val keySuffix = if (settings.karaokePitchSemitones != 0) {
                             " ${if (settings.karaokePitchSemitones > 0) "+" else ""}${settings.karaokePitchSemitones}st"
@@ -1875,10 +1857,8 @@ fun NowPlayingScreen(
                 // Clean Material 2 secondary actions row
                 Spacer(Modifier.height(if (compactVertical) 6.dp else 10.dp))
                 val abActive = playback.abLoopStartMs != null && playback.abLoopEndMs != null
-                val isPodcastEpisodeTrack = track != null &&
-                    StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX) == StreamMediaKind.PODCAST_EPISODE.name
-                val effectiveSeekBackSec = if (isPodcastEpisodeTrack) settings.podcastSeekBackSec else settings.seekIntervalSec
-                val effectiveSeekForwardSec = if (isPodcastEpisodeTrack) settings.podcastSeekForwardSec else settings.seekIntervalSec
+                val effectiveSeekBackSec = settings.seekIntervalSec
+                val effectiveSeekForwardSec = settings.seekIntervalSec
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -2109,20 +2089,7 @@ fun NowPlayingScreen(
                                 Icon(Icons.Default.MoreVert, contentDescription = "More player options")
                             }
                             if (showOverflowMenu) {
-                                val isPodcastEpisodeTrack = StreamRepository.extractStreamTag(track.customTags, STREAM_KIND_TAG_PREFIX) == StreamMediaKind.PODCAST_EPISODE.name
-                                val isTransientStreamTrack = track.id <= -10_000L
                                 DropdownMenu(expanded = true, onDismissRequest = { showOverflowMenu = false }) {
-                                    if (isPodcastEpisodeTrack && onOpenPodcastEpisodeReader != null) {
-                                        DropdownMenuItem(
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                onOpenPodcastEpisodeReader(track)
-                                            },
-                                            modifier = Modifier.testTag("np_menu_episode_reader")
-                                        ) {
-                                            Text("Episode Reader & Chapters…")
-                                        }
-                                    }
                                     DropdownMenuItem(
                                         onClick = {
                                             showOverflowMenu = false
@@ -2163,27 +2130,21 @@ fun NowPlayingScreen(
                                         showOverflowMenu = false
                                         onOpenGestureSettings()
                                     }) { Text("Player & Cover Gestures…") }
-                                    if (!isTransientStreamTrack) {
-                                        DropdownMenuItem(onClick = {
-                                            showOverflowMenu = false
-                                            onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
-                                        }) { Text("Play Similar Radio") }
-                                        DropdownMenuItem(onClick = {
-                                            showOverflowMenu = false
-                                            onAddToPlaylist(track.id)
-                                        }) { Text("Add to Playlist") }
-                                        DropdownMenuItem(
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                runNowPlayingOnlineLookup(track)
-                                            },
-                                            modifier = Modifier.testTag("np_menu_fetch_tags_online")
-                                        ) { Text("Fetch Tags Online") }
-                                    }
                                     DropdownMenuItem(onClick = {
                                         showOverflowMenu = false
-                                        onManageUserTags(track)
-                                    }) { Text("Manage User Tags") }
+                                        onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
+                                    }) { Text("Play Similar Radio") }
+                                    DropdownMenuItem(onClick = {
+                                        showOverflowMenu = false
+                                        onAddToPlaylist(track.id)
+                                    }) { Text("Add to Playlist") }
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            runNowPlayingOnlineLookup(track)
+                                        },
+                                        modifier = Modifier.testTag("np_menu_fetch_tags_online")
+                                    ) { Text("Fetch Tags Online") }
                                     DropdownMenuItem(onClick = {
                                         showOverflowMenu = false
                                         onOpenTrimmer(track)
@@ -2395,49 +2356,29 @@ internal fun NowPlayingSeekSection(
     accent: Color
 ) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
-    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
-    val activeTrack = playback.currentTrack
-    val isLiveStream = progress.durationMs <= 0L &&
-        activeTrack != null &&
-        activeTrack.id <= -10_000L &&
-        (activeTrack.durationMs <= 0L ||
-            StreamRepository.extractStreamTag(activeTrack.customTags, STREAM_KIND_TAG_PREFIX) == StreamMediaKind.RADIO.name)
-
     val duration = progress.durationMs.coerceAtLeast(1L)
-    val sliderPos = when {
-        isLiveStream -> 1f
-        isDragging -> dragFraction
-        else -> (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    }
-    val displayPosMs = if (isDragging && !isLiveStream) (dragFraction * duration).toLong() else progress.positionMs
+    val sliderPos = if (isDragging) dragFraction else (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+    val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else progress.positionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
             value = sliderPos,
-            enabled = !isLiveStream,
             onValueChange = {
-                if (!isLiveStream) {
-                    isDragging = true
-                    dragFraction = it
-                }
+                isDragging = true
+                dragFraction = it
             },
             onValueChangeFinished = {
-                if (!isLiveStream) {
-                    viewModel.container.playerConnection.seekTo((dragFraction * duration).toLong())
-                }
+                viewModel.container.playerConnection.seekTo((dragFraction * duration).toLong())
                 isDragging = false
             },
             colors = SliderDefaults.colors(
                 thumbColor = accent,
-                disabledThumbColor = accent,
                 activeTrackColor = accent,
-                disabledActiveTrackColor = accent.copy(alpha = 0.72f),
-                inactiveTrackColor = ext.dividerColor,
-                disabledInactiveTrackColor = ext.dividerColor
+                inactiveTrackColor = ext.dividerColor
             ),
             modifier = Modifier.testTag("np_seekbar")
         )
@@ -2454,44 +2395,27 @@ internal fun NowPlayingSeekSection(
                 maxLines = 1,
                 modifier = Modifier
                     .cadenceQuickDoubleTap(
-                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek && !isLiveStream,
+                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
                         hapticEnabled = gesturePrefs.hapticFeedback
                     ) {
                         viewModel.container.playerConnection.seekBy(-10_000L)
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
-            if (isLiveStream) {
-                Surface(
-                    shape = RoundedCornerShape(CadenceRadius.sm),
-                    color = accent.copy(alpha = 0.14f),
-                    modifier = Modifier.testTag("np_live_badge")
-                ) {
-                    Text(
-                        text = stringResource(R.string.stream_live_badge),
-                        style = MaterialTheme.typography.overline,
-                        fontWeight = FontWeight.Bold,
-                        color = accent,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            } else {
-                Text(
-                    text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
-                    style = MaterialTheme.typography.overline.tabular(),
-                    color = ext.subtleText,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .cadenceQuickDoubleTap(
-                            enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
-                            hapticEnabled = gesturePrefs.hapticFeedback
-                        ) {
-                            viewModel.container.playerConnection.seekBy(10_000L)
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                )
-            }
+            Text(
+                text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
+                style = MaterialTheme.typography.overline.tabular(),
+                color = ext.subtleText,
+                maxLines = 1,
+                modifier = Modifier
+                    .cadenceQuickDoubleTap(
+                        enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
+                        hapticEnabled = gesturePrefs.hapticFeedback
+                    ) {
+                        viewModel.container.playerConnection.seekBy(10_000L)
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
         }
     }
 }
@@ -3179,24 +3103,8 @@ fun QueueScreen(
                                         Icon(Icons.Default.MoreVert, contentDescription = "Queue item actions", tint = ext.subtleText)
                                     }
                                      DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
-                                        val isTransientStreamItem = item.trackId <= -10_000L
                                         val queueActionTrack = resolvedTrack
                                             ?: playback.currentTrack?.takeIf { it.id == item.trackId }
-                                            ?: if (isTransientStreamItem) {
-                                                TrackEntity(
-                                                    id = item.trackId,
-                                                    contentUri = item.contentUri,
-                                                    title = item.title,
-                                                    artist = item.artist,
-                                                    album = item.album,
-                                                    durationMs = item.durationMs,
-                                                    artworkUri = item.artworkUri,
-                                                    codec = item.codec,
-                                                    bitrateKbps = item.bitrateKbps,
-                                                    sampleRateHz = item.sampleRateHz,
-                                                    isFavorite = item.isFavorite
-                                                )
-                                            } else null
                                         DropdownMenuItem(onClick = {
                                             itemMenuOpen = false
                                             viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
@@ -3213,24 +3121,22 @@ fun QueueScreen(
                                                 viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
                                             }) { Text("Move to Play Next") }
                                         }
-                                        if (!isTransientStreamItem) {
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                onAddTracksToPlaylist(listOf(item.trackId))
-                                            }) { Text("Add to Playlist") }
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                onOpenTagEditor(listOf(item.trackId))
-                                            }) { Text("Edit Tags") }
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                onOpenTrimmer(item.trackId, item.contentUri)
-                                            }) { Text("Trim Audio") }
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                onOpenMerger(item.trackId, item.contentUri)
-                                            }) { Text("Merge Audio") }
-                                        }
+                                        DropdownMenuItem(onClick = {
+                                            itemMenuOpen = false
+                                            onAddTracksToPlaylist(listOf(item.trackId))
+                                        }) { Text("Add to Playlist") }
+                                        DropdownMenuItem(onClick = {
+                                            itemMenuOpen = false
+                                            onOpenTagEditor(listOf(item.trackId))
+                                        }) { Text("Edit Tags") }
+                                        DropdownMenuItem(onClick = {
+                                            itemMenuOpen = false
+                                            onOpenTrimmer(item.trackId, item.contentUri)
+                                        }) { Text("Trim Audio") }
+                                        DropdownMenuItem(onClick = {
+                                            itemMenuOpen = false
+                                            onOpenMerger(item.trackId, item.contentUri)
+                                        }) { Text("Merge Audio") }
                                         if (queueActionTrack != null) {
                                             DropdownMenuItem(onClick = {
                                                 itemMenuOpen = false
