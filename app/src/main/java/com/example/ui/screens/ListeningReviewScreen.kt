@@ -3000,7 +3000,8 @@ internal fun renderRecapPosterBitmap(
                 val textLeft = if (bmp != null) pLeft + 116f else pLeft
                 val maxTextW = w - (pad + 48f) - textLeft
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 24f, pLeft + 92f, py + 68f), 18f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 46f else 18f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 24f, pLeft + 92f, py + 68f), radius)
                 }
                 canvas.drawText(entry.overline, textLeft, py, accentPaint)
                 py += 50f
@@ -3026,7 +3027,8 @@ internal fun renderRecapPosterBitmap(
                 val textLeft = if (bmp != null) pLeft + 184f else pLeft + 88f
                 val maxTextW = w - pad - 44f - textLeft
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft + 82f, py - 34f, pLeft + 162f, py + 46f), 14f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 40f else 14f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft + 82f, py - 34f, pLeft + 162f, py + 46f), radius)
                 }
                 canvas.drawText(ellipsizePaint(entry.primary, itemTitlePaint, maxTextW), textLeft, py, itemTitlePaint)
                 py += 42f
@@ -3052,7 +3054,8 @@ internal fun renderRecapPosterBitmap(
                 val bmp = if (showCoverArts) entry.coverKey?.let { coverBitmaps[it] } else null
                 var contentTop = top
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(tx, top + 34f, tx + 80f, top + 114f), 14f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 40f else 14f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(tx, top + 34f, tx + 80f, top + 114f), radius)
                     contentTop += 72f
                 }
                 canvas.drawText(ellipsizePaint(entry.overline, accentPaint, maxW), tx, contentTop + 76f, accentPaint)
@@ -3073,7 +3076,8 @@ internal fun renderRecapPosterBitmap(
                 val textLeft = if (bmp != null) pad + 112f else pad
                 val maxTextW = w - pad - textLeft
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(pad, py - 22f, pad + 88f, py + 66f), 16f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 44f else 16f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(pad, py - 22f, pad + 88f, py + 66f), radius)
                 }
                 canvas.drawText(entry.overline, textLeft, py, accentPaint)
                 py += 50f
@@ -3097,7 +3101,8 @@ internal fun renderRecapPosterBitmap(
                 val bmp = if (showCoverArts) entry.coverKey?.let { coverBitmaps[it] } else null
                 val barLeft = if (bmp != null) pLeft + 106f else pLeft
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 24f, pLeft + 84f, py + 60f), 16f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 42f else 16f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 24f, pLeft + 84f, py + 60f), radius)
                 }
                 val valText = entry.valueLabel.ifBlank { entry.overline }
                 val valW = accentPaint.measureText(valText)
@@ -3180,7 +3185,8 @@ internal fun renderRecapPosterBitmap(
                 val bmp = if (showCoverArts) entry.coverKey?.let { coverBitmaps[it] } else null
                 val lineLeft = if (bmp != null) pLeft + 74f else pLeft
                 if (bmp != null) {
-                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 38f, pLeft + 56f, py + 18f), 10f)
+                    val radius = if (entry.coverKey?.startsWith("artist:") == true) 28f else 10f
+                    drawPosterCoverBitmap(canvas, bmp, RectF(pLeft, py - 38f, pLeft + 56f, py + 18f), radius)
                 }
                 val rightLabel = entry.valueLabel.ifBlank { entry.overline }
                 val rightW = accentPaint.measureText(rightLabel)
@@ -3226,18 +3232,23 @@ internal fun renderRecapPosterBitmap(
             }
             var py = eqTop + eqMaxH + 56f
             if (showCoverArts) {
-                val lineupBitmaps = buildList {
-                    summary.topArtists.firstOrNull()?.let { coverBitmaps["artist:${it.artist}"] }?.let { add(it) }
-                    summary.topAlbums.firstOrNull()?.let { coverBitmaps["album:${it.album}"] }?.let { add(it) }
-                    summary.topTracks.firstOrNull()?.let { coverBitmaps["track:${it.trackId}"] }?.let { add(it) }
-                }.distinct().take(3)
+                val lineupBitmaps = buildList<Pair<Bitmap, Boolean>> {
+                    summary.topArtists.firstOrNull()?.let { coverBitmaps["artist:${it.artist}"] }?.let { add(it to true) }
+                    summary.topAlbums.firstOrNull()?.let { coverBitmaps["album:${it.album}"] }?.let { add(it to false) }
+                    summary.topTracks.firstOrNull()?.let { coverBitmaps["track:${it.trackId}"] }?.let { add(it to false) }
+                }.distinctBy { it.first }.take(3)
                 if (lineupBitmaps.isNotEmpty()) {
                     val thumbSize = 112f
                     val gap = 28f
                     val totalW = lineupBitmaps.size * thumbSize + (lineupBitmaps.size - 1) * gap
                     var cx = (w - totalW) / 2f
-                    lineupBitmaps.forEach { bmp ->
-                        drawPosterCoverBitmap(canvas, bmp, RectF(cx, py, cx + thumbSize, py + thumbSize), 20f)
+                    lineupBitmaps.forEach { (bmp, isArtist) ->
+                        drawPosterCoverBitmap(
+                            canvas,
+                            bmp,
+                            RectF(cx, py, cx + thumbSize, py + thumbSize),
+                            if (isArtist) thumbSize / 2f else 20f
+                        )
                         cx += thumbSize + gap
                     }
                     py += thumbSize + 56f

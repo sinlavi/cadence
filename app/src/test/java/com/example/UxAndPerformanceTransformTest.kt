@@ -786,4 +786,40 @@ class UxAndPerformanceTransformTest {
         composeRule.waitForIdle()
         assertEquals(listOf(10L, 20L), confirmedIds?.sorted())
     }
+
+    @Test
+    fun `home screen omits your library header block and tag fixer tip alert`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.HomeScreen(
+                    viewModel = vm,
+                    hasAudioPermission = true,
+                    onRequestAudioPermission = {},
+                    onOpenAlbum = {},
+                    onOpenArtist = {},
+                    onOpenPlaylist = {},
+                    onOpenFolder = {},
+                    onOpenLibraryTab = {},
+                    onOpenGeneratedMix = {},
+                    onOpenEqualizer = {},
+                    onOpenNowPlaying = {},
+                    onOpenQueue = {},
+                    onTrackMore = {},
+                    onAlbumMore = {},
+                    onPlaylistMore = {},
+                    onCollectionMore = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_shuffle_all").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_browse_all_tracks").assertDoesNotExist()
+        composeRule.onNodeWithText("Your Library").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_tag_tip_box").assertDoesNotExist()
+        composeRule.onNodeWithTag("home_tag_tip_cta").assertDoesNotExist()
+    }
 }

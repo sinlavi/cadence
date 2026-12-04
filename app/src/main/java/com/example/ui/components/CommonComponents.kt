@@ -1160,7 +1160,8 @@ fun CollectionListRow(
                         artworkUri = artworkUri,
                         contentUri = fallbackContentUri,
                         contentDescription = title,
-                        cornerRadius = 8.dp,
+                        isCircular = placeholderKind == ArtworkKind.ARTIST,
+                        cornerRadius = if (placeholderKind == ArtworkKind.ARTIST) 0.dp else 8.dp,
                         placeholderKind = placeholderKind,
                         placeholderSeed = title,
                         modifier = Modifier.size(if (isCompact) 44.dp else 48.dp)

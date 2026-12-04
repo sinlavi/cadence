@@ -149,6 +149,7 @@ import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePressScale
+import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
@@ -616,126 +617,8 @@ fun HomeScreen(
                 }
             }
 
-            // Clean, comfortable borderless Home Header (non-card style; pull-down handles library refresh)
-            item(key = "home_header", contentType = "home_header") {
-                val durText = TextNormalizer.formatDuration(stats?.totalDurationMs ?: 0L)
-                val sizeText = TextNormalizer.formatFileSize(stats?.totalSizeBytes ?: 0L)
-                val albumCount = stats?.totalAlbums ?: 0
-                val statsSummary = buildString {
-                    append("$totalTrackCount songs")
-                    append(" • $albumCount albums")
-                    append(" • $durText")
-                    if (!isCompact && (stats?.totalSizeBytes ?: 0L) > 0L) {
-                        append(" • $sizeText")
-                    }
-                }
-
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colors.surface)
-                        .cadenceDoubleTapHeaderToTop(
-                            enabled = gesturePrefs.doubleTapHeaderScrollTop,
-                            hapticFeedback = gesturePrefs.hapticFeedback,
-                            onDoubleTapToTop = {
-                                scope.launch {
-                                    if (ext.isLiteSpeed || ext.config.reducedMotion) homeListState.scrollToItem(0)
-                                    else homeListState.animateScrollToItem(0)
-                                }
-                            }
-                        )
-                        .padding(horizontal = hPad, vertical = CadenceSpacing.lg)
-                ) {
-                    val isWideHeader = maxWidth >= 660.dp
-
-                    val headerSummary: @Composable (Modifier) -> Unit = { colMod ->
-                        Column(
-                            modifier = colMod,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    totalTrackCount == 0 -> "Add your music"
-                                    playback.isPlaying -> "Now listening"
-                                    else -> "Your Library"
-                                },
-                                style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = statsSummary,
-                                style = MaterialTheme.typography.body2.tabular(),
-                                color = ext.subtleText,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    val headerActions: @Composable (Modifier) -> Unit = { rowMod ->
-                        Row(
-                            modifier = rowMod,
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = { viewModel.shufflePlayAll() },
-                                enabled = totalTrackCount > 0,
-                                shape = RoundedCornerShape(CadenceRadius.sm),
-                                elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
-                                contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                    .testTag("home_shuffle_all")
-                            ) {
-                                Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                SingleLineButtonLabel("SHUFFLE ALL")
-                            }
-                            OutlinedButton(
-                                onClick = { onOpenLibraryTab(LibraryTabKey.SONGS) },
-                                shape = RoundedCornerShape(CadenceRadius.sm),
-                                border = BorderStroke(1.dp, ext.subtleBorder),
-                                contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                                    .testTag("home_browse_all_tracks")
-                            ) {
-                                Icon(AppIcons.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                SingleLineButtonLabel("ALL SONGS")
-                            }
-                        }
-                    }
-
-                    if (isWideHeader) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xl)
-                        ) {
-                            headerSummary(Modifier.weight(1.2f))
-                            headerActions(Modifier.weight(1f))
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
-                        ) {
-                            headerSummary(Modifier.fillMaxWidth())
-                            headerActions(Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            }
-
             // Shared Library Top Tab Strip + Chrome-Bookmarks-Style Smart Shortcuts Bar
             item(key = "home_library_shortcuts") {
-                Divider(color = ext.dividerColor)
                 CadenceTopTabStrip(
                     tabs = visibleLibraryTabs,
                     selectedTab = null,
@@ -814,81 +697,6 @@ fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.height(CadenceSpacing.sm))
-            }
-
-            if (!settings.hasDismissedHomeTagTip && totalTrackCount > 0) {
-                item(key = "home_tag_tip_box", contentType = "tip_banner") {
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                    Surface(
-                        color = MaterialTheme.colors.surface,
-                        elevation = 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_tag_tip_box")
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(ext.primaryContainer.copy(alpha = 0.24f))
-                                .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.AutoFixHigh,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colors.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(CadenceSpacing.sm))
-                                Text(
-                                    text = "Clean Up & Fix Track Tags in 1 Click",
-                                    style = MaterialTheme.typography.subtitle2,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colors.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Text(
-                                text = "Missing artists, messy filenames, or promotional links? Open Tag Fixer to clean and enrich your songs automatically.",
-                                style = MaterialTheme.typography.body2,
-                                color = ext.subtleText
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = {
-                                        viewModel.dismissHomeTagTip()
-                                        onOpenTagFixer()
-                                    },
-                                    shape = RoundedCornerShape(CadenceRadius.sm),
-                                    elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("home_tag_tip_cta")
-                                ) {
-                                    SingleLineButtonLabel("OPEN TAG FIXER")
-                                }
-                                TextButton(
-                                    onClick = { viewModel.dismissHomeTagTip() },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("home_tag_tip_dismiss")
-                                ) {
-                                    SingleLineButtonLabel("DISMISS", color = ext.subtleText)
-                                }
-                            }
-                        }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                }
             }
 
             if (totalTrackCount == 0 && !scanState.isScanning) {
@@ -3217,8 +3025,21 @@ fun InsightsScreen(
                                         title = cleanUiTag(item.name),
                                         subtitle = sub,
                                         trailingMeta = "#${idx + 1}",
-                                        artworkUri = artistSummary.artworkUri ?: item.artworkUri,
-                                        fallbackContentUri = artistSummary.fallbackContentUri,
+                                        customLeading = {
+                                            Box(
+                                                modifier = Modifier.cadenceSpringBackFocusZoom(
+                                                    enabled = gesturePrefs.pinchCoverFocusZoom,
+                                                    hapticEnabled = gesturePrefs.hapticFeedback
+                                                )
+                                            ) {
+                                                ArtistAvatar(
+                                                    artistName = item.name,
+                                                    artworkUri = artistSummary.artworkUri ?: item.artworkUri,
+                                                    fallbackContentUri = artistSummary.fallbackContentUri,
+                                                    size = if (isCompact) 44.dp else 48.dp
+                                                )
+                                            }
+                                        },
                                         placeholderKind = ArtworkKind.ARTIST,
                                         onClick = { onOpenArtist(item.name) },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Artist(artistSummary, false)) },
