@@ -303,6 +303,7 @@ object CadenceWidgetUpdater {
             "${player.currentMediaItemIndex + 1}/${player.mediaItemCount}"
         } else snapshot.queuePositionText
         val (curLyric, nextLyric) = computeActiveLyrics(pos, snapshot.trackId)
+        val lyricsChanged = curLyric != snapshot.currentLyricLine || nextLyric != snapshot.nextLyricLine
         val isActivePlayback = player.isPlaying ||
             (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
         snapshot = snapshot.copy(
@@ -313,8 +314,11 @@ object CadenceWidgetUpdater {
             currentLyricLine = curLyric,
             nextLyricLine = nextLyric
         )
-        if (!hasActiveWidgets(appCtx)) return
-        pushAllWidgets(appCtx)
+        if (!lyricsChanged) return
+        val manager = AppWidgetManager.getInstance(appCtx)
+        val snap = snapshot
+        manager.getAppWidgetIds(ComponentName(appCtx, CadenceLyricsWidgetProvider::class.java))
+            .forEach { id -> updateLyricsWidget(appCtx, manager, id, snap) }
     }
 
     fun updateFavoriteState(context: Context, trackId: Long, isFavorite: Boolean) {
@@ -570,13 +574,10 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_play_pause,
             secondaryIconIds = intArrayOf(R.id.widget_favorite, R.id.widget_prev, R.id.widget_next),
             primaryTextIds = intArrayOf(R.id.widget_title),
-            secondaryTextIds = intArrayOf(R.id.widget_artist, R.id.widget_time),
-            hasProgressBar = true
+            secondaryTextIds = intArrayOf(R.id.widget_artist)
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
-        views.setTextViewText(R.id.widget_time, formatProgressText(snap))
-        views.setProgressBar(R.id.widget_progress, 1000, progressPermille(snap), false)
         bindArtwork(views, art)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
@@ -623,8 +624,7 @@ object CadenceWidgetUpdater {
                 R.id.widget_pl_count_1,
                 R.id.widget_pl_count_2,
                 R.id.widget_pl_count_3
-            ),
-            hasProgressBar = false
+            )
         )
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context, "playlists", 200))
@@ -684,9 +684,8 @@ object CadenceWidgetUpdater {
                 R.id.widget_repeat
             ),
             primaryTextIds = intArrayOf(R.id.widget_title, R.id.widget_queue_1),
-            secondaryTextIds = intArrayOf(R.id.widget_artist, R.id.widget_time, R.id.widget_queue_2, R.id.widget_queue_3),
-            accentTextIds = intArrayOf(R.id.widget_meta, R.id.widget_queue_header),
-            hasProgressBar = true
+            secondaryTextIds = intArrayOf(R.id.widget_artist, R.id.widget_queue_2, R.id.widget_queue_3),
+            accentTextIds = intArrayOf(R.id.widget_meta, R.id.widget_queue_header)
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
@@ -695,8 +694,6 @@ object CadenceWidgetUpdater {
             snap.queuePositionText.takeIf { it.isNotBlank() }?.let { "Track $it" }
         )
         views.setTextViewText(R.id.widget_meta, metaParts.joinToString(" • "))
-        views.setTextViewText(R.id.widget_time, formatProgressText(snap))
-        views.setProgressBar(R.id.widget_progress, 1000, progressPermille(snap), false)
         bindArtwork(views, art)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
@@ -768,13 +765,10 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_play_pause,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(),
-            secondaryTextIds = intArrayOf(),
-            hasProgressBar = true
+            secondaryTextIds = intArrayOf()
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
-        views.setTextViewText(R.id.widget_time, TextNormalizer.formatDuration(snap.positionMs))
-        views.setProgressBar(R.id.widget_progress, 1000, progressPermille(snap), false)
         bindArtwork(views, art)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
@@ -808,8 +802,7 @@ object CadenceWidgetUpdater {
             primaryButtonId = null,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(R.id.widget_lyric_line),
-            secondaryTextIds = intArrayOf(R.id.widget_lyric_next),
-            hasProgressBar = true
+            secondaryTextIds = intArrayOf(R.id.widget_lyric_next)
         )
         val curText = snap.currentLyricLine.ifBlank {
             context.getString(R.string.widget_lyrics_placeholder)
@@ -821,7 +814,6 @@ object CadenceWidgetUpdater {
             views.setViewVisibility(R.id.widget_lyric_next, View.VISIBLE)
             views.setTextViewText(R.id.widget_lyric_next, snap.nextLyricLine)
         }
-        views.setProgressBar(R.id.widget_progress, 1000, progressPermille(snap), false)
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context, "lyrics", 106))
         manager.updateAppWidget(appWidgetId, views)
     }
@@ -843,8 +835,7 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_shuffle_play,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(),
-            secondaryTextIds = intArrayOf(),
-            hasProgressBar = false
+            secondaryTextIds = intArrayOf()
         )
         views.setOnClickPendingIntent(R.id.widget_root, actionPendingIntent(context, ACTION_SHUFFLE_PLAY_ALL, 60))
         views.setOnClickPendingIntent(R.id.widget_shuffle_play, actionPendingIntent(context, ACTION_SHUFFLE_PLAY_ALL, 60))
@@ -869,8 +860,7 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_play_pause,
             secondaryIconIds = intArrayOf(R.id.widget_prev, R.id.widget_next),
             primaryTextIds = intArrayOf(),
-            secondaryTextIds = intArrayOf(),
-            hasProgressBar = false
+            secondaryTextIds = intArrayOf()
         )
         views.setImageViewResource(
             R.id.widget_play_pause,
@@ -891,8 +881,7 @@ object CadenceWidgetUpdater {
         secondaryIconIds: IntArray,
         primaryTextIds: IntArray,
         secondaryTextIds: IntArray,
-        accentTextIds: IntArray = intArrayOf(),
-        hasProgressBar: Boolean
+        accentTextIds: IntArray = intArrayOf()
     ) {
         if (tintRootSurface) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -924,24 +913,6 @@ object CadenceWidgetUpdater {
                 )
             }
         }
-        if (hasProgressBar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            views.setColorStateList(
-                R.id.widget_progress,
-                "setProgressTintList",
-                ColorStateList.valueOf(palette.primaryArgb)
-            )
-        }
-    }
-
-    private fun progressPermille(snap: WidgetSnapshot): Int {
-        if (snap.durationMs <= 0L) return 0
-        return ((snap.positionMs * 1000L) / snap.durationMs).toInt().coerceIn(0, 1000)
-    }
-
-    private fun formatProgressText(snap: WidgetSnapshot): String {
-        val pos = TextNormalizer.formatDuration(snap.positionMs.coerceAtLeast(0L))
-        val dur = TextNormalizer.formatDuration(snap.durationMs.coerceAtLeast(0L))
-        return "$pos / $dur"
     }
 
     private fun bindArtwork(views: RemoteViews, art: Bitmap?) {

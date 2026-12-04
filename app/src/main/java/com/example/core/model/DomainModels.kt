@@ -466,16 +466,23 @@ enum class SortField(val label: String) {
 }
 
 @Serializable
-enum class CollectionSortOption(val label: String) {
-    NAME_ASC("Name (A–Z)"),
-    NAME_DESC("Name (Z–A)"),
-    TRACK_COUNT_DESC("Most Tracks"),
-    DURATION_DESC("Longest Duration"),
-    YEAR_DESC("Newest Year")
-}
+enum class SortDirection { ASC, DESC }
 
 @Serializable
-enum class SortDirection { ASC, DESC }
+enum class CollectionSortOption(val label: String, val criterionLabel: String = label) {
+    NAME_ASC("Name (A–Z)", "Name"),
+    NAME_DESC("Name (Z–A)", "Name"),
+    TRACK_COUNT_DESC("Most Tracks", "Track Count"),
+    DURATION_DESC("Longest Duration", "Duration"),
+    YEAR_DESC("Newest Year", "Year");
+
+    fun canonical(): CollectionSortOption = if (this == NAME_DESC) NAME_ASC else this
+
+    fun defaultDirection(): SortDirection = when (this) {
+        NAME_ASC -> SortDirection.ASC
+        NAME_DESC, TRACK_COUNT_DESC, DURATION_DESC, YEAR_DESC -> SortDirection.DESC
+    }
+}
 
 @Serializable
 data class LibraryFilter(

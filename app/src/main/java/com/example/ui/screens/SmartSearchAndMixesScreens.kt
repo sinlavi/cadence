@@ -339,7 +339,8 @@ fun SmartSearchScreen(
     onTrackMore: (TrackEntity) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenArtist: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenAlbum: (String, String) -> Unit,
-    onAddToPlaylist: (List<Long>) -> Unit = {}
+    onAddToPlaylist: (List<Long>) -> Unit = {},
+    autoFocusEmptyField: Boolean = false
 ) {
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -483,7 +484,9 @@ fun SmartSearchScreen(
                         onChange = { updatedRoot ->
                             viewModel.updateSmartSearchDefinition(def.copy(rootGroup = updatedRoot))
                         },
-                        onRemoveGroup = null
+                        onRemoveGroup = null,
+                        suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
+                        autoFocusEmptyField = autoFocusEmptyField
                     )
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 }

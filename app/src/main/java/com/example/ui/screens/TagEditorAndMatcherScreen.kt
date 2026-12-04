@@ -57,6 +57,8 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Checkbox
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -94,6 +96,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -109,6 +112,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.model.EditableTrackTags
@@ -159,6 +163,26 @@ fun TagEditorScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val history by viewModel.tagEditHistory.collectAsStateWithLifecycle()
+    val libraryArtists by viewModel.artists.collectAsStateWithLifecycle()
+    val libraryAlbums by viewModel.albums.collectAsStateWithLifecycle()
+    val libraryAlbumArtists by viewModel.albumArtists.collectAsStateWithLifecycle()
+    val libraryGenres by viewModel.genres.collectAsStateWithLifecycle()
+    val libraryComposers by viewModel.composers.collectAsStateWithLifecycle()
+    val artistSuggestions = remember(libraryArtists) {
+        libraryArtists.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
+    }
+    val albumSuggestions = remember(libraryAlbums) {
+        libraryAlbums.map { it.album }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
+    }
+    val albumArtistSuggestions = remember(libraryAlbumArtists) {
+        libraryAlbumArtists.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
+    }
+    val genreSuggestions = remember(libraryGenres) {
+        libraryGenres.map { it.genre }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
+    }
+    val composerSuggestions = remember(libraryComposers) {
+        libraryComposers.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
+    }
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -1142,19 +1166,19 @@ fun TagEditorScreen(
                                     updateTags(tags.copy(title = it))
                                 }
                             }
-                            TagFieldRow("Artist", tags.artist, isBatch, batchSel.artist, { batchSel = batchSel.copy(artist = it) }) {
+                            TagFieldRow("Artist", tags.artist, isBatch, batchSel.artist, { batchSel = batchSel.copy(artist = it) }, suggestions = artistSuggestions) {
                                 updateTags(tags.copy(artist = it))
                                 if (isBatch) batchSel = batchSel.copy(artist = true)
                             }
-                            TagFieldRow("Album", tags.album, isBatch, batchSel.album, { batchSel = batchSel.copy(album = it) }) {
+                            TagFieldRow("Album", tags.album, isBatch, batchSel.album, { batchSel = batchSel.copy(album = it) }, suggestions = albumSuggestions) {
                                 updateTags(tags.copy(album = it))
                                 if (isBatch) batchSel = batchSel.copy(album = true)
                             }
-                            TagFieldRow("Album Artist", tags.albumArtist, isBatch, batchSel.albumArtist, { batchSel = batchSel.copy(albumArtist = it) }) {
+                            TagFieldRow("Album Artist", tags.albumArtist, isBatch, batchSel.albumArtist, { batchSel = batchSel.copy(albumArtist = it) }, suggestions = albumArtistSuggestions) {
                                 updateTags(tags.copy(albumArtist = it))
                                 if (isBatch) batchSel = batchSel.copy(albumArtist = true)
                             }
-                            TagFieldRow("Genre", tags.genre, isBatch, batchSel.genre, { batchSel = batchSel.copy(genre = it) }) {
+                            TagFieldRow("Genre", tags.genre, isBatch, batchSel.genre, { batchSel = batchSel.copy(genre = it) }, suggestions = genreSuggestions) {
                                 updateTags(tags.copy(genre = it))
                                 if (isBatch) batchSel = batchSel.copy(genre = true)
                             }
@@ -1223,7 +1247,7 @@ fun TagEditorScreen(
                             onToggle = { showCreditsSection = !showCreditsSection },
                             horizontalPadding = hPad
                         ) {
-                            TagFieldRow("Composer", tags.composer, isBatch, batchSel.composer, { batchSel = batchSel.copy(composer = it) }) {
+                            TagFieldRow("Composer", tags.composer, isBatch, batchSel.composer, { batchSel = batchSel.copy(composer = it) }, suggestions = composerSuggestions) {
                                 updateTags(tags.copy(composer = it))
                                 if (isBatch) batchSel = batchSel.copy(composer = true)
                             }
@@ -2062,20 +2086,70 @@ private fun TagFieldRow(
     checked: Boolean,
     onCheck: (Boolean) -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
+    suggestions: List<String> = emptyList(),
     onValueChange: (String) -> Unit
 ) {
+    var focused by remember { mutableStateOf(false) }
+    var dismissedForValue by remember { mutableStateOf<String?>(null) }
+    val filteredSuggestions = remember(value, suggestions) {
+        if (suggestions.isEmpty()) emptyList()
+        else {
+            val q = value.trim()
+            if (q.isBlank()) {
+                suggestions.take(12)
+            } else {
+                val nq = TextNormalizer.normalizeForSearch(q)
+                suggestions.filter { cand ->
+                    !cand.equals(q, ignoreCase = true) &&
+                        TextNormalizer.normalizeForSearch(cand).contains(nq)
+                }.take(12)
+            }
+        }
+    }
+    val showMenu = focused && filteredSuggestions.isNotEmpty() && dismissedForValue != value
+
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         if (showCheckbox) {
             Checkbox(checked = checked, onCheckedChange = onCheck)
         }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = { Text(label) },
-            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            singleLine = true,
-            modifier = Modifier.weight(1f)
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = {
+                    dismissedForValue = null
+                    onValueChange(it)
+                },
+                label = { Text(label) },
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { fs ->
+                        focused = fs.isFocused
+                        if (!fs.isFocused) dismissedForValue = null
+                    }
+            )
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { dismissedForValue = value },
+                properties = PopupProperties(focusable = false)
+            ) {
+                filteredSuggestions.forEach { suggestion ->
+                    DropdownMenuItem(
+                        onClick = {
+                            dismissedForValue = suggestion
+                            onValueChange(suggestion)
+                        }
+                    ) {
+                        Text(
+                            text = suggestion,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -145,6 +145,7 @@ import com.example.core.model.NavDestinationKey
 import com.example.core.model.NowPlayingStyle
 import com.example.core.model.PerformanceMode
 import com.example.core.model.PlayShuffleFabPage
+import com.example.core.model.SmartField
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
@@ -1859,13 +1860,7 @@ fun CadenceApp(
                         }
 
                         fun openSmartViewCategory(cat: SmartViewCategory) {
-                            activeLibraryTab = LibraryTabKey.COLLECTIONS
-                            navController.navigate(
-                                CadenceRoute.Library(
-                                    initialTab = LibraryTabKey.COLLECTIONS.name,
-                                    initialSmartView = cat.name
-                                )
-                            )
+                            navController.navigate(CadenceRoute.SmartViewDetail(cat.name))
                         }
 
                         fun executeHomeShortcut(item: HomeShortcutItem) {
@@ -2034,7 +2029,7 @@ fun CadenceApp(
                                             isNavSelected(NavDestinationKey.SEARCH) -> "Search"
                                             else -> "Cadence"
                                         }
-                                        val topBg = MaterialTheme.colors.surface
+                                        val topBg = ext.elevatedSurface
                                         var appBarOverflow by remember { mutableStateOf(false) }
 
                                         Surface(
@@ -2444,7 +2439,14 @@ fun CadenceApp(
                                             onCollectionMore = ::openCollectionSheet,
                                             onPlaylistMore = { pl -> openCollectionSheet(CollectionSheetTarget.Playlist(pl)) },
                                             onSmartPlaylistMore = { sp -> openCollectionSheet(CollectionSheetTarget.SmartPlaylist(sp)) },
-                                            onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
+                                            onOpenSmartSearch = { field ->
+                                                navController.navigate(
+                                                    CadenceRoute.SmartSearch(
+                                                        initialFieldName = field.name,
+                                                        autoFocusValue = true
+                                                    )
+                                                )
+                                            },
                                             onOpenShortcut = ::executeHomeShortcut,
                                             onOpenScanSettings = {
                                                 navController.navigate(CadenceRoute.Settings(initialCategory = "LIBRARY"))
@@ -2546,7 +2548,14 @@ fun CadenceApp(
                                                 onOpenAllMixes = { navController.navigate(CadenceRoute.AllMixes) },
                                                 onOpenHomeLayoutEditor = { navController.navigate(CadenceRoute.HomeLayoutEditor) },
                                                 onOpenShortcutsSettings = { navController.navigate(CadenceRoute.ShortcutsSettings) },
-                                                onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
+                                                onOpenSmartSearch = {
+                                                    navController.navigate(
+                                                        CadenceRoute.SmartSearch(
+                                                            initialFieldName = SmartField.TITLE.name,
+                                                            autoFocusValue = true
+                                                        )
+                                                    )
+                                                },
                                                 onOpenSmartView = ::openSmartViewCategory,
                                                 onOpenListeningReview = { isYearly, periodKey ->
                                                     navController.navigate(CadenceRoute.ListeningReview(isYearly, periodKey))
@@ -2600,7 +2609,20 @@ fun CadenceApp(
                                                 },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onCollectionMore = ::openCollectionSheet,
-                                                onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
+                                                onOpenSmartSearch = { field ->
+                                                    navController.navigate(
+                                                        CadenceRoute.SmartSearch(
+                                                            initialFieldName = field.name,
+                                                            autoFocusValue = true
+                                                        )
+                                                    )
+                                                },
+                                                onOpenBatchTagEditor = { ids ->
+                                                    navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
+                                                },
+                                                onAddTracksToPlaylist = { ids ->
+                                                    playlistTargetIds = ids
+                                                },
                                                 onCloseToHome = {
                                                     viewModel.updateSearchQuery("")
                                                     navigateToTopLevel(NavDestinationKey.HOME)
@@ -2700,10 +2722,22 @@ fun CadenceApp(
                                             )
                                         }
 
-                                        composable<CadenceRoute.SmartSearch> {
+                                        composable<CadenceRoute.SmartSearch> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.SmartSearch>()
+                                            val initialField = remember(route.initialFieldName) {
+                                                route.initialFieldName.takeIf { it.isNotBlank() }?.let { raw ->
+                                                    runCatching { SmartField.valueOf(raw) }.getOrNull()
+                                                }
+                                            }
+                                            LaunchedEffect(route.initialFieldName) {
+                                                if (initialField != null) {
+                                                    viewModel.initSmartSearchForField(initialField)
+                                                }
+                                            }
                                             SmartSearchScreen(
                                                 viewModel = viewModel,
                                                 currentTrackId = playback.currentTrack?.id,
+                                                autoFocusEmptyField = route.autoFocusValue || initialField != null,
                                                 onBack = { navController.popBackStack() },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onOpenArtist = { artist -> openArtistOrChooser(artist, false) },
@@ -2881,7 +2915,14 @@ fun CadenceApp(
                                                 onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false)) },
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
-                                                onOpenSmartSearch = { navController.navigate(CadenceRoute.SmartSearch) },
+                                                onOpenSmartSearch = {
+                                                    navController.navigate(
+                                                        CadenceRoute.SmartSearch(
+                                                            initialFieldName = SmartField.TITLE.name,
+                                                            autoFocusValue = true
+                                                        )
+                                                    )
+                                                },
                                                 onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } }
                                             )
                                         }
@@ -3174,7 +3215,8 @@ fun CadenceApp(
                                                 onOpenShortcut = ::executeHomeShortcut,
                                                 heroBadgeText = "SMART PLAYLIST",
                                                 descriptionText = sp?.description?.takeIf { it.isNotBlank() },
-                                                heroIcon = AppIcons.AutoAwesome
+                                                heroIcon = AppIcons.AutoAwesome,
+                                                useIconHeroCover = true
                                             )
                                         }
 
@@ -3222,7 +3264,8 @@ fun CadenceApp(
                                                 onOpenShortcut = ::executeHomeShortcut,
                                                 heroBadgeText = "FOLDER",
                                                 descriptionText = route.folderPath,
-                                                heroIcon = AppIcons.Folder
+                                                heroIcon = AppIcons.Folder,
+                                                useIconHeroCover = true
                                             )
                                         }
 
@@ -3269,7 +3312,8 @@ fun CadenceApp(
                                                 sortScreenKey = "genre_${route.genreName}",
                                                 onOpenShortcut = ::executeHomeShortcut,
                                                 heroBadgeText = "GENRE",
-                                                heroIcon = AppIcons.Category
+                                                heroIcon = AppIcons.Category,
+                                                useIconHeroCover = true
                                             )
                                         }
 
@@ -3316,7 +3360,50 @@ fun CadenceApp(
                                                 sortScreenKey = "year_${route.year}",
                                                 onOpenShortcut = ::executeHomeShortcut,
                                                 heroBadgeText = "YEAR",
-                                                heroIcon = AppIcons.CalendarToday
+                                                heroIcon = AppIcons.CalendarToday,
+                                                useIconHeroCover = true
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.SmartViewDetail> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.SmartViewDetail>()
+                                            val cat = runCatching { SmartViewCategory.valueOf(route.categoryName) }
+                                                .getOrDefault(SmartViewCategory.RECENTLY_ADDED)
+                                            val tracks by remember(cat) {
+                                                viewModel.observeSmartViewCategory(cat)
+                                            }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                            TrackCollectionDetailScreen(
+                                                title = cat.label,
+                                                subtitle = "${tracks.size} tracks",
+                                                tracks = tracks,
+                                                currentTrackId = playback.currentTrack?.id,
+                                                onBack = { navController.popBackStack() },
+                                                onPlayAll = { idx, shuf -> viewModel.container.playerConnection.playTracks(tracks, idx, shuf) },
+                                                onPlayNext = { chosen ->
+                                                    viewModel.container.playerConnection.addPlayNext(chosen)
+                                                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
+                                                },
+                                                onQueueTracks = { chosen ->
+                                                    viewModel.container.playerConnection.addToEnd(chosen)
+                                                    viewModel.showMessage("Queued ${chosen.size} track(s).")
+                                                },
+                                                onAddToPlaylist = { ids -> playlistTargetIds = ids },
+                                                onBatchTagEdit = { ids ->
+                                                    navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
+                                                },
+                                                onShareTracks = { chosen -> viewModel.shareTracks(chosen) },
+                                                onShareTracklist = { listTitle, listTracks -> viewModel.shareTracklistAsText(listTitle, listTracks) },
+                                                onToggleFavorite = { viewModel.toggleFavorite(it) },
+                                                onTrackMore = { tr -> openTrackSheet(tr) },
+                                                onOpenArtist = { artist -> openArtistOrChooser(artist, false) },
+                                                onOpenAlbum = { albName, albArt -> navController.navigate(CadenceRoute.AlbumDetail(albName, albArt)) },
+                                                viewModel = viewModel,
+                                                sortScreenKey = "smart_view_${cat.name}",
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "SMART VIEW",
+                                                descriptionText = cat.description,
+                                                heroIcon = com.example.ui.screens.smartViewHeroIcon(cat),
+                                                useIconHeroCover = true
                                             )
                                         }
                                     }

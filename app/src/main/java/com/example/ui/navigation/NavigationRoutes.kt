@@ -39,6 +39,7 @@ sealed interface CadenceRoute {
     @Serializable data class FolderDetail(val folderPath: String, val folderName: String) : CadenceRoute
     @Serializable data class GenreDetail(val genreName: String) : CadenceRoute
     @Serializable data class YearDetail(val year: Int) : CadenceRoute
+    @Serializable data class SmartViewDetail(val categoryName: String) : CadenceRoute
     @Serializable data object Insights : CadenceRoute
     @Serializable data class ListeningReview(val isYearly: Boolean = false, val periodKey: String = "") : CadenceRoute
     @Serializable data object OnboardingSetup : CadenceRoute
@@ -46,7 +47,10 @@ sealed interface CadenceRoute {
     @Serializable data object HomeLayoutEditor : CadenceRoute
     @Serializable data object ShortcutsSettings : CadenceRoute
     @Serializable data object TabBarEditor : CadenceRoute
-    @Serializable data object SmartSearch : CadenceRoute
+    @Serializable data class SmartSearch(
+        val initialFieldName: String = "",
+        val autoFocusValue: Boolean = false
+    ) : CadenceRoute
     @Serializable data object MiniPlayerSettings : CadenceRoute
     @Serializable data object GestureSettings : CadenceRoute
     @Serializable data object PlaybackSpeed : CadenceRoute

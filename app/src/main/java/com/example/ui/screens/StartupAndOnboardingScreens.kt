@@ -305,7 +305,9 @@ fun FirstTimeSetupScreen(
         "Welcome to Cadence",
         "Music Locations & Storage",
         "Battery Optimization",
-        "Layout & Appearance",
+        "Navigation & Home Layout",
+        "Theme & Colors",
+        "Display & Performance",
         "Playback & Defaults"
     )
     val totalSteps = stepTitles.size
@@ -868,8 +870,7 @@ fun FirstTimeSetupScreen(
                     }
 
                     3 -> {
-                        // Layout Settings brought right to the top of the setup page
-                        item(key = "setup_layout_top") {
+                        item(key = "setup_layout_navigation_page") {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -877,6 +878,11 @@ fun FirstTimeSetupScreen(
                                 verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                             ) {
                                 Text("Home Page Layout", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Choose how your home dashboard organizes quick shortcuts, mixes, and recent plays.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
                                 HomeLayoutVisualSelectorGrid(
                                     selectedMode = settings.homeLayoutMode,
                                     onSelectMode = { mode -> viewModel.updateHomeLayoutMode(mode) },
@@ -907,22 +913,12 @@ fun FirstTimeSetupScreen(
                                         .fillMaxWidth()
                                         .testTag("setup_nav_layout_visual_selector")
                                 )
-
-                                Spacer(Modifier.height(CadenceSpacing.xs))
-                                Text("UI Density", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
-                                    items(UiDensity.entries) { density ->
-                                        CadenceFilterChip(
-                                            selected = settings.themeConfig.density == density,
-                                            onClick = { viewModel.updateThemeConfig { it.copy(density = density) } },
-                                            label = density.label
-                                        )
-                                    }
-                                }
                             }
                             Divider(color = ext.dividerColor)
                         }
+                    }
 
+                    4 -> {
                         item(key = "setup_theme_preview_strip") {
                             Surface(
                                 color = ext.elevatedSurface,
@@ -951,7 +947,7 @@ fun FirstTimeSetupScreen(
                                     Spacer(Modifier.width(CadenceSpacing.md))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Live Theme & Speed Preview",
+                                            text = "Live Theme Preview",
                                             style = MaterialTheme.typography.subtitle1,
                                             fontWeight = FontWeight.SemiBold
                                         )
@@ -966,7 +962,7 @@ fun FirstTimeSetupScreen(
                             Divider(color = ext.dividerColor)
                         }
 
-                        item(key = "setup_theme_and_speed") {
+                        item(key = "setup_theme_and_colors") {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1014,23 +1010,6 @@ fun FirstTimeSetupScreen(
                                         viewModel.showMessage("Applied \"$themeName\".")
                                     }
                                 )
-
-                                Spacer(Modifier.height(CadenceSpacing.xs))
-                                Text("Performance Mode", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
-                                    items(PerformanceMode.entries) { perf ->
-                                        CadenceFilterChip(
-                                            selected = settings.performanceMode == perf,
-                                            onClick = { updateSettingsNow { it.copy(performanceMode = perf) } },
-                                            label = perf.label
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = settings.performanceMode.description,
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText
-                                )
                             }
                             Divider(color = ext.dividerColor)
                         }
@@ -1066,7 +1045,60 @@ fun FirstTimeSetupScreen(
                         }
                     }
 
-                    4 -> {
+                    5 -> {
+                        item(key = "setup_display_and_performance") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text("UI Density", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Adjust row spacing and visual breathing room across lists and grids.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(UiDensity.entries) { density ->
+                                        CadenceFilterChip(
+                                            selected = settings.themeConfig.density == density,
+                                            onClick = { viewModel.updateThemeConfig { it.copy(density = density) } },
+                                            label = density.label
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(CadenceSpacing.sm))
+                                Text("Performance Mode", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                                    items(PerformanceMode.entries) { perf ->
+                                        CadenceFilterChip(
+                                            selected = settings.performanceMode == perf,
+                                            onClick = { updateSettingsNow { it.copy(performanceMode = perf) } },
+                                            label = perf.label
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = ext.tonalSurface,
+                                    shape = RoundedCornerShape(CadenceRadius.sm),
+                                    border = BorderStroke(0.7.dp, ext.subtleBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = settings.performanceMode.description,
+                                        style = MaterialTheme.typography.caption,
+                                        color = MaterialTheme.colors.onSurface,
+                                        modifier = Modifier.padding(CadenceSpacing.md)
+                                    )
+                                }
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
+
+                    6 -> {
                         item {
                             Column(
                                 modifier = Modifier

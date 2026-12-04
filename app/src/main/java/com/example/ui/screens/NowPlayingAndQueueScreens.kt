@@ -1063,7 +1063,8 @@ fun NowPlayingScreen(
                             putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artist}")
                             putExtra(Intent.EXTRA_TEXT, payload)
                         }
-                        context.startActivity(Intent.createChooser(intent, "Share Lyrics"))
+                        runCatching { context.startActivity(Intent.createChooser(intent, "Share Lyrics")) }
+                            .onFailure { viewModel.showMessage("No app available to share lyrics.") }
                     }
                 }
 
@@ -2876,7 +2877,7 @@ fun QueueScreen(
         )
         TabRow(
             selectedTabIndex = selectedTab,
-            backgroundColor = MaterialTheme.colors.surface,
+            backgroundColor = ext.elevatedSurface,
             contentColor = MaterialTheme.colors.primary,
             indicator = { tabPositions ->
                 CadenceAnimatedTabIndicator(

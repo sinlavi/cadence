@@ -3488,7 +3488,7 @@ fun SettingsScreen(
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                                     SettingSwitchRow(
                                         title = "Click-Through Lock Mode",
-                                        subtitle = "Let touches pass through lyrics to underlying apps (shows corner Unlock pill)",
+                                        subtitle = "Let touches pass through lyrics to underlying apps (unlock from notification shade)",
                                         checked = settings.lyricsOverlayLocked,
                                         horizontalPadding = hPad,
                                         icon = AppIcons.Lock

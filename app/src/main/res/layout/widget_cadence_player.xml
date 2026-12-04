@@ -53,16 +53,6 @@
                 android:text="@string/widget_idle_artist"
                 android:textColor="#94A3B8"
                 android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/widget_time"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="0:00 / 0:00"
-                android:textColor="#64748B"
-                android:textSize="10sp" />
         </LinearLayout>
 
         <ImageButton
@@ -106,14 +96,4 @@
             android:scaleType="fitCenter"
             android:src="@drawable/ic_widget_next" />
     </LinearLayout>
-
-    <ProgressBar
-        android:id="@+id/widget_progress"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent"
-        android:layout_height="3dp"
-        android:layout_marginTop="4dp"
-        android:max="1000"
-        android:progress="0"
-        android:progressDrawable="@drawable/widget_progress_bar" />
 </LinearLayout>

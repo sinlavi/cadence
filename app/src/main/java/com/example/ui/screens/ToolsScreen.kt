@@ -114,7 +114,7 @@ fun ToolsHubScreen(
     onOpenTrimmer: () -> Unit,
     onOpenMerger: () -> Unit,
     onOpenSmartSearch: () -> Unit = {},
-    onOpenGestureSettings: (() -> Unit)? = null
+    @Suppress("UNUSED_PARAMETER") onOpenGestureSettings: (() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val context = LocalContext.current
@@ -287,24 +287,6 @@ fun ToolsHubScreen(
                             onClick = onOpenLyricFetcher,
                             modifier = Modifier.cadencePressScale().testTag("tools_hub_lyric_fetcher")
                         )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Repair Inaccurate Durations",
-                            subtitle = "Re-measure MP3/VBR/AAC track lengths where MediaStore reported incorrect times",
-                            icon = Icons.Default.Refresh,
-                            onClick = { viewModel.repairSuspiciousDurations() },
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_repair_durations")
-                        )
-                        if (onOpenGestureSettings != null) {
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                            SettingsActionRow(
-                                title = "UI & Player Gestures",
-                                subtitle = "Configure double-tap cover, mini bar swipes, pull-to-close & shake-to-skip",
-                                icon = AppIcons.Swipe,
-                                onClick = onOpenGestureSettings,
-                                modifier = Modifier.cadencePressScale().testTag("tools_hub_gestures")
-                            )
-                        }
                     }
                 }
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)

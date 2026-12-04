@@ -1183,7 +1183,7 @@ private fun ShortcutLeadingVisual(
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = ext.primaryContainer,
+                color = MaterialTheme.colors.primary.copy(alpha = if (ext.isDark) 0.18f else 0.12f),
                 elevation = 0.dp,
                 modifier = Modifier.size(size)
             ) {
@@ -1191,7 +1191,7 @@ private fun ShortcutLeadingVisual(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = ext.onPrimaryContainer,
+                        tint = MaterialTheme.colors.primary,
                         modifier = Modifier.size(size * 0.52f)
                     )
                 }
@@ -1374,11 +1374,12 @@ private fun ShortcutPickerDialog(
         }
     }
 
-    val filteredCandidates = remember(allCandidatesForTab, normalizedQuery) {
-        if (normalizedQuery.isBlank()) allCandidatesForTab
+    val filteredCandidates = remember(allCandidatesForTab, normalizedQuery, pendingSelections) {
+        val base = if (normalizedQuery.isBlank()) allCandidatesForTab
         else allCandidatesForTab.filter { cand ->
             TextNormalizer.normalizeForSearch("${cand.item.title} ${cand.subtitle}").contains(normalizedQuery)
         }
+        base.sortedByDescending { it.item.id in pendingSelections }
     }
 
     fun toggleCandidate(candidate: ShortcutCandidate) {

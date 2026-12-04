@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -57,9 +58,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
 import androidx.core.net.toUri
 import coil.ImageLoader
@@ -650,12 +653,25 @@ fun ArtistAvatar(
                     shape = CircleShape,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val minSide = minOf(maxWidth, maxHeight)
+                        val density = LocalDensity.current
+                        val dynamicFontSize = remember(minSide, density) {
+                            val spVal = with(density) { (minSide * 0.50f).toSp() }
+                            if (spVal.value < 11f) 11.sp else spVal
+                        }
                         Text(
                             text = initial,
-                            style = MaterialTheme.typography.h6,
-                            fontWeight = FontWeight.Bold,
-                            color = safeFg
+                            style = MaterialTheme.typography.h6.copy(
+                                fontSize = dynamicFontSize,
+                                lineHeight = dynamicFontSize,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = safeFg,
+                            maxLines = 1
                         )
                     }
                 }

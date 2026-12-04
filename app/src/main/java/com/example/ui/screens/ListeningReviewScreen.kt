@@ -372,7 +372,8 @@ fun ListeningReviewScreen(
             putExtra(Intent.EXTRA_SUBJECT, titleLine)
             putExtra(Intent.EXTRA_TEXT, body)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Listening Review"))
+        runCatching { context.startActivity(Intent.createChooser(intent, "Share Listening Review")) }
+            .onFailure { viewModel.showMessage("No app available to share review.") }
     }
 
     fun sharePosterImage(
@@ -451,13 +452,19 @@ fun ListeningReviewScreen(
                     type = "image/png"
                     putExtra(Intent.EXTRA_STREAM, uri)
                     putExtra(Intent.EXTRA_SUBJECT, titleLine)
+                    putExtra(Intent.EXTRA_TITLE, titleLine)
                     putExtra(
                         Intent.EXTRA_TEXT,
                         "$titleLine • ${TextNormalizer.formatDuration(summary.totalListenMs)} listened on Cadence"
                     )
+                    clipData = android.content.ClipData.newUri(context.contentResolver, titleLine, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(Intent.createChooser(shareIntent, "Share Music Recap Poster"))
+                val chooser = Intent.createChooser(shareIntent, "Share Music Recap Poster").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching { context.startActivity(chooser) }
+                    .onFailure { viewModel.showMessage("No app available to share recap poster.") }
             }.onFailure { err ->
                 viewModel.showMessage("Could not render poster (${err.localizedMessage ?: "error"}). Sharing text recap.")
                 shareSummary(summary)

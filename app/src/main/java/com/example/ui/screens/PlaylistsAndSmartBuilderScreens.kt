@@ -1,8 +1,6 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -50,6 +48,8 @@ import androidx.compose.material.Button
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.FloatingActionButton
+import androidx.compose.material.FloatingActionButtonDefaults
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
@@ -79,6 +79,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,6 +87,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,8 +97,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
-import com.example.core.model.PlayShuffleFabAction
-import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SmartCombinator
 import com.example.core.model.SmartCondition
 import com.example.core.model.SmartField
@@ -121,7 +123,6 @@ import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
-import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.rememberFullScreenDialogSystemInsets
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
@@ -140,7 +141,6 @@ import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -151,6 +151,7 @@ fun PlaylistsLibraryPane(
     externalQuery: String? = null,
     hasOverlaySearchFab: Boolean = false,
     onPlayFabVisibleChange: (Boolean) -> Unit = {},
+    onSelectionActiveChange: (Boolean) -> Unit = {},
     onOpenPlaylist: (Long) -> Unit,
     onOpenSmartPlaylist: (Long) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
@@ -170,15 +171,17 @@ fun PlaylistsLibraryPane(
     var internalSearch by rememberSaveable(selectedTab) { mutableStateOf("") }
     val activeQuery = externalQuery ?: internalSearch
 
-    val sortOption = settings.playlistsSortOption
+    val (sortOption, sortDirection) = settings.effectivePlaylistsSort()
     val playlistsGridMode = settings.playlistsGridMode
-    var sortMenuOpen by remember { mutableStateOf(false) }
 
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
-    var showMergeDialog by remember { mutableStateOf(false) }
     var showDeleteBatchConfirm by remember { mutableStateOf(false) }
     var creatingSmartPlaylist by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+    LaunchedEffect(selectedPlaylistIds.isNotEmpty()) {
+        onSelectionActiveChange(selectedPlaylistIds.isNotEmpty())
+    }
 
     val indexedPlaylists = remember(playlists) {
         playlists.map { it to TextNormalizer.normalizeForSearch("${it.name} ${it.description}") }
@@ -187,52 +190,29 @@ fun PlaylistsLibraryPane(
         smartPlaylists.map { it to TextNormalizer.normalizeForSearch("${it.name} ${it.description}") }
     }
     val normSearch = remember(activeQuery) { TextNormalizer.normalizeForSearch(activeQuery.trim()) }
-    val filteredPlaylists = remember(indexedPlaylists, normSearch, sortOption) {
+    val filteredPlaylists = remember(indexedPlaylists, normSearch, sortOption, sortDirection) {
         val base = if (normSearch.isBlank()) playlists else indexedPlaylists.filter { it.second.contains(normSearch) }.map { it.first }
-        when (sortOption) {
-            CollectionSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-            CollectionSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<PlaylistWithCount> { it.trackCount }.thenBy { it.name.lowercase() })
-            CollectionSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<PlaylistWithCount> { it.totalDurationMs }.thenBy { it.name.lowercase() })
-            CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<PlaylistWithCount> { it.updatedAt }.thenBy { it.name.lowercase() })
+        val cmp: Comparator<PlaylistWithCount> = when (sortOption.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC -> compareBy<PlaylistWithCount> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            CollectionSortOption.DURATION_DESC -> compareBy<PlaylistWithCount> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            CollectionSortOption.YEAR_DESC -> compareBy<PlaylistWithCount> { it.updatedAt }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         }
+        val finalCmp = if (sortDirection == SortDirection.DESC) cmp.reversed() else cmp
+        base.sortedWith(finalCmp)
     }
-    val filteredSmartPlaylists = remember(indexedSmartPlaylists, normSearch, sortOption) {
+    val filteredSmartPlaylists = remember(indexedSmartPlaylists, normSearch, sortOption, sortDirection) {
         val base = if (normSearch.isBlank()) smartPlaylists else indexedSmartPlaylists.filter { it.second.contains(normSearch) }.map { it.first }
-        when (sortOption) {
-            CollectionSortOption.NAME_DESC -> base.sortedByDescending { it.name.lowercase() }
-            CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<SmartPlaylistEntity> { it.createdAt }.thenBy { it.name.lowercase() })
-            else -> base.sortedBy { it.name.lowercase() }
+        val cmp: Comparator<SmartPlaylistEntity> = when (sortOption.canonical()) {
+            CollectionSortOption.YEAR_DESC -> compareBy<SmartPlaylistEntity> { it.createdAt }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
         }
+        val finalCmp = if (sortDirection == SortDirection.DESC) cmp.reversed() else cmp
+        base.sortedWith(finalCmp)
     }
 
     BackHandler(enabled = selectedPlaylistIds.isNotEmpty()) {
         selectedPlaylistIds = emptySet()
-    }
-
-    val m3uImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val baseName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.ifBlank { "Imported M3U" }
-                    ?: "Imported M3U"
-                viewModel.container.backupManager.importM3uPlaylist(baseName, uri)
-                    .onSuccess { (matched, missing) ->
-                        viewModel.showMessage("Imported \"$baseName\": $matched matched, $missing missing.")
-                    }
-                    .onFailure {
-                        viewModel.showMessage("M3U import failed: ${it.localizedMessage}")
-                    }
-            }
-        }
-    }
-
-    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
-    val queueItems by viewModel.queueItems.collectAsStateWithLifecycle()
-    val queueTracks = remember(queueItems, allTracks) {
-        val byId = allTracks.associateBy { it.id }
-        queueItems.mapNotNull { byId[it.trackId] }
     }
 
     if (showCreatePlaylistDialog) {
@@ -268,61 +248,7 @@ fun PlaylistsLibraryPane(
         )
     }
 
-    if (showMergeDialog && playlists.size >= 2) {
-        var sourceId by remember { mutableStateOf(playlists[0].id) }
-        var targetId by remember { mutableStateOf(playlists[1].id) }
-        AlertDialog(
-            onDismissRequest = { showMergeDialog = false },
-            title = { Text("Merge Playlists") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Source (copy tracks from):", style = MaterialTheme.typography.subtitle2)
-                    playlists.forEach { pl ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { sourceId = pl.id }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (sourceId == pl.id) "● ${pl.name}" else "○ ${pl.name}",
-                                color = if (sourceId == pl.id) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                            )
-                        }
-                    }
-                    Divider(modifier = Modifier.padding(vertical = 8.dp), color = ext.dividerColor)
-                    Text("Target (append into):", style = MaterialTheme.typography.subtitle2)
-                    playlists.forEach { pl ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { targetId = pl.id }
-                                .padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (targetId == pl.id) "● ${pl.name}" else "○ ${pl.name}",
-                                color = if (targetId == pl.id) MaterialTheme.colors.secondary else MaterialTheme.colors.onSurface
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.mergePlaylists(sourceId, targetId)
-                        showMergeDialog = false
-                    },
-                    enabled = sourceId != targetId
-                ) { SingleLineButtonLabel("MERGE") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMergeDialog = false }) { SingleLineButtonLabel("CANCEL") }
-            }
-        )
-    }
+
 
     if (creatingSmartPlaylist) {
         SmartRuleEditorScreen(
@@ -425,9 +351,7 @@ fun PlaylistsLibraryPane(
             )
         }
 
-        val showPlaylistsFab = selectedPlaylistIds.isEmpty() &&
-            settings.playlistPlayFabAction != PlayShuffleFabAction.HIDDEN &&
-            ((selectedTab == 0 && filteredPlaylists.isNotEmpty()) || (selectedTab == 1 && filteredSmartPlaylists.isNotEmpty()))
+        val showPlaylistsFab = selectedPlaylistIds.isEmpty()
         LaunchedEffect(showPlaylistsFab) {
             onPlayFabVisibleChange(showPlaylistsFab)
         }
@@ -467,52 +391,6 @@ fun PlaylistsLibraryPane(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ext.elevatedSurface)
-                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-            ) {
-                Button(
-                    onClick = { showCreatePlaylistDialog = true },
-                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
-                    modifier = Modifier.weight(1f).heightIn(min = CadenceButtonDefaults.MinVisualHeight).testTag("create_playlist_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    SingleLineButtonLabel("NEW PLAYLIST")
-                }
-                OutlinedButton(
-                    onClick = {
-                        m3uImportLauncher.launch(arrayOf("audio/x-mpegurl", "application/vnd.apple.mpegurl", "text/plain", "*/*"))
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                    modifier = Modifier.weight(1f).heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                ) {
-                    Icon(AppIcons.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    SingleLineButtonLabel(if (isCompact) "IMPORT" else "IMPORT M3U")
-                }
-                if (playlists.size >= 2) {
-                    OutlinedButton(
-                        onClick = {
-                            if (selectedPlaylistIds.size == 2) {
-                                val pair = selectedPlaylistIds.toList()
-                                viewModel.mergePlaylists(pair[0], pair[1])
-                                selectedPlaylistIds = emptySet()
-                            } else {
-                                showMergeDialog = true
-                            }
-                        },
-                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
-                        modifier = Modifier.heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                    ) {
-                        Icon(AppIcons.MergeType, contentDescription = "Merge Playlists", modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            Divider(color = ext.dividerColor)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
                     .padding(start = hPad, end = CadenceSpacing.xs, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -522,26 +400,29 @@ fun PlaylistsLibraryPane(
                     color = ext.subtleText,
                     modifier = Modifier.weight(1f)
                 )
-                Box {
-                    IconButton(onClick = { sortMenuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(AppIcons.Sort, contentDescription = "Sort Playlists")
-                    }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        CollectionSortOption.entries.forEach { opt ->
-                            val label = if (opt == CollectionSortOption.YEAR_DESC) "Recently Updated" else opt.label
-                            DropdownMenuItem(onClick = {
-                                sortMenuOpen = false
-                                viewModel.updateSettings { it.copy(playlistsSortOption = opt) }
-                            }) {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (sortOption == opt) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (sortOption == opt) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                                )
-                            }
+                CollectionSortButton(
+                    selected = sortOption,
+                    direction = sortDirection,
+                    options = listOf(
+                        CollectionSortOption.NAME_ASC,
+                        CollectionSortOption.TRACK_COUNT_DESC,
+                        CollectionSortOption.DURATION_DESC,
+                        CollectionSortOption.YEAR_DESC
+                    ),
+                    contentDescription = "Sort Playlists",
+                    labelOverride = { if (it == CollectionSortOption.YEAR_DESC) "Recently Updated" else it.criterionLabel },
+                    onSelectOption = { opt ->
+                        viewModel.updateSettings {
+                            it.copy(
+                                playlistsSortOption = opt.canonical(),
+                                playlistsSortDirection = opt.defaultDirection()
+                            )
                         }
+                    },
+                    onSelectDirection = { dir ->
+                        viewModel.updateSettings { it.copy(playlistsSortDirection = dir) }
                     }
-                }
+                )
                 IconButton(
                     onClick = { viewModel.updateSettings { it.copy(playlistsGridMode = !it.playlistsGridMode) } },
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("playlists_view_toggle")
@@ -707,29 +588,24 @@ fun PlaylistsLibraryPane(
                     color = ext.subtleText,
                     modifier = Modifier.weight(1f)
                 )
-                Box {
-                    IconButton(onClick = { sortMenuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(AppIcons.Sort, contentDescription = "Sort Smart Rules")
-                    }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        listOf(
-                            CollectionSortOption.NAME_ASC to "Name (A–Z)",
-                            CollectionSortOption.NAME_DESC to "Name (Z–A)",
-                            CollectionSortOption.YEAR_DESC to "Recently Updated"
-                        ).forEach { (opt, label) ->
-                            DropdownMenuItem(onClick = {
-                                sortMenuOpen = false
-                                viewModel.updateSettings { it.copy(playlistsSortOption = opt) }
-                            }) {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (sortOption == opt) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (sortOption == opt) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                                )
-                            }
+                CollectionSortButton(
+                    selected = sortOption,
+                    direction = sortDirection,
+                    options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.YEAR_DESC),
+                    contentDescription = "Sort Smart Rules",
+                    labelOverride = { if (it == CollectionSortOption.YEAR_DESC) "Recently Updated" else it.criterionLabel },
+                    onSelectOption = { opt ->
+                        viewModel.updateSettings {
+                            it.copy(
+                                playlistsSortOption = opt.canonical(),
+                                playlistsSortDirection = opt.defaultDirection()
+                            )
                         }
+                    },
+                    onSelectDirection = { dir ->
+                        viewModel.updateSettings { it.copy(playlistsSortDirection = dir) }
                     }
-                }
+                )
                 IconButton(
                     onClick = { viewModel.updateSettings { it.copy(playlistsGridMode = !it.playlistsGridMode) } },
                     modifier = Modifier.minimumInteractiveComponentSize().testTag("smart_playlists_view_toggle")
@@ -814,36 +690,31 @@ fun PlaylistsLibraryPane(
         }
         }
         if (showPlaylistsFab) {
-            PlayShuffleEditableFab(
-                page = PlayShuffleFabPage.PLAYLIST,
-                action = settings.playlistPlayFabAction,
-                onExecuteAction = { act ->
-                    scope.launch {
-                        val tracks = withContext(Dispatchers.IO) {
-                            if (selectedTab == 0) {
-                                filteredPlaylists.flatMap { pl ->
-                                    viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
-                                }.distinctBy { it.id }
-                            } else {
-                                filteredSmartPlaylists.flatMap { sp ->
-                                    viewModel.observeSmartPlaylistTracks(sp.id).first()
-                                }.distinctBy { it.id }
-                            }
-                        }
-                        viewModel.executePlayShuffleFabAction(
-                            action = act,
-                            tracks = tracks,
-                            emptyMessage = "No tracks in playlists yet."
-                        )
+            FloatingActionButton(
+                onClick = {
+                    if (selectedTab == 0) {
+                        showCreatePlaylistDialog = true
+                    } else {
+                        creatingSmartPlaylist = true
                     }
                 },
-                onChangeDefaultAction = { act ->
-                    viewModel.updatePlayShuffleFabAction(PlayShuffleFabPage.PLAYLIST, act)
+                backgroundColor = MaterialTheme.colors.primary,
+                contentColor = MaterialTheme.colors.onPrimary,
+                elevation = if (ext.isLiteSpeed) {
+                    FloatingActionButtonDefaults.elevation(0.dp, 0.dp)
+                } else {
+                    FloatingActionButtonDefaults.elevation(4.dp, 6.dp)
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
-            )
+                    .testTag("create_playlist_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = if (selectedTab == 0) "Create Playlist" else "Create Smart Playlist"
+                )
+            }
         }
         }
     }
@@ -1009,6 +880,7 @@ fun SmartRuleEditorScreen(
                 ruleSummaryText = ruleSummaryText,
                 showPreviewTracks = showPreviewTracks,
                 onTogglePreviewTracks = { showPreviewTracks = !showPreviewTracks },
+                suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
                 metadataHeaderSlot = {
                     Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -1106,6 +978,8 @@ internal fun SmartRuleEditorContent(
     onPreviewTrackClick: ((TrackEntity, Int) -> Unit)? = null,
     onViewAllMatches: (() -> Unit)? = null,
     defaultMaxSliderValue: Int = 50,
+    suggestionsProvider: ((SmartField) -> List<String>)? = null,
+    autoFocusEmptyField: Boolean = false,
     metadataHeaderSlot: (@Composable () -> Unit)? = null,
     bottomBarSlot: @Composable () -> Unit
 ) {
@@ -1288,7 +1162,9 @@ internal fun SmartRuleEditorContent(
                 group = definition.rootGroup,
                 depth = 0,
                 onChange = { updatedRoot -> onDefinitionChange(definition.copy(rootGroup = updatedRoot)) },
-                onRemoveGroup = null
+                onRemoveGroup = null,
+                suggestionsProvider = suggestionsProvider,
+                autoFocusEmptyField = autoFocusEmptyField
             )
 
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
@@ -1383,12 +1259,24 @@ internal fun RuleGroupEditorCard(
     group: SmartRuleGroup,
     depth: Int,
     onChange: (SmartRuleGroup) -> Unit,
-    onRemoveGroup: (() -> Unit)?
+    onRemoveGroup: (() -> Unit)?,
+    suggestionsProvider: ((SmartField) -> List<String>)? = null,
+    autoFocusEmptyField: Boolean = false
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val bg = if (depth == 0) MaterialTheme.colors.surface else ext.tonalSurface
+
+    val firstEmptyConditionIdx = remember(group.conditions, autoFocusEmptyField) {
+        if (!autoFocusEmptyField) -1
+        else group.conditions.indexOfFirst { cond ->
+            cond.value.isBlank() &&
+                cond.field.kind in setOf(SmartFieldKind.TEXT, SmartFieldKind.NUMBER) &&
+                cond.operator !in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY) &&
+                cond.field != SmartField.RATING
+        }
+    }
 
     Surface(
         color = bg,
@@ -1423,8 +1311,13 @@ internal fun RuleGroupEditorCard(
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
             group.conditions.forEachIndexed { idx, cond ->
+                val suggestions = remember(cond.field, suggestionsProvider) {
+                    suggestionsProvider?.invoke(cond.field).orEmpty()
+                }
                 ConditionRowEditor(
                     condition = cond,
+                    suggestions = suggestions,
+                    autoFocusOnMount = autoFocusEmptyField && idx == firstEmptyConditionIdx,
                     onUpdate = { updated ->
                         val next = group.conditions.toMutableList()
                         next[idx] = updated
@@ -1452,7 +1345,9 @@ internal fun RuleGroupEditorCard(
                         val nextGroups = group.childGroups.toMutableList()
                         nextGroups.removeAt(gIdx)
                         onChange(group.copy(childGroups = nextGroups))
-                    }
+                    },
+                    suggestionsProvider = suggestionsProvider,
+                    autoFocusEmptyField = autoFocusEmptyField && firstEmptyConditionIdx < 0 && gIdx == 0
                 )
             }
 
@@ -1513,6 +1408,8 @@ internal fun RuleGroupEditorCard(
 @Composable
 internal fun ConditionRowEditor(
     condition: SmartCondition,
+    suggestions: List<String> = emptyList(),
+    autoFocusOnMount: Boolean = false,
     onUpdate: (SmartCondition) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1522,6 +1419,9 @@ internal fun ConditionRowEditor(
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     var fieldMenu by remember { mutableStateOf(false) }
     var opMenu by remember { mutableStateOf(false) }
+    val valueFocusRequester = remember { FocusRequester() }
+    var valueFocused by remember { mutableStateOf(false) }
+    var dismissedSuggestionForValue by remember { mutableStateOf<String?>(null) }
 
     val allowedOps = remember(condition.field) {
         when (condition.field.kind) {
@@ -1545,6 +1445,31 @@ internal fun ConditionRowEditor(
 
     val needsValue = condition.field.kind in setOf(SmartFieldKind.TEXT, SmartFieldKind.NUMBER) &&
         condition.operator !in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY)
+
+    LaunchedEffect(autoFocusOnMount, condition.id, needsValue) {
+        if (autoFocusOnMount && needsValue && condition.value.isBlank() && condition.field != SmartField.RATING) {
+            runCatching { valueFocusRequester.requestFocus() }
+        }
+    }
+
+    val filteredSuggestions = remember(condition.value, suggestions) {
+        if (suggestions.isEmpty()) emptyList()
+        else {
+            val q = condition.value.trim()
+            if (q.isBlank()) {
+                suggestions.take(12)
+            } else {
+                val nq = TextNormalizer.normalizeForSearch(q)
+                suggestions.filter { cand ->
+                    !cand.equals(q, ignoreCase = true) &&
+                        TextNormalizer.normalizeForSearch(cand).contains(nq)
+                }.take(12)
+            }
+        }
+    }
+    val showSuggestionsMenu = valueFocused &&
+        filteredSuggestions.isNotEmpty() &&
+        dismissedSuggestionForValue != condition.value
 
     SwipeableRowContainer(
         enabled = gesturePrefs.swipeTrackRowActions,
@@ -1675,17 +1600,47 @@ internal fun ConditionRowEditor(
                         else -> null
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        OutlinedTextField(
-                            value = condition.value,
-                            onValueChange = { onUpdate(condition.copy(value = it)) },
-                            label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
-                            placeholder = hintText?.let { { Text(it) } },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = kb),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("smart_condition_value_${condition.id}")
-                        )
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = condition.value,
+                                onValueChange = {
+                                    dismissedSuggestionForValue = null
+                                    onUpdate(condition.copy(value = it))
+                                },
+                                label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
+                                placeholder = hintText?.let { { Text(it) } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = kb),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(valueFocusRequester)
+                                    .onFocusChanged { fs ->
+                                        valueFocused = fs.isFocused
+                                        if (!fs.isFocused) dismissedSuggestionForValue = null
+                                    }
+                                    .testTag("smart_condition_value_${condition.id}")
+                            )
+                            DropdownMenu(
+                                expanded = showSuggestionsMenu,
+                                onDismissRequest = { dismissedSuggestionForValue = condition.value },
+                                properties = PopupProperties(focusable = false)
+                            ) {
+                                filteredSuggestions.forEach { suggestion ->
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            dismissedSuggestionForValue = suggestion
+                                            onUpdate(condition.copy(value = suggestion))
+                                        }
+                                    ) {
+                                        Text(
+                                            text = suggestion,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (condition.operator == SmartOperator.BETWEEN) {
                             OutlinedTextField(
                                 value = condition.secondValue,

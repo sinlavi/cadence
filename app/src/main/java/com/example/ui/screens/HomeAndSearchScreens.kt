@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -112,6 +113,7 @@ import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.SearchFabAction
+import com.example.core.model.SmartField
 import com.example.core.model.SmartViewCategory
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
@@ -132,6 +134,7 @@ import com.example.ui.components.CadenceSectionHeader
 import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.components.CadenceTopTabStrip
 import com.example.ui.components.ChromeBookmarkShortcutChip
+import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.CreatePlaylistDialog
@@ -144,6 +147,7 @@ import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SearchFilterEditableFab
+import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
@@ -1018,7 +1022,7 @@ fun HomeScreen(
                             )
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = hPad),
-                                horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md)
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                             ) {
                                 items(personalizedMixes, key = { "mix_${it.id}" }, contentType = { "home_mix" }) { mix ->
                                     GeneratedMixShelfCard(
@@ -1655,7 +1659,8 @@ private fun GeneratedMixShelfCard(
 ) {
     val ext = LocalCadenceTheme.current
     val haptic = LocalHapticFeedback.current
-    val cardWidth = if (LocalIsCompactWidth.current) 192.dp else 216.dp
+    val isCompact = LocalIsCompactWidth.current
+    val cardWidth = if (isCompact) 124.dp else 138.dp
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
@@ -1665,14 +1670,13 @@ private fun GeneratedMixShelfCard(
         elevation = 0.dp,
         modifier = Modifier
             .width(cardWidth)
-            .height(56.dp)
             .cadencePressScale(enabled = !(ext.isLiteSpeed || ext.config.reducedMotion))
             .testTag("generated_mix_${mix.id}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Row(
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .clip(RoundedCornerShape(CadenceRadius.sm))
                     .combinedClickable(
                         onClick = onOpenMix,
@@ -1681,14 +1685,15 @@ private fun GeneratedMixShelfCard(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             menuOpen = true
                         }
-                    ),
-                verticalAlignment = Alignment.CenterVertically
+                    )
             ) {
                 if (coverItems.isNotEmpty()) {
                     PlaylistCollageArtwork(
                         items = coverItems,
                         playlistName = mix.title,
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f),
                         cornerRadius = 0.dp
                     )
                 } else {
@@ -1698,36 +1703,47 @@ private fun GeneratedMixShelfCard(
                         contentDescription = mix.title,
                         cornerRadius = 0.dp,
                         placeholderKind = ArtworkKind.MIX,
-                        modifier = Modifier.size(56.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = mix.title,
-                        style = MaterialTheme.typography.subtitle2,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${mix.trackIds.size} tracks • ${mix.badge}",
-                        style = MaterialTheme.typography.caption.tabular(),
-                        color = ext.subtleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Mix actions",
-                        tint = ext.subtleText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = mix.title,
+                            style = MaterialTheme.typography.subtitle2,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${mix.trackIds.size} tracks • ${mix.badge}",
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onSaveMix,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .testTag("generated_mix_add_playlist_${mix.id}")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.PlaylistAdd,
+                            contentDescription = "Save mix as playlist",
+                            tint = MaterialTheme.colors.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
             DropdownMenu(
@@ -1977,7 +1993,9 @@ fun SearchScreen(
     onOpenFolder: (FolderSummary) -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
-    onOpenSmartSearch: () -> Unit = {},
+    onOpenSmartSearch: (SmartField) -> Unit = {},
+    onOpenBatchTagEditor: (List<Long>) -> Unit = {},
+    onAddTracksToPlaylist: (List<Long>) -> Unit = {},
     onCloseToHome: () -> Unit = {}
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -1998,12 +2016,49 @@ fun SearchScreen(
 
     var selectedScope by rememberSaveable { mutableIntStateOf(0) }
     val scopeLabels = listOf("All", "Songs", "Albums", "Artists", "Playlists", "Folders")
+    val defaultSmartField = when (selectedScope) {
+        2 -> SmartField.ALBUM
+        3 -> SmartField.ARTIST
+        5 -> SmartField.FOLDER_PATH
+        else -> SmartField.TITLE
+    }
+
+    var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionActive = selectedTrackIds.isNotEmpty() || selectedCollectionKeys.isNotEmpty()
+    val totalSelectedCount = selectedTrackIds.size + selectedCollectionKeys.size
+
+    BackHandler(enabled = isSelectionActive) {
+        selectedTrackIds = emptySet()
+        selectedCollectionKeys = emptySet()
+    }
 
     val matchedArtists = if (selectedScope == 0 || selectedScope == 3) matches.artists else emptyList()
     val matchedAlbums = if (selectedScope == 0 || selectedScope == 2) matches.albums else emptyList()
     val matchedPlaylists = if (selectedScope == 0 || selectedScope == 4) matches.playlists else emptyList()
     val matchedFolders = if (selectedScope == 0 || selectedScope == 5) matches.folders else emptyList()
     val matchedSongs = if (selectedScope == 0 || selectedScope == 1) results else emptyList()
+
+    suspend fun resolveSelectedSearchTracks(): List<TrackEntity> {
+        val list = mutableListOf<TrackEntity>()
+        if (selectedTrackIds.isNotEmpty()) {
+            val byId = allTracks.associateBy { it.id }
+            selectedTrackIds.mapNotNullTo(list) { byId[it] }
+        }
+        matchedArtists.filter { "art:${it.artist}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForArtist(it.artist, false))
+        }
+        matchedAlbums.filter { "alb:${it.album}::${it.albumArtist}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForAlbum(it.album, it.albumArtist))
+        }
+        matchedPlaylists.filter { "pl:${it.id}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.container.database.playlistDao().getPlaylistTracksOnce(it.id))
+        }
+        matchedFolders.filter { "fld:${it.folderPath}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForFolder(it.folderPath))
+        }
+        return list.distinctBy { it.id }
+    }
 
     val totalMatchCount = remember(
         query,
@@ -2016,18 +2071,110 @@ fun SearchScreen(
         if (query.isBlank()) null
         else matchedArtists.size + matchedAlbums.size + matchedPlaylists.size + matchedFolders.size + matchedSongs.size
     }
-    val showSearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
-    val searchBottomPad = if (showSearchFab) 96.dp else CadenceSpacing.xl
+
+    val selectableTrackIds = matchedSongs.map { it.id }
+    val selectableCollectionKeys = remember(matchedArtists, matchedAlbums, matchedPlaylists, matchedFolders) {
+        matchedArtists.map { "art:${it.artist}" } +
+            matchedAlbums.map { "alb:${it.album}::${it.albumArtist}" } +
+            matchedPlaylists.map { "pl:${it.id}" } +
+            matchedFolders.map { "fld:${it.folderPath}" }
+    }
+    val hasSelectableResults = query.isNotBlank() &&
+        (selectableTrackIds.isNotEmpty() || selectableCollectionKeys.isNotEmpty())
+    val showSearchSelectAllFab = hasSelectableResults || isSelectionActive
+    val allSearchSelected = (selectableTrackIds.isNotEmpty() || selectableCollectionKeys.isNotEmpty()) &&
+        selectableTrackIds.all { it in selectedTrackIds } &&
+        selectableCollectionKeys.all { it in selectedCollectionKeys }
+
+    // Clicking Select All / having active selection removes the normal FAB
+    val showSearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN && !isSelectionActive
+    val searchBottomPad = when {
+        showSearchFab && showSearchSelectAllFab -> 144.dp
+        showSearchFab -> 96.dp
+        showSearchSelectAllFab -> 80.dp
+        else -> CadenceSpacing.xl
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("search_screen")
     ) {
+        if (isSelectionActive) {
+            CollectionBatchActionBar(
+                selectedCount = totalSelectedCount,
+                onCancel = {
+                    selectedTrackIds = emptySet()
+                    selectedCollectionKeys = emptySet()
+                },
+                onSelectAll = {
+                    selectedTrackIds = selectableTrackIds.toSet()
+                    selectedCollectionKeys = selectableCollectionKeys.toSet()
+                },
+                onPlayNext = {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            viewModel.container.playerConnection.addPlayNext(tracks)
+                            viewModel.showMessage("Queued ${tracks.size} track(s) next.")
+                        }
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onAddToQueue = {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            viewModel.container.playerConnection.addToEnd(tracks)
+                            viewModel.showMessage("Added ${tracks.size} track(s) to queue.")
+                        }
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onAddToPlaylist = {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            onAddTracksToPlaylist(tracks.map { it.id })
+                        }
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onBatchTagEdit = {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            onOpenBatchTagEditor(tracks.map { it.id })
+                        }
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                onShare = {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            viewModel.shareTracks(tracks)
+                        }
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
+                },
+                showSelectAll = false
+            )
+        }
+
         CadenceStringTabStrip(
             tabs = scopeLabels,
             selectedIndex = selectedScope,
-            onSelectTab = { selectedScope = it },
+            onSelectTab = {
+                selectedScope = it
+                selectedTrackIds = emptySet()
+                selectedCollectionKeys = emptySet()
+            },
             tagPrefix = "search_tab_"
         )
 
@@ -2119,7 +2266,7 @@ fun SearchScreen(
                     title = "Instant Local Search",
                     subtitle = "Search titles, artists, albums, playlists, folders, and normalized Persian/Arabic/Latin text.",
                     actionLabel = "Smart Search",
-                    onAction = onOpenSmartSearch,
+                    onAction = { onOpenSmartSearch(defaultSmartField) },
                     icon = Icons.Default.Search
                 )
             }
@@ -2140,6 +2287,15 @@ fun SearchScreen(
                     playlistCoverMap = playlistCoverMap,
                     currentTrackId = playback.currentTrack?.id,
                     hPad = hPad,
+                    selectedTrackIds = selectedTrackIds,
+                    selectedCollectionKeys = selectedCollectionKeys,
+                    selectionActive = isSelectionActive,
+                    onToggleTrackSelect = { trackId ->
+                        selectedTrackIds = if (trackId in selectedTrackIds) selectedTrackIds - trackId else selectedTrackIds + trackId
+                    },
+                    onToggleCollectionSelect = { key ->
+                        selectedCollectionKeys = if (key in selectedCollectionKeys) selectedCollectionKeys - key else selectedCollectionKeys + key
+                    },
                     onCommitSearch = { viewModel.commitSearchToHistory(query) },
                     onClearSearch = { viewModel.updateSearchQuery("") },
                     onPlaySongs = { list, idx ->
@@ -2169,29 +2325,51 @@ fun SearchScreen(
                 )
             }
         }
-        if (showSearchFab) {
-            SearchFilterEditableFab(
-                action = settings.searchSmartFabAction,
-                hasQuery = query.isNotBlank(),
-                onOpenSmartSearch = onOpenSmartSearch,
-                onShuffleAction = {
-                    val pool = if (query.isNotBlank() && matchedSongs.isNotEmpty()) matchedSongs else allTracks
-                    viewModel.executePlayShuffleFabAction(
-                        action = PlayShuffleFabAction.SHUFFLE,
-                        tracks = pool,
-                        emptyMessage = "No tracks available to shuffle."
-                    )
-                },
-                onClearQuery = {
-                    if (query.isNotBlank()) viewModel.updateSearchQuery("") else onOpenSmartSearch()
-                },
-                onChangeDefaultAction = { act ->
-                    viewModel.updateSearchFabAction(act)
-                },
+        if (showSearchFab || showSearchSelectAllFab) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
-            )
+            ) {
+                if (showSearchSelectAllFab) {
+                    SelectAllMiniFab(
+                        allSelected = allSearchSelected,
+                        onToggleSelectAll = {
+                            if (allSearchSelected) {
+                                selectedTrackIds = emptySet()
+                                selectedCollectionKeys = emptySet()
+                            } else {
+                                selectedTrackIds = selectableTrackIds.toSet()
+                                selectedCollectionKeys = selectableCollectionKeys.toSet()
+                            }
+                        },
+                        testTag = "search_select_all_fab"
+                    )
+                }
+                if (showSearchFab) {
+                    SearchFilterEditableFab(
+                        action = settings.searchSmartFabAction,
+                        hasQuery = query.isNotBlank(),
+                        onOpenSmartSearch = { onOpenSmartSearch(defaultSmartField) },
+                        onShuffleAction = {
+                            val pool = if (query.isNotBlank() && matchedSongs.isNotEmpty()) matchedSongs else allTracks
+                            viewModel.executePlayShuffleFabAction(
+                                action = PlayShuffleFabAction.SHUFFLE,
+                                tracks = pool,
+                                emptyMessage = "No tracks available to shuffle."
+                            )
+                        },
+                        onClearQuery = {
+                            if (query.isNotBlank()) viewModel.updateSearchQuery("") else onOpenSmartSearch(defaultSmartField)
+                        },
+                        onChangeDefaultAction = { act ->
+                            viewModel.updateSearchFabAction(act)
+                        }
+                    )
+                }
+            }
         }
         }
     }
@@ -2208,6 +2386,11 @@ private fun LazyListScope.searchResultsItems(
     playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
     currentTrackId: Long?,
     hPad: Dp,
+    selectedTrackIds: Set<Long> = emptySet(),
+    selectedCollectionKeys: Set<String> = emptySet(),
+    selectionActive: Boolean = false,
+    onToggleTrackSelect: (Long) -> Unit = {},
+    onToggleCollectionSelect: (String) -> Unit = {},
     onCommitSearch: () -> Unit,
     onClearSearch: () -> Unit,
     onPlaySongs: (List<TrackEntity>, Int) -> Unit,
@@ -2227,13 +2410,21 @@ private fun LazyListScope.searchResultsItems(
             SearchSectionLabel("Artists (${matchedArtists.size})", hPad, onScrollToTop)
         }
         items(matchedArtists, key = { "sa_${it.artist}" }, contentType = { "collection" }) { a ->
+            val key = "art:${a.artist}"
+            val isSelected = key in selectedCollectionKeys
             ArtistRowItem(
                 artist = a,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
                 onClick = {
-                    onCommitSearch()
-                    onOpenArtist(a.artist)
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenArtist(a.artist)
+                    }
                 },
-                onLongClick = { onCollectionMore(CollectionSheetTarget.Artist(a, false)) },
+                onLongClick = { onToggleCollectionSelect(key) },
                 onMoreClick = { onCollectionMore(CollectionSheetTarget.Artist(a, false)) }
             )
         }
@@ -2244,6 +2435,8 @@ private fun LazyListScope.searchResultsItems(
             SearchSectionLabel("Albums (${matchedAlbums.size})", hPad, onScrollToTop)
         }
         items(matchedAlbums, key = { "sal_${it.album}_${it.albumArtist}" }, contentType = { "collection" }) { al ->
+            val key = "alb:${al.album}::${al.albumArtist}"
+            val isSelected = key in selectedCollectionKeys
             CollectionListRow(
                 title = cleanUiTag(al.album),
                 subtitle = "${cleanUiTag(al.albumArtist)} • ${al.trackCount} tracks",
@@ -2251,11 +2444,17 @@ private fun LazyListScope.searchResultsItems(
                 fallbackContentUri = al.fallbackContentUri,
                 placeholderKind = ArtworkKind.ALBUM,
                 leadingIcon = null,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
                 onClick = {
-                    onCommitSearch()
-                    onOpenAlbum(al)
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenAlbum(al)
+                    }
                 },
-                onLongClick = { onCollectionMore(CollectionSheetTarget.Album(al)) },
+                onLongClick = { onToggleCollectionSelect(key) },
                 onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(al)) }
             )
         }
@@ -2266,6 +2465,8 @@ private fun LazyListScope.searchResultsItems(
             SearchSectionLabel("Playlists (${matchedPlaylists.size})", hPad, onScrollToTop)
         }
         items(matchedPlaylists, key = { "spl_${it.id}" }, contentType = { "collection" }) { pl ->
+            val key = "pl:${pl.id}"
+            val isSelected = key in selectedCollectionKeys
             CollectionListRow(
                 title = pl.name,
                 subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
@@ -2277,11 +2478,17 @@ private fun LazyListScope.searchResultsItems(
                         cornerRadius = 8.dp
                     )
                 },
+                isSelected = isSelected,
+                selectionMode = selectionActive,
                 onClick = {
-                    onCommitSearch()
-                    onOpenPlaylist(pl.id)
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenPlaylist(pl.id)
+                    }
                 },
-                onLongClick = { onCollectionMore(CollectionSheetTarget.Playlist(pl)) },
+                onLongClick = { onToggleCollectionSelect(key) },
                 onMoreClick = { onCollectionMore(CollectionSheetTarget.Playlist(pl)) }
             )
         }
@@ -2292,15 +2499,23 @@ private fun LazyListScope.searchResultsItems(
             SearchSectionLabel("Folders (${matchedFolders.size})", hPad, onScrollToTop)
         }
         items(matchedFolders, key = { "sfld_${it.folderPath}" }, contentType = { "collection" }) { f ->
+            val key = "fld:${f.folderPath}"
+            val isSelected = key in selectedCollectionKeys
             CollectionListRow(
                 title = f.folderName,
                 subtitle = "${f.trackCount} tracks • ${f.folderPath}",
                 leadingIcon = AppIcons.Folder,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
                 onClick = {
-                    onCommitSearch()
-                    onOpenFolder(f)
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenFolder(f)
+                    }
                 },
-                onLongClick = { onCollectionMore(CollectionSheetTarget.Folder(f)) },
+                onLongClick = { onToggleCollectionSelect(key) },
                 onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(f)) }
             )
         }
@@ -2324,12 +2539,18 @@ private fun LazyListScope.searchResultsItems(
             currentTrackId = currentTrackId,
             hPad = hPad,
             keyPrefix = "sr",
+            selectedIds = selectedTrackIds,
+            forceSelectionMode = selectionActive,
             onHeaderAction = onCommitSearch,
             onScrollToTop = onScrollToTop,
             onPlaySongs = { list, idx ->
                 onCommitSearch()
                 onPlaySongs(list, idx)
             },
+            onTrackClickOverride = if (selectionActive) {
+                { tr, _ -> onToggleTrackSelect(tr.id) }
+            } else null,
+            onTrackLongClick = { tr -> onToggleTrackSelect(tr.id) },
             onToggleFavorite = onToggleFavorite,
             onSwipePlayNext = onSwipePlayNext,
             onSwipeAddToQueue = onSwipeAddToQueue,

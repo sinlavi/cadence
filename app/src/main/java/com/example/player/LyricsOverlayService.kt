@@ -1,8 +1,14 @@
 package com.example.player
 
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
@@ -30,6 +36,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.example.CadenceApplication
@@ -70,13 +77,10 @@ class LyricsOverlayService : Service() {
 
     private var rootContainer: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
-    private var unlockPillView: TextView? = null
-    private var unlockPillParams: WindowManager.LayoutParams? = null
 
     // Surface & header views
     private lateinit var cardBgDrawable: GradientDrawable
     private lateinit var playButtonDrawable: GradientDrawable
-    private lateinit var unlockPillBgDrawable: GradientDrawable
     private lateinit var trackMetaView: TextView
     private lateinit var lockButton: ImageButton
     private lateinit var expandButton: ImageButton
@@ -136,6 +140,16 @@ class LyricsOverlayService : Service() {
     private var cachedArtPalette: ArtworkPaletteColors? = null
     private var latestRenderSnap: OverlaySnapshot? = null
 
+    private var unlockNotificationPosted: Boolean? = null
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == ACTION_UNLOCK_OVERLAY) {
+                unlockOverlayFromNotification()
+            }
+        }
+    }
+
     private fun dp(value: Float): Int = TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics
     ).roundToInt()
@@ -149,6 +163,12 @@ class LyricsOverlayService : Service() {
             return
         }
         windowManager = getSystemService(WindowManager::class.java)
+        ContextCompat.registerReceiver(
+            this,
+            unlockReceiver,
+            IntentFilter(ACTION_UNLOCK_OVERLAY),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         container.playerConnection.connect()
         buildAndAttachOverlay()
         observeState()
@@ -159,7 +179,67 @@ class LyricsOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_UNLOCK_OVERLAY) {
+            unlockOverlayFromNotification()
+        }
         return START_STICKY
+    }
+
+    private fun unlockOverlayFromNotification() {
+        scope.launch {
+            container.settingsRepository.updateSettings {
+                it.copy(lyricsOverlayLocked = false)
+            }
+        }
+    }
+
+    private fun syncUnlockNotification(shouldPost: Boolean) {
+        if (unlockNotificationPosted == shouldPost) return
+        unlockNotificationPosted = shouldPost
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (!shouldPost) {
+            nm.cancel(UNLOCK_NOTIFICATION_ID)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(UNLOCK_CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                UNLOCK_CHANNEL_ID,
+                "Floating Lyrics Lock",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Notification control to unlock click-through floating lyrics"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+        val unlockIntent = Intent(ACTION_UNLOCK_OVERLAY).setPackage(packageName)
+        val unlockPendingIntent = PendingIntent.getBroadcast(
+            this,
+            UNLOCK_NOTIFICATION_ID,
+            unlockIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, UNLOCK_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_overlay_unlock)
+            .setContentTitle("Floating Lyrics Locked")
+            .setContentText("Tap to unlock overlay controls")
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(unlockPendingIntent)
+            .addAction(R.drawable.ic_overlay_unlock, "Unlock", unlockPendingIntent)
+            .build()
+        runCatching {
+            nm.notify(UNLOCK_NOTIFICATION_ID, notification)
+        }
+    }
+
+    companion object {
+        const val ACTION_UNLOCK_OVERLAY = "com.example.player.ACTION_UNLOCK_LYRICS_OVERLAY"
+        private const val UNLOCK_CHANNEL_ID = "cadence_lyrics_overlay_unlock"
+        private const val UNLOCK_NOTIFICATION_ID = 4109
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -254,7 +334,7 @@ class LyricsOverlayService : Service() {
             if (isClosing) return@headerIconButton
             isClosing = true
             rootContainer?.visibility = View.GONE
-            unlockPillView?.visibility = View.GONE
+            syncUnlockNotification(false)
             container.appScope.launch(kotlinx.coroutines.NonCancellable) {
                 runCatching {
                     container.settingsRepository.updateSettings {
@@ -493,49 +573,6 @@ class LyricsOverlayService : Service() {
             stopSelf()
             return
         }
-
-        // Separate corner pill for 1-tap Unlock when in Lock (click-through) mode
-        unlockPillParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = dp(16f)
-            y = dp(48f)
-        }
-        unlockPillBgDrawable = GradientDrawable().apply {
-            cornerRadius = dp(18f).toFloat()
-            setColor(Color.argb(230, 33, 150, 243))
-        }
-        val unlockDrawable = ContextCompat.getDrawable(this, R.drawable.ic_overlay_unlock)?.mutate()?.apply {
-            val sz = dp(15f)
-            setBounds(0, 0, sz, sz)
-        }
-        unlockPillView = TextView(this).apply {
-            text = "Unlock"
-            contentDescription = "Unlock floating lyrics touch"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER_VERTICAL
-            compoundDrawablePadding = dp(5f)
-            setCompoundDrawablesRelative(unlockDrawable, null, null, null)
-            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
-            background = unlockPillBgDrawable
-            visibility = View.GONE
-            elevation = dp(4f).toFloat()
-            setOnClickListener {
-                scope.launch {
-                    container.settingsRepository.updateSettings { it.copy(lyricsOverlayLocked = false) }
-                }
-            }
-        }
-        runCatching {
-            windowManager.addView(unlockPillView, unlockPillParams)
-        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -640,7 +677,7 @@ class LyricsOverlayService : Service() {
         if (!settings.lyricsOverlayEnabled || !Settings.canDrawOverlays(this)) {
             isClosing = true
             root.visibility = View.GONE
-            unlockPillView?.visibility = View.GONE
+            syncUnlockNotification(false)
             stopSelf()
             return
         }
@@ -652,11 +689,11 @@ class LyricsOverlayService : Service() {
             lastAppliedShouldShow = shouldShow
             root.visibility = if (shouldShow) View.VISIBLE else View.GONE
         }
-        val showUnlock = shouldShow && settings.lyricsOverlayLocked
-        if (lastAppliedLocked != showUnlock) {
-            lastAppliedLocked = showUnlock
-            unlockPillView?.visibility = if (showUnlock) View.VISIBLE else View.GONE
+        val locked = settings.lyricsOverlayLocked
+        if (lastAppliedLocked != locked) {
+            lastAppliedLocked = locked
         }
+        syncUnlockNotification(locked && settings.lyricsOverlayEnabled)
 
         // Update click-through touch flags only on lock change
         val desiredFlags = if (settings.lyricsOverlayLocked) {
@@ -759,10 +796,6 @@ class LyricsOverlayService : Service() {
 
             playButtonDrawable.setColor(resolvedPrimaryArgb)
             playPauseButton.setColorFilter(onPrimaryArgb)
-
-            unlockPillBgDrawable.setColor(ColorUtils.setAlphaComponent(resolvedPrimaryArgb, 235))
-            unlockPillView?.setTextColor(onPrimaryArgb)
-            unlockPillView?.compoundDrawablesRelative?.firstOrNull()?.setTint(onPrimaryArgb)
 
             seekBar.progressTintList = ColorStateList.valueOf(resolvedPrimaryArgb)
             seekBar.thumbTintList = ColorStateList.valueOf(resolvedPrimaryArgb)
@@ -945,14 +978,12 @@ class LyricsOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        syncUnlockNotification(false)
+        runCatching { unregisterReceiver(unlockReceiver) }
         runCatching {
             rootContainer?.let { windowManager.removeView(it) }
         }
-        runCatching {
-            unlockPillView?.let { windowManager.removeView(it) }
-        }
         rootContainer = null
-        unlockPillView = null
         scope.cancel()
         super.onDestroy()
     }

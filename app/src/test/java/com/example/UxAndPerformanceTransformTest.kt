@@ -194,18 +194,18 @@ class UxAndPerformanceTransformTest {
 
         // Step 1: Welcome — no "BATTERY STEP" button on the top setup bar
         composeRule.onNodeWithTag("first_time_setup_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 1 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_skip_button").assertDoesNotExist()
 
         // Advance through Step 1 -> Step 2 -> Step 3 (Battery Optimization)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 2 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_primary_button").performClick()
         assertFalse(finished)
         composeRule.onNodeWithTag("setup_battery_step_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 3 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("REQUIRED").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_primary_button")
             .assertIsDisplayed()
@@ -230,8 +230,8 @@ class UxAndPerformanceTransformTest {
             .assertIsEnabled()
             .performClick()
 
-        // Step 4: Layout & Appearance — Layout Settings must be at the top
-        composeRule.onNodeWithText("Step 4 of 5", substring = true).assertIsDisplayed()
+        // Step 4: Navigation & Home Layout
+        composeRule.onNodeWithText("Step 4 of 7", substring = true).assertIsDisplayed()
         val navSelectorBounds = composeRule.onNodeWithTag("setup_nav_layout_visual_selector")
             .performScrollTo()
             .assertIsDisplayed()
@@ -244,9 +244,13 @@ class UxAndPerformanceTransformTest {
         )
         assertFalse(finished)
 
-        // Advance to Step 5 and verify standard visual button height constants
+        // Advance through Theme & Colors (Step 5), Display & Performance (Step 6), to Playback & Defaults (Step 7)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 5 of 5", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 5 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        composeRule.onNodeWithText("Step 6 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        composeRule.onNodeWithText("Step 7 of 7", substring = true).assertIsDisplayed()
         assertEquals(38.dp, com.example.ui.components.CadenceButtonDefaults.MinVisualHeight)
     }
 
@@ -379,7 +383,7 @@ class UxAndPerformanceTransformTest {
             .performClick()
 
         composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_picker_custom_filter_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_custom_filter_tab").assertIsDisplayed()
         composeRule.onNodeWithTag("library_picker_tab_1").assertIsDisplayed()
         composeRule.onNodeWithTag("library_picker_confirm_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -628,7 +632,7 @@ class UxAndPerformanceTransformTest {
             .performClick()
 
         composeRule.onNodeWithTag("library_picker_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("library_picker_custom_filter_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_custom_filter_tab").assertIsDisplayed()
         composeRule.onNodeWithTag("library_picker_confirm_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("lyric_fetcher_tab").assertIsDisplayed()

@@ -70,8 +70,10 @@ data class AppSettingsSnapshot(
     val composersGridMode: Boolean = false,
     val playlistsGridMode: Boolean = false,
     val playlistsSortOption: CollectionSortOption = CollectionSortOption.NAME_ASC,
+    val playlistsSortDirection: SortDirection? = null,
     val artistDetailAlbumsAsList: Boolean = true,
     val artistDetailTrackSortMode: Int = 0,
+    val artistDetailTrackSortDirection: SortDirection? = null,
     val swipeMiniPlayerToOpenNowPlaying: Boolean = true,
     val miniPlayerSwipeHorizontalToSkip: Boolean = true,
     val swipeNowPlayingToClose: Boolean = true,
@@ -192,6 +194,7 @@ data class AppSettingsSnapshot(
     val minTrackSizeKb: Int = 32,
     val gridColumnCount: Int = 0,
     val collectionSortModes: Map<String, CollectionSortOption> = emptyMap(),
+    val collectionSortDirections: Map<String, SortDirection> = emptyMap(),
     val lastVisitedPageKey: String = "",
     val lastVisitedPageLabel: String = "",
     val artistArtworkStyle: ArtistArtworkStyle = ArtistArtworkStyle.TOP_ALBUM,
@@ -247,6 +250,23 @@ data class AppSettingsSnapshot(
         PlayShuffleFabPage.PLAYLIST -> playlistPlayFabAction
         PlayShuffleFabPage.MIXES -> mixesPlayFabAction
     }
+
+    fun effectiveCollectionSort(
+        screenKey: String,
+        defaultOption: CollectionSortOption = CollectionSortOption.NAME_ASC
+    ): Pair<CollectionSortOption, SortDirection> {
+        val raw = collectionSortModes[screenKey] ?: defaultOption
+        val dir = collectionSortDirections[screenKey] ?: raw.defaultDirection()
+        return raw.canonical() to dir
+    }
+
+    fun effectivePlaylistsSort(): Pair<CollectionSortOption, SortDirection> {
+        val dir = playlistsSortDirection ?: playlistsSortOption.defaultDirection()
+        return playlistsSortOption.canonical() to dir
+    }
+
+    fun effectiveArtistTrackSortDirection(): SortDirection =
+        artistDetailTrackSortDirection ?: if (artistDetailTrackSortMode == 2) SortDirection.DESC else SortDirection.ASC
 
     fun withPlayShuffleFabAction(page: PlayShuffleFabPage, action: PlayShuffleFabAction): AppSettingsSnapshot = when (page) {
         PlayShuffleFabPage.HOME -> copy(homePlayFabAction = action)

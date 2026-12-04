@@ -94,7 +94,9 @@ import com.example.core.model.LibraryTabKey
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.SearchFabAction
+import com.example.core.model.SmartField
 import com.example.core.model.SmartViewCategory
+import com.example.core.model.SortDirection
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.ArtistSummary
@@ -148,6 +150,36 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+private fun LibraryTabKey.toSmartField(): SmartField = when (this) {
+    LibraryTabKey.SONGS -> SmartField.TITLE
+    LibraryTabKey.ALBUMS -> SmartField.ALBUM
+    LibraryTabKey.ARTISTS -> SmartField.ARTIST
+    LibraryTabKey.ALBUM_ARTISTS -> SmartField.ALBUM_ARTIST
+    LibraryTabKey.COMPOSERS -> SmartField.COMPOSER
+    LibraryTabKey.FOLDERS -> SmartField.FOLDER_PATH
+    LibraryTabKey.GENRES -> SmartField.GENRE
+    LibraryTabKey.YEARS -> SmartField.YEAR
+    LibraryTabKey.PLAYLISTS, LibraryTabKey.COLLECTIONS -> SmartField.TITLE
+}
+
+internal fun smartViewHeroIcon(category: SmartViewCategory): ImageVector = when (category) {
+    SmartViewCategory.RECENTLY_ADDED -> AppIcons.LibraryAddCheck
+    SmartViewCategory.RECENTLY_PLAYED -> AppIcons.History
+    SmartViewCategory.MOST_PLAYED -> AppIcons.TrendingUp
+    SmartViewCategory.LEAST_PLAYED,
+    SmartViewCategory.FREQUENTLY_SKIPPED -> AppIcons.FilterList
+    SmartViewCategory.FAVORITES -> AppIcons.MusicNote
+    SmartViewCategory.UNRATED -> AppIcons.Label
+    SmartViewCategory.MISSING_ARTWORK -> AppIcons.Image
+    SmartViewCategory.MISSING_LYRICS -> AppIcons.Lyrics
+    SmartViewCategory.MISSING_METADATA -> AppIcons.AutoFixHigh
+    SmartViewCategory.DUPLICATES -> AppIcons.ContentCopy
+    SmartViewCategory.LONGEST,
+    SmartViewCategory.SHORTEST -> AppIcons.Timer
+    SmartViewCategory.HI_RES_LOSSLESS -> AppIcons.HighQuality
+    SmartViewCategory.SUSPICIOUS_DURATION -> AppIcons.Build
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
@@ -169,7 +201,7 @@ fun LibraryScreen(
     onCollectionMore: (CollectionSheetTarget) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
-    onOpenSmartSearch: () -> Unit = {},
+    onOpenSmartSearch: (SmartField) -> Unit = {},
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
     onOpenScanSettings: () -> Unit = {}
 ) {
@@ -315,13 +347,13 @@ fun LibraryScreen(
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val normFilter = remember(filterQuery) { TextNormalizer.normalizeForSearch(filterQuery.trim()) }
-    val albumsSort = settings.collectionSortModes["lib_ALBUMS"] ?: CollectionSortOption.NAME_ASC
-    val artistsSort = settings.collectionSortModes["lib_ARTISTS"] ?: CollectionSortOption.NAME_ASC
-    val albumArtistsSort = settings.collectionSortModes["lib_ALBUM_ARTISTS"] ?: CollectionSortOption.NAME_ASC
-    val composersSort = settings.collectionSortModes["lib_COMPOSERS"] ?: CollectionSortOption.NAME_ASC
-    val foldersSort = settings.collectionSortModes["lib_FOLDERS"] ?: CollectionSortOption.NAME_ASC
-    val genresSort = settings.collectionSortModes["lib_GENRES"] ?: CollectionSortOption.NAME_ASC
-    val yearsSort = settings.collectionSortModes["lib_YEARS"] ?: CollectionSortOption.YEAR_DESC
+    val (albumsSort, albumsSortDir) = settings.effectiveCollectionSort("lib_ALBUMS", CollectionSortOption.NAME_ASC)
+    val (artistsSort, artistsSortDir) = settings.effectiveCollectionSort("lib_ARTISTS", CollectionSortOption.NAME_ASC)
+    val (albumArtistsSort, albumArtistsSortDir) = settings.effectiveCollectionSort("lib_ALBUM_ARTISTS", CollectionSortOption.NAME_ASC)
+    val (composersSort, composersSortDir) = settings.effectiveCollectionSort("lib_COMPOSERS", CollectionSortOption.NAME_ASC)
+    val (foldersSort, foldersSortDir) = settings.effectiveCollectionSort("lib_FOLDERS", CollectionSortOption.NAME_ASC)
+    val (genresSort, genresSortDir) = settings.effectiveCollectionSort("lib_GENRES", CollectionSortOption.NAME_ASC)
+    val (yearsSort, yearsSortDir) = settings.effectiveCollectionSort("lib_YEARS", CollectionSortOption.YEAR_DESC)
 
     val filteredSongs = remember(songs, normFilter) {
         if (normFilter.isBlank()) {
@@ -335,61 +367,61 @@ fun LibraryScreen(
             }
         }
     }
-    val filteredAlbums = remember(albums, normFilter, albumsSort) {
+    val filteredAlbums = remember(albums, normFilter, albumsSort, albumsSortDir) {
         val base = if (normFilter.isBlank()) {
             albums
         } else {
             albums.filter { TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}").contains(normFilter) }
         }
-        when (albumsSort) {
-            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<AlbumSummary> { it.year }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+        val cmp: Comparator<AlbumSummary> = when (albumsSort.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC -> compareBy<AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            CollectionSortOption.DURATION_DESC -> compareBy<AlbumSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            CollectionSortOption.YEAR_DESC -> compareBy<AlbumSummary> { it.year }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }
         }
+        if (albumsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredArtists = remember(artists, normFilter, artistsSort) {
+    val filteredArtists = remember(artists, normFilter, artistsSort, artistsSortDir) {
         val base = if (normFilter.isBlank()) artists else artists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
-        sortArtists(base, artistsSort)
+        sortArtists(base, artistsSort, artistsSortDir)
     }
-    val filteredAlbumArtists = remember(albumArtists, normFilter, albumArtistsSort) {
+    val filteredAlbumArtists = remember(albumArtists, normFilter, albumArtistsSort, albumArtistsSortDir) {
         val base = if (normFilter.isBlank()) albumArtists else albumArtists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
-        sortArtists(base, albumArtistsSort)
+        sortArtists(base, albumArtistsSort, albumArtistsSortDir)
     }
-    val filteredGenres = remember(genres, normFilter, genresSort) {
+    val filteredGenres = remember(genres, normFilter, genresSort, genresSortDir) {
         val base = if (normFilter.isBlank()) genres else genres.filter { TextNormalizer.normalizeForSearch(it.genre).contains(normFilter) }
-        when (genresSort) {
-            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
-            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.genre })
-            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<GenreSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
-            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<GenreSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre })
+        val cmp: Comparator<GenreSummary> = when (genresSort.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC -> compareBy<GenreSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
+            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> compareBy<GenreSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
         }
+        if (genresSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredComposers = remember(composers, normFilter, composersSort) {
+    val filteredComposers = remember(composers, normFilter, composersSort, composersSortDir) {
         val base = if (normFilter.isBlank()) composers else composers.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
-        sortArtists(base, composersSort)
+        sortArtists(base, composersSort, composersSortDir)
     }
-    val filteredYears = remember(years, normFilter, yearsSort) {
+    val filteredYears = remember(years, normFilter, yearsSort, yearsSortDir) {
         val base = if (normFilter.isBlank()) years else years.filter { it.year.toString().contains(normFilter) }
-        when (yearsSort) {
-            CollectionSortOption.NAME_ASC -> base.sortedBy { it.year }
-            CollectionSortOption.NAME_DESC, CollectionSortOption.YEAR_DESC -> base.sortedByDescending { it.year }
-            CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC -> base.sortedWith(compareByDescending<YearSummary> { it.trackCount }.thenByDescending { it.year })
+        val cmp: Comparator<YearSummary> = when (yearsSort.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC -> compareBy<YearSummary> { it.trackCount }.thenBy { it.year }
+            else -> compareBy { it.year }
         }
+        if (yearsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredFolders = remember(folders, normFilter, foldersSort) {
+    val filteredFolders = remember(folders, normFilter, foldersSort, foldersSortDir) {
         val base = if (normFilter.isBlank()) {
             folders
         } else {
             folders.filter { TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}").contains(normFilter) }
         }
-        when (foldersSort) {
-            CollectionSortOption.NAME_ASC -> base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
-            CollectionSortOption.NAME_DESC -> base.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.folderName })
-            CollectionSortOption.TRACK_COUNT_DESC -> base.sortedWith(compareByDescending<FolderSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
-            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> base.sortedWith(compareByDescending<FolderSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName })
+        val cmp: Comparator<FolderSummary> = when (foldersSort.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC -> compareBy<FolderSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName }
+            CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> compareBy<FolderSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.folderName }
         }
+        if (foldersSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
     val filteredSmartViews = remember(normFilter) {
         if (normFilter.isBlank()) {
@@ -611,10 +643,12 @@ fun LibraryScreen(
         )
 
         val gesturePrefs = LocalGesturePrefs.current
+        var playlistsTabFabVisible by remember { mutableStateOf(false) }
+        var playlistsSelectionActive by remember { mutableStateOf(false) }
         val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN &&
             selectedTrackIds.isEmpty() &&
-            selectedCollectionKeys.isEmpty()
-        var playlistsTabFabVisible by remember { mutableStateOf(false) }
+            selectedCollectionKeys.isEmpty() &&
+            !(selectedTab == LibraryTabKey.PLAYLISTS && playlistsSelectionActive)
 
         val activeSelectableTrackIds = when {
             selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
@@ -903,9 +937,11 @@ fun LibraryScreen(
                             )
                             CollectionSortButton(
                                 selected = albumsSort,
-                                options = CollectionSortOption.entries,
+                                direction = albumsSortDir,
+                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC),
                                 contentDescription = "Sort Albums",
-                                onSelect = { viewModel.updateCollectionSort("lib_ALBUMS", it) }
+                                onSelectOption = { viewModel.updateCollectionSort("lib_ALBUMS", it) },
+                                onSelectDirection = { viewModel.updateCollectionSortDirection("lib_ALBUMS", it) }
                             )
                             IconButton(
                                 onClick = { viewModel.updateSettings { it.copy(albumsGridMode = !it.albumsGridMode) } },
@@ -1057,7 +1093,9 @@ fun LibraryScreen(
                     gridMode = artistsGridMode,
                     gridColumnCount = settings.gridColumnCount,
                     sortOption = artistsSort,
+                    sortDirection = artistsSortDir,
                     onSelectSort = { viewModel.updateCollectionSort("lib_ARTISTS", it) },
+                    onSelectSortDirection = { viewModel.updateCollectionSortDirection("lib_ARTISTS", it) },
                     onToggleGridMode = { viewModel.updateSettings { it.copy(artistsGridMode = !it.artistsGridMode) } },
                     selectedKeys = selectedCollectionKeys,
                     onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
@@ -1073,6 +1111,7 @@ fun LibraryScreen(
                     externalQuery = filterQuery,
                     hasOverlaySearchFab = showLibrarySearchFab,
                     onPlayFabVisibleChange = { playlistsTabFabVisible = it },
+                    onSelectionActiveChange = { playlistsSelectionActive = it },
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenSmartPlaylist = onOpenSmartPlaylist,
                     onPlaylistMore = onPlaylistMore,
@@ -1107,9 +1146,11 @@ fun LibraryScreen(
                             )
                             CollectionSortButton(
                                 selected = foldersSort,
-                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
+                                direction = foldersSortDir,
+                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
                                 contentDescription = "Sort Folders",
-                                onSelect = { viewModel.updateCollectionSort("lib_FOLDERS", it) }
+                                onSelectOption = { viewModel.updateCollectionSort("lib_FOLDERS", it) },
+                                onSelectDirection = { viewModel.updateCollectionSortDirection("lib_FOLDERS", it) }
                             )
                             OutlinedButton(
                                 onClick = {
@@ -1192,7 +1233,9 @@ fun LibraryScreen(
                     gridMode = albumArtistsGridMode,
                     gridColumnCount = settings.gridColumnCount,
                     sortOption = albumArtistsSort,
+                    sortDirection = albumArtistsSortDir,
                     onSelectSort = { viewModel.updateCollectionSort("lib_ALBUM_ARTISTS", it) },
+                    onSelectSortDirection = { viewModel.updateCollectionSortDirection("lib_ALBUM_ARTISTS", it) },
                     onToggleGridMode = { viewModel.updateSettings { it.copy(albumArtistsGridMode = !it.albumArtistsGridMode) } },
                     selectedKeys = selectedCollectionKeys,
                     onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
@@ -1230,9 +1273,11 @@ fun LibraryScreen(
                             )
                             CollectionSortButton(
                                 selected = genresSort,
-                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
+                                direction = genresSortDir,
+                                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC),
                                 contentDescription = "Sort Genres",
-                                onSelect = { viewModel.updateCollectionSort("lib_GENRES", it) }
+                                onSelectOption = { viewModel.updateCollectionSort("lib_GENRES", it) },
+                                onSelectDirection = { viewModel.updateCollectionSortDirection("lib_GENRES", it) }
                             )
                         }
                         Divider(color = ext.dividerColor)
@@ -1304,7 +1349,9 @@ fun LibraryScreen(
                     gridMode = composersGridMode,
                     gridColumnCount = settings.gridColumnCount,
                     sortOption = composersSort,
+                    sortDirection = composersSortDir,
                     onSelectSort = { viewModel.updateCollectionSort("lib_COMPOSERS", it) },
+                    onSelectSortDirection = { viewModel.updateCollectionSortDirection("lib_COMPOSERS", it) },
                     onToggleGridMode = { viewModel.updateSettings { it.copy(composersGridMode = !it.composersGridMode) } },
                     selectedKeys = selectedCollectionKeys,
                     onToggleSelect = { k -> selectedCollectionKeys = if (k in selectedCollectionKeys) selectedCollectionKeys - k else selectedCollectionKeys + k },
@@ -1342,9 +1389,11 @@ fun LibraryScreen(
                             )
                             CollectionSortButton(
                                 selected = yearsSort,
-                                options = listOf(CollectionSortOption.YEAR_DESC, CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC),
+                                direction = yearsSortDir,
+                                options = listOf(CollectionSortOption.YEAR_DESC, CollectionSortOption.TRACK_COUNT_DESC),
                                 contentDescription = "Sort Years",
-                                onSelect = { viewModel.updateCollectionSort("lib_YEARS", it) }
+                                onSelectOption = { viewModel.updateCollectionSort("lib_YEARS", it) },
+                                onSelectDirection = { viewModel.updateCollectionSortDirection("lib_YEARS", it) }
                             )
                         }
                         Divider(color = ext.dividerColor)
@@ -1421,7 +1470,7 @@ fun LibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
-                                    onClick = onOpenSmartSearch,
+                                    onClick = { onOpenSmartSearch(selectedTab.toSmartField()) },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -1448,23 +1497,7 @@ fun LibraryScreen(
                             ) {
                                 items(filteredSmartViews, key = { it.name }, contentType = { "smart_view_row" }) { cat ->
                                     val haptic = LocalHapticFeedback.current
-                                    val icon = when (cat) {
-                                        SmartViewCategory.RECENTLY_ADDED -> AppIcons.LibraryAddCheck
-                                        SmartViewCategory.RECENTLY_PLAYED -> AppIcons.History
-                                        SmartViewCategory.MOST_PLAYED -> AppIcons.TrendingUp
-                                        SmartViewCategory.LEAST_PLAYED,
-                                        SmartViewCategory.FREQUENTLY_SKIPPED -> AppIcons.FilterList
-                                        SmartViewCategory.FAVORITES -> AppIcons.MusicNote
-                                        SmartViewCategory.UNRATED -> AppIcons.Label
-                                        SmartViewCategory.MISSING_ARTWORK -> AppIcons.Image
-                                        SmartViewCategory.MISSING_LYRICS -> AppIcons.Lyrics
-                                        SmartViewCategory.MISSING_METADATA -> AppIcons.AutoFixHigh
-                                        SmartViewCategory.DUPLICATES -> AppIcons.ContentCopy
-                                        SmartViewCategory.LONGEST,
-                                        SmartViewCategory.SHORTEST -> AppIcons.Timer
-                                        SmartViewCategory.HI_RES_LOSSLESS -> AppIcons.HighQuality
-                                        SmartViewCategory.SUSPICIOUS_DURATION -> AppIcons.Build
-                                    }
+                                    val icon = smartViewHeroIcon(cat)
                                     val catTracks = smartViewResultsMap[cat].orEmpty()
                                     val countMeta = "${catTracks.size} tracks"
                                     var smartMenuOpen by remember(cat.name) { mutableStateOf(false) }
@@ -1476,7 +1509,6 @@ fun LibraryScreen(
                                             trailingMeta = countMeta,
                                             leadingIcon = icon,
                                             onClick = {
-                                                activeSmartView = cat
                                                 filterQuery = ""
                                                 onOpenSmartView(cat)
                                             },
@@ -1496,7 +1528,6 @@ fun LibraryScreen(
                                         ) {
                                             DropdownMenuItem(onClick = {
                                                 smartMenuOpen = false
-                                                activeSmartView = cat
                                                 filterQuery = ""
                                                 onOpenSmartView(cat)
                                             }) {
@@ -1678,10 +1709,11 @@ fun LibraryScreen(
                     )
                 }
                 if (showLibrarySearchFab) {
+                    val scopeField = selectedTab.toSmartField()
                     SearchFilterEditableFab(
                         action = settings.searchSmartFabAction,
                         hasQuery = filterQuery.isNotBlank(),
-                        onOpenSmartSearch = onOpenSmartSearch,
+                        onOpenSmartSearch = { onOpenSmartSearch(scopeField) },
                         onShuffleAction = {
                             val pool = when {
                                 selectedTab == LibraryTabKey.SONGS -> filteredSongs
@@ -1701,7 +1733,7 @@ fun LibraryScreen(
                             )
                         },
                         onClearQuery = {
-                            if (filterQuery.isNotBlank()) filterQuery = "" else onOpenSmartSearch()
+                            if (filterQuery.isNotBlank()) filterQuery = "" else onOpenSmartSearch(scopeField)
                         },
                         onChangeDefaultAction = { act ->
                             viewModel.updateSearchFabAction(act)
@@ -1714,21 +1746,36 @@ fun LibraryScreen(
     }
 }
 
-private fun sortArtists(items: List<ArtistSummary>, option: CollectionSortOption): List<ArtistSummary> =
-    when (option) {
-        CollectionSortOption.NAME_ASC -> items.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-        CollectionSortOption.NAME_DESC -> items.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.artist })
+private fun sortArtists(
+    items: List<ArtistSummary>,
+    option: CollectionSortOption,
+    direction: SortDirection
+): List<ArtistSummary> {
+    val comparator: Comparator<ArtistSummary> = when (option.canonical()) {
         CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC ->
-            items.sortedWith(compareByDescending<ArtistSummary> { it.trackCount }.thenByDescending { it.albumCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+            compareBy<ArtistSummary> { it.trackCount }.thenBy { it.albumCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
+        else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }
     }
+    return if (direction == SortDirection.DESC) {
+        items.sortedWith(comparator.reversed())
+    } else {
+        items.sortedWith(comparator)
+    }
+}
 
 @Composable
-private fun CollectionSortButton(
+internal fun CollectionSortButton(
     selected: CollectionSortOption,
+    direction: SortDirection,
     options: List<CollectionSortOption>,
     contentDescription: String,
-    onSelect: (CollectionSortOption) -> Unit
+    labelOverride: (CollectionSortOption) -> String = { it.criterionLabel },
+    onSelectOption: (CollectionSortOption) -> Unit,
+    onSelectDirection: (SortDirection) -> Unit
 ) {
+    val ext = LocalCadenceTheme.current
+    val canonicalOptions = remember(options) { options.map { it.canonical() }.distinct() }
+    val selectedCanon = selected.canonical()
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(
@@ -1738,17 +1785,68 @@ private fun CollectionSortButton(
             Icon(AppIcons.Sort, contentDescription = contentDescription)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { opt ->
+            canonicalOptions.forEach { opt ->
                 DropdownMenuItem(onClick = {
                     expanded = false
-                    onSelect(opt)
+                    onSelectOption(opt)
                 }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (selected == opt) {
+                        if (selectedCanon == opt) {
                             Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                         }
-                        Text(opt.label)
+                        Text(
+                            text = labelOverride(opt),
+                            fontWeight = if (selectedCanon == opt) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selectedCanon == opt) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                        )
+                    }
+                }
+            }
+            Divider(color = ext.dividerColor)
+            DropdownMenuItem(onClick = {
+                expanded = false
+                onSelectDirection(SortDirection.ASC)
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = AppIcons.ArrowUpward,
+                        contentDescription = null,
+                        tint = if (direction == SortDirection.ASC) MaterialTheme.colors.primary else ext.subtleText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Ascending",
+                        fontWeight = if (direction == SortDirection.ASC) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (direction == SortDirection.ASC) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                    )
+                    if (direction == SortDirection.ASC) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            DropdownMenuItem(onClick = {
+                expanded = false
+                onSelectDirection(SortDirection.DESC)
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = AppIcons.ArrowDownward,
+                        contentDescription = null,
+                        tint = if (direction == SortDirection.DESC) MaterialTheme.colors.primary else ext.subtleText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Descending",
+                        fontWeight = if (direction == SortDirection.DESC) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (direction == SortDirection.DESC) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                    )
+                    if (direction == SortDirection.DESC) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -1764,7 +1862,9 @@ private fun ArtistListPane(
     gridMode: Boolean,
     gridColumnCount: Int = 0,
     sortOption: CollectionSortOption = CollectionSortOption.NAME_ASC,
+    sortDirection: SortDirection = SortDirection.ASC,
     onSelectSort: (CollectionSortOption) -> Unit = {},
+    onSelectSortDirection: (SortDirection) -> Unit = {},
     onToggleGridMode: () -> Unit,
     selectedKeys: Set<String>,
     onToggleSelect: (String) -> Unit,
@@ -1811,9 +1911,11 @@ private fun ArtistListPane(
             )
             CollectionSortButton(
                 selected = sortOption,
-                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.NAME_DESC, CollectionSortOption.TRACK_COUNT_DESC),
+                direction = sortDirection,
+                options = listOf(CollectionSortOption.NAME_ASC, CollectionSortOption.TRACK_COUNT_DESC),
                 contentDescription = "Sort Artists",
-                onSelect = onSelectSort
+                onSelectOption = onSelectSort,
+                onSelectDirection = onSelectSortDirection
             )
             IconButton(
                 onClick = onToggleGridMode,
@@ -1973,7 +2075,8 @@ fun TrackCollectionDetailScreen(
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
     heroBadgeText: String? = null,
     descriptionText: String? = null,
-    heroIcon: ImageVector? = null
+    heroIcon: ImageVector? = null,
+    useIconHeroCover: Boolean = false
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
@@ -1985,11 +2088,12 @@ fun TrackCollectionDetailScreen(
     var reorderMode by remember { mutableStateOf(false) }
     var showFilterBar by remember { mutableStateOf(false) }
     var filterQuery by rememberSaveable(title) { mutableStateOf("") }
-    // 0=Default/Custom Order, 1=Title A-Z, 2=Artist A-Z, 3=Most Played, 4=Duration Desc, 5=Recently Added
+    // 0=Default/Custom Order, 1=Title, 2=Artist, 3=Most Played, 4=Duration, 5=Recently Added
     var trackSortIdx by rememberSaveable(title) { mutableStateOf(0) }
+    var trackSortAsc by rememberSaveable(title) { mutableStateOf(true) }
     var localGridMode by rememberSaveable(title) { mutableStateOf(false) }
     val detailGridMode = if (viewModel != null) vmSettings.songsGridMode else localGridMode
-    val supportsReorder = onReorderTracks != null && tracks.size > 1 && filterQuery.isBlank() && trackSortIdx == 0 && !detailGridMode
+    val supportsReorder = onReorderTracks != null && tracks.size > 1 && filterQuery.isBlank() && trackSortIdx == 0 && trackSortAsc && !detailGridMode
 
     data class IndexedDetailTrack(val uid: String, val track: TrackEntity)
     fun buildIndexedRows(source: List<TrackEntity>): List<IndexedDetailTrack> {
@@ -2023,7 +2127,7 @@ fun TrackCollectionDetailScreen(
         }
     }
 
-    val displayedRows = remember(orderedRows, filterQuery, showFilterBar, trackSortIdx) {
+    val displayedRows = remember(orderedRows, filterQuery, showFilterBar, trackSortIdx, trackSortAsc) {
         val q = if (showFilterBar) TextNormalizer.normalizeForSearch(filterQuery.trim()) else ""
         val filtered = if (q.isBlank()) orderedRows else orderedRows.filter { (_, t) ->
             val hay = t.normalizedSearch.ifBlank {
@@ -2032,12 +2136,31 @@ fun TrackCollectionDetailScreen(
             hay.contains(q)
         }
         when (trackSortIdx) {
-            1 -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
-            2 -> filtered.sortedWith(compareBy<IndexedDetailTrack, String>(String.CASE_INSENSITIVE_ORDER) { it.track.artist }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
-            3 -> filtered.sortedWith(compareByDescending<IndexedDetailTrack> { it.track.playCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
-            4 -> filtered.sortedWith(compareByDescending<IndexedDetailTrack> { it.track.durationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title })
-            5 -> filtered.sortedByDescending { it.track.dateAddedSec }
-            else -> filtered
+            1 -> {
+                val cmp = compareBy<IndexedDetailTrack, String>(String.CASE_INSENSITIVE_ORDER) { it.track.title }
+                if (trackSortAsc) filtered.sortedWith(cmp) else filtered.sortedWith(cmp.reversed())
+            }
+            2 -> {
+                val cmp = compareBy<IndexedDetailTrack, String>(String.CASE_INSENSITIVE_ORDER) { it.track.artist }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title }
+                if (trackSortAsc) filtered.sortedWith(cmp) else filtered.sortedWith(cmp.reversed())
+            }
+            3 -> {
+                val cmp = compareBy<IndexedDetailTrack> { it.track.playCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title }
+                if (trackSortAsc) filtered.sortedWith(cmp) else filtered.sortedWith(cmp.reversed())
+            }
+            4 -> {
+                val cmp = compareBy<IndexedDetailTrack> { it.track.durationMs }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title }
+                if (trackSortAsc) filtered.sortedWith(cmp) else filtered.sortedWith(cmp.reversed())
+            }
+            5 -> {
+                val cmp = compareBy<IndexedDetailTrack> { it.track.dateAddedSec }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.track.title }
+                if (trackSortAsc) filtered.sortedWith(cmp) else filtered.sortedWith(cmp.reversed())
+            }
+            else -> if (trackSortAsc) filtered else filtered.reversed()
         }
     }
 
@@ -2335,19 +2458,56 @@ fun TrackCollectionDetailScreen(
                                 .padding(horizontal = hPad, vertical = CadenceSpacing.lg),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            PlaylistCollageArtwork(
-                                items = effectiveCoverItems,
-                                playlistName = title,
-                                highRes = true,
-                                cornerRadius = 10.dp,
-                                modifier = Modifier
-                                    .size(artDim)
-                                    .cadenceSpringBackFocusZoom(
-                                        enabled = gesturePrefs.pinchCoverFocusZoom,
-                                        hapticEnabled = gesturePrefs.hapticFeedback
-                                    )
-                                    .testTag("collection_hero_artwork")
-                            )
+                            if (useIconHeroCover && heroIcon != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ext.tonalSurface,
+                                    border = BorderStroke(0.8.dp, ext.subtleBorder),
+                                    elevation = 0.dp,
+                                    modifier = Modifier
+                                        .size(artDim)
+                                        .cadenceSpringBackFocusZoom(
+                                            enabled = gesturePrefs.pinchCoverFocusZoom,
+                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                        )
+                                        .testTag("collection_hero_icon_cover")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = androidx.compose.foundation.shape.CircleShape,
+                                            color = ext.primaryContainer,
+                                            elevation = 0.dp,
+                                            modifier = Modifier.size(artDim * 0.56f)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = heroIcon,
+                                                    contentDescription = cleanUiTag(title),
+                                                    tint = ext.onPrimaryContainer,
+                                                    modifier = Modifier.size(artDim * 0.30f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                PlaylistCollageArtwork(
+                                    items = effectiveCoverItems,
+                                    playlistName = title,
+                                    highRes = true,
+                                    cornerRadius = 10.dp,
+                                    modifier = Modifier
+                                        .size(artDim)
+                                        .cadenceSpringBackFocusZoom(
+                                            enabled = gesturePrefs.pinchCoverFocusZoom,
+                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                        )
+                                        .testTag("collection_hero_artwork")
+                                )
+                            }
                             Spacer(Modifier.height(CadenceSpacing.md))
                             if (!heroBadgeText.isNullOrBlank()) {
                                 Surface(
@@ -2489,10 +2649,10 @@ fun TrackCollectionDetailScreen(
                 val tracksToolbar: @Composable () -> Unit = {
                     val sortLabels = listOf(
                         0 to if (onReorderTracks != null) "Custom Order" else "Default Order",
-                        1 to "Title (A–Z)",
-                        2 to "Artist (A–Z)",
+                        1 to "Title",
+                        2 to "Artist",
                         3 to "Most Played",
-                        4 to "Longest Duration",
+                        4 to "Duration",
                         5 to "Recently Added"
                     )
                     Surface(
@@ -2509,7 +2669,11 @@ fun TrackCollectionDetailScreen(
                                 text = when {
                                     reorderMode && supportsReorder -> "Drag handles to reorder tracks"
                                     filterQuery.isNotBlank() && showFilterBar -> "${displayedRows.size} of ${tracks.size} tracks"
-                                    else -> "${displayedRows.size} tracks • ${sortLabels.firstOrNull { it.first == trackSortIdx }?.second ?: "Default"}"
+                                    else -> {
+                                        val sLabel = sortLabels.firstOrNull { it.first == trackSortIdx }?.second ?: "Default"
+                                        val dirLabel = if (trackSortAsc) "Asc" else "Desc"
+                                        "${displayedRows.size} tracks • $sLabel ($dirLabel)"
+                                    }
                                 },
                                 style = MaterialTheme.typography.caption.tabular(),
                                 color = if (reorderMode && supportsReorder) MaterialTheme.colors.primary else ext.subtleText,
@@ -2529,6 +2693,10 @@ fun TrackCollectionDetailScreen(
                                         DropdownMenuItem(onClick = {
                                             sortMenuOpen = false
                                             trackSortIdx = idx
+                                            trackSortAsc = when (idx) {
+                                                3, 4, 5 -> false
+                                                else -> true
+                                            }
                                             if (idx != 0) reorderMode = false
                                         }) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2537,6 +2705,52 @@ fun TrackCollectionDetailScreen(
                                                     Spacer(Modifier.width(8.dp))
                                                 }
                                                 Text(label)
+                                            }
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor)
+                                    DropdownMenuItem(onClick = {
+                                        sortMenuOpen = false
+                                        trackSortAsc = true
+                                    }) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = AppIcons.ArrowUpward,
+                                                contentDescription = null,
+                                                tint = if (trackSortAsc) MaterialTheme.colors.primary else ext.subtleText,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Ascending",
+                                                color = if (trackSortAsc) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                                            )
+                                            if (trackSortAsc) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                                            }
+                                        }
+                                    }
+                                    DropdownMenuItem(onClick = {
+                                        sortMenuOpen = false
+                                        trackSortAsc = false
+                                        reorderMode = false
+                                    }) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = AppIcons.ArrowDownward,
+                                                contentDescription = null,
+                                                tint = if (!trackSortAsc) MaterialTheme.colors.primary else ext.subtleText,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Descending",
+                                                color = if (!trackSortAsc) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                                            )
+                                            if (!trackSortAsc) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
                                             }
                                         }
                                     }

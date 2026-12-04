@@ -360,7 +360,7 @@ fun CadenceFilterChip(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
 @Composable
 fun TrackListItem(
     track: TrackEntity,
@@ -394,17 +394,26 @@ fun TrackListItem(
     val ratingMode = LocalRatingSystemMode.current
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    val hStartPad = CadenceSpacing.lg
+    val hStartPad = when {
+        selectionMode && isCompact -> CadenceSpacing.sm
+        isCompact -> CadenceSpacing.md
+        else -> CadenceSpacing.lg
+    }
+    val hEndPad = if (showMoreButton) CadenceSpacing.xs else CadenceSpacing.md
     val artSize = if (isCompact) 44.dp else 48.dp
     val leadingWidth = if (leadingNumber != null) 28.dp else artSize
-    val artGap = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val artGap = when {
+        selectionMode && isCompact -> CadenceSpacing.sm
+        isCompact -> CadenceSpacing.md
+        else -> CadenceSpacing.lg
+    }
     val bgColor = when {
         isSelected -> ext.primaryContainer.copy(alpha = 0.55f)
         isPlayingCurrent -> ext.primaryContainer.copy(alpha = 0.25f)
         else -> MaterialTheme.colors.surface
     }
     val dividerColor = ext.dividerColor
-    val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 36.dp else hStartPad + leadingWidth + artGap
+    val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
 
     val trackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null || onToggleFavorite != null)
@@ -451,6 +460,7 @@ fun TrackListItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clipToBounds()
             .background(bgColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .drawBehind {
@@ -465,16 +475,20 @@ fun TrackListItem(
                     )
                 }
             }
-            .padding(start = hStartPad, end = CadenceSpacing.xs, top = vPad, bottom = vPad)
+            .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad)
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
             if (selectionMode) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onClick() },
-                    modifier = Modifier.padding(end = CadenceSpacing.xs)
-                )
+                CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                        modifier = Modifier
+                            .padding(end = CadenceSpacing.sm)
+                            .size(22.dp)
+                    )
+                }
             }
             if (leadingNumber != null) {
                 Box(
@@ -528,7 +542,7 @@ fun TrackListItem(
             val displayTitle = cleanUiTag(track.title)
             val displayArtist = cleanUiTag(track.artist)
             val displayAlbum = cleanUiTag(track.album)
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = displayTitle,
@@ -664,7 +678,9 @@ fun TrackListItem(
             Text(
                 text = remember(track.durationMs) { TextNormalizer.formatDuration(track.durationMs) },
                 style = MaterialTheme.typography.caption.tabular(),
-                color = ext.subtleText
+                color = ext.subtleText,
+                maxLines = 1,
+                softWrap = false
             )
             if (showMoreButton) {
                 IconButton(
@@ -800,7 +816,7 @@ fun InlineArtistAlbumMeta(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
 @Composable
 fun ArtistRowItem(
     artist: ArtistSummary,
@@ -824,12 +840,13 @@ fun ArtistRowItem(
     val gesturePrefs = LocalGesturePrefs.current
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    val hStartPad = horizontalPadding
+    val hStartPad = if (selectionMode && isCompact) minOf(horizontalPadding, CadenceSpacing.sm) else horizontalPadding
+    val hEndPad = if (showMoreButton) CadenceSpacing.xs else CadenceSpacing.md
     val artSize = if (isCompact) 44.dp else 48.dp
-    val artGap = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val artGap = if (selectionMode && isCompact) CadenceSpacing.sm else if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val bgColor = backgroundColor ?: if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
     val dividerColor = ext.dividerColor
-    val indentDp = if (selectionMode) hStartPad + artSize + artGap + 36.dp else hStartPad + artSize + artGap
+    val indentDp = if (selectionMode) hStartPad + artSize + artGap + 30.dp else hStartPad + artSize + artGap
 
     val collectionSwipeEnabled = gesturePrefs.swipeCollectionRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null)
@@ -868,6 +885,7 @@ fun ArtistRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clipToBounds()
             .background(bgColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .drawBehind {
@@ -882,17 +900,20 @@ fun ArtistRowItem(
                     )
                 }
             }
-            .padding(start = hStartPad, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
+            .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { (onToggleSelection ?: onClick)() },
-                modifier = Modifier
-                    .padding(end = CadenceSpacing.xs)
-                    .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
-            )
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { (onToggleSelection ?: onClick)() },
+                    modifier = Modifier
+                        .padding(end = CadenceSpacing.sm)
+                        .size(22.dp)
+                        .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
+                )
+            }
         }
         Box(
             modifier = Modifier.cadenceSpringBackFocusZoom(
@@ -911,7 +932,7 @@ fun ArtistRowItem(
         val artistStatsText = remember(artist.albumCount, artist.trackCount) {
             "${artist.albumCount} albums • ${artist.trackCount} tracks"
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
             Text(
                 text = cleanUiTag(artist.artist),
                 style = MaterialTheme.typography.subtitle1,
@@ -928,13 +949,10 @@ fun ArtistRowItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(CadenceSpacing.sm))
-        Text(
-            text = remember(artist.trackCount) { "${artist.trackCount}" },
-            style = MaterialTheme.typography.caption.tabular(),
-            color = ext.subtleText
-        )
-        trailingExtraContent?.invoke(this)
+        if (trailingExtraContent != null) {
+            Spacer(Modifier.width(CadenceSpacing.sm))
+            trailingExtraContent.invoke(this)
+        }
         if (showMoreButton) {
             IconButton(
                 onClick = onMoreClick,
@@ -1049,7 +1067,7 @@ fun ArtistCardGridItem(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
 @Composable
 fun CollectionListRow(
     title: String,
@@ -1079,13 +1097,14 @@ fun CollectionListRow(
     val gesturePrefs = LocalGesturePrefs.current
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    val hStartPad = CadenceSpacing.lg
+    val hStartPad = if (isCompact && selectionMode) CadenceSpacing.sm else CadenceSpacing.lg
+    val hEndPad = if (showMoreButton) CadenceSpacing.xs else CadenceSpacing.md
     val bgColor = if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
     val dividerColor = ext.dividerColor
     val hasArtworkLeading = customLeading != null || artworkUri != null || fallbackContentUri != null
     val indentDp = when {
-        hasArtworkLeading -> if (selectionMode) 112.dp else 76.dp
-        leadingIcon != null -> if (selectionMode) 96.dp else 56.dp
+        hasArtworkLeading -> if (selectionMode) 96.dp else 76.dp
+        leadingIcon != null -> if (selectionMode) 80.dp else 56.dp
         else -> 16.dp
     }
 
@@ -1126,6 +1145,7 @@ fun CollectionListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clipToBounds()
             .background(bgColor)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .drawBehind {
@@ -1140,22 +1160,25 @@ fun CollectionListRow(
                     )
                 }
             }
-            .padding(start = hStartPad, end = CadenceSpacing.xs, top = vPad, bottom = vPad),
+            .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { (onToggleSelection ?: onClick)() },
-                modifier = Modifier
-                    .padding(end = CadenceSpacing.xs)
-                    .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
-            )
+            CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { (onToggleSelection ?: onClick)() },
+                    modifier = Modifier
+                        .padding(end = CadenceSpacing.sm)
+                        .size(22.dp)
+                        .then(if (checkboxTestTag != null) Modifier.testTag(checkboxTestTag) else Modifier)
+                )
+            }
         }
         when {
             customLeading != null -> {
                 customLeading()
-                Spacer(Modifier.width(if (isCompact) CadenceSpacing.md else CadenceSpacing.lg))
+                Spacer(Modifier.width(if (isCompact) CadenceSpacing.sm else CadenceSpacing.lg))
             }
             artworkUri != null || fallbackContentUri != null -> {
                 Box(
@@ -1175,7 +1198,7 @@ fun CollectionListRow(
                         modifier = Modifier.size(if (isCompact) 44.dp else 48.dp)
                     )
                 }
-                Spacer(Modifier.width(if (isCompact) CadenceSpacing.md else CadenceSpacing.lg))
+                Spacer(Modifier.width(if (isCompact) CadenceSpacing.sm else CadenceSpacing.lg))
             }
             leadingIcon != null -> {
                 Icon(
@@ -1184,12 +1207,12 @@ fun CollectionListRow(
                     tint = MaterialTheme.colors.primary,
                     modifier = Modifier.size(22.dp)
                 )
-                Spacer(Modifier.width(if (isCompact) CadenceSpacing.md else CadenceSpacing.lg))
+                Spacer(Modifier.width(if (isCompact) CadenceSpacing.sm else CadenceSpacing.lg))
             }
         }
         val displayTitle = cleanUiTag(title)
         val displaySubtitle = cleanUiTag(subtitle)
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
             Text(
                 text = displayTitle,
                 style = MaterialTheme.typography.subtitle1,
@@ -1217,7 +1240,10 @@ fun CollectionListRow(
             Text(
                 text = rightMeta,
                 style = MaterialTheme.typography.caption.tabular(),
-                color = ext.subtleText
+                color = ext.subtleText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = if (isCompact) 96.dp else 132.dp)
             )
         }
         if (trailingExtraContent != null) {
@@ -5030,88 +5056,12 @@ fun ArtworkLightboxDialog(
                         Icon(Icons.Default.Close, contentDescription = "Close Artwork Viewer", tint = Color.White)
                     }
                 }
-                val lightboxScope = rememberCoroutineScope()
-                val lightboxExt = LocalCadenceTheme.current
-                val zoomAnim = remember { Animatable(1f) }
-                val panXAnim = remember { Animatable(0f) }
-                val panYAnim = remember { Animatable(0f) }
-
-                fun springBackLightbox() {
-                    lightboxScope.launch {
-                        if (lightboxExt.isLiteSpeed || lightboxExt.config.reducedMotion) {
-                            zoomAnim.snapTo(1f)
-                            panXAnim.snapTo(0f)
-                            panYAnim.snapTo(0f)
-                        } else {
-                            val spec = spring<Float>(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow)
-                            launch { zoomAnim.animateTo(1f, spec) }
-                            launch { panXAnim.animateTo(0f, spec) }
-                            launch { panYAnim.animateTo(0f, spec) }
-                        }
-                    }
-                }
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .clipToBounds()
-                        .pointerInput(lightboxExt.isLiteSpeed, lightboxExt.config.reducedMotion) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    if (zoomAnim.value > 1.25f) {
-                                        springBackLightbox()
-                                    } else {
-                                        lightboxScope.launch {
-                                            if (lightboxExt.isLiteSpeed || lightboxExt.config.reducedMotion) {
-                                                zoomAnim.snapTo(2.4f)
-                                            } else {
-                                                zoomAnim.animateTo(2.4f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        .pointerInput(lightboxExt.isLiteSpeed, lightboxExt.config.reducedMotion) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                var pinchedThisGesture = false
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pressedCount = event.changes.count { it.pressed }
-                                    if (pressedCount >= 2) {
-                                        pinchedThisGesture = true
-                                        val zoom = event.calculateZoom()
-                                        val pan = event.calculatePan()
-                                        val nextScale = (zoomAnim.value * zoom).coerceIn(1f, 4.2f)
-                                        val maxOffset = (nextScale - 1f) * 320f
-                                        val nextX = if (nextScale <= 1.05f) 0f else (panXAnim.value + pan.x).coerceIn(-maxOffset, maxOffset)
-                                        val nextY = if (nextScale <= 1.05f) 0f else (panYAnim.value + pan.y).coerceIn(-maxOffset, maxOffset)
-                                        lightboxScope.launch {
-                                            zoomAnim.snapTo(nextScale)
-                                            panXAnim.snapTo(nextX)
-                                            panYAnim.snapTo(nextY)
-                                        }
-                                        event.changes.forEach { it.consume() }
-                                    } else if (pressedCount == 1 && !pinchedThisGesture && zoomAnim.value > 1.08f) {
-                                        val pan = event.calculatePan()
-                                        val maxOffset = (zoomAnim.value - 1f) * 320f
-                                        val nextX = (panXAnim.value + pan.x).coerceIn(-maxOffset, maxOffset)
-                                        val nextY = (panYAnim.value + pan.y).coerceIn(-maxOffset, maxOffset)
-                                        lightboxScope.launch {
-                                            panXAnim.snapTo(nextX)
-                                            panYAnim.snapTo(nextY)
-                                        }
-                                    }
-                                    if (event.changes.none { it.pressed }) {
-                                        if (pinchedThisGesture || zoomAnim.value < 1.08f) {
-                                            springBackLightbox()
-                                        }
-                                        break
-                                    }
-                                }
-                            }
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { onDismiss() })
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -5121,12 +5071,14 @@ fun ArtworkLightboxDialog(
                         color = Color(0xFF17212B),
                         modifier = Modifier
                             .fillMaxWidth(0.94f)
+                            .widthIn(max = 460.dp)
                             .aspectRatio(1f)
-                            .graphicsLayer {
-                                scaleX = zoomAnim.value
-                                scaleY = zoomAnim.value
-                                translationX = panXAnim.value
-                                translationY = panYAnim.value
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onTap = {
+                                        // Consume tap inside cover art so only tapping outside closes the viewer.
+                                    }
+                                )
                             }
                     ) {
                         TrackArtwork(

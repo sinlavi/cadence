@@ -2,8 +2,10 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.ComponentName
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.res.Configuration
@@ -64,6 +66,7 @@ import com.example.core.model.ListeningReviewSummary
 import com.example.core.model.SmartCombinator
 import com.example.core.model.SmartCondition
 import com.example.core.model.SmartField
+import com.example.core.model.SmartFieldKind
 import com.example.core.model.SmartOperator
 import com.example.core.model.SmartPlaylistDefinition
 import com.example.core.model.SmartRuleGroup
@@ -1365,22 +1368,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun defaultSmartSearchDefinition(): SmartPlaylistDefinition = SmartPlaylistDefinition(
-        rootGroup = SmartRuleGroup(
-            id = "smart_search_root",
-            combinator = SmartCombinator.ALL,
-            conditions = listOf(
-                SmartCondition(
-                    id = "smart_search_default_title",
-                    field = SmartField.TITLE,
-                    operator = SmartOperator.CONTAINS,
-                    value = ""
+    fun defaultSmartSearchDefinition(defaultField: SmartField = SmartField.TITLE): SmartPlaylistDefinition {
+        val defaultOp = when (defaultField.kind) {
+            SmartFieldKind.TEXT -> SmartOperator.CONTAINS
+            SmartFieldKind.NUMBER -> SmartOperator.EQUALS
+            SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL -> SmartOperator.IS_TRUE
+        }
+        return SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "smart_search_root",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(
+                        id = "smart_search_default_${defaultField.name.lowercase()}",
+                        field = defaultField,
+                        operator = defaultOp,
+                        value = ""
+                    )
+                )
+            ),
+            sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
+            maxResults = 300
+        )
+    }
+
+    fun initSmartSearchForField(field: SmartField) {
+        val prev = _smartSearchDef.value
+        val defaultOp = when (field.kind) {
+            SmartFieldKind.TEXT -> SmartOperator.CONTAINS
+            SmartFieldKind.NUMBER -> SmartOperator.EQUALS
+            SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL -> SmartOperator.IS_TRUE
+        }
+        _smartSearchDef.value = prev.copy(
+            rootGroup = SmartRuleGroup(
+                id = "smart_search_root",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(
+                        id = java.util.UUID.randomUUID().toString(),
+                        field = field,
+                        operator = defaultOp,
+                        value = ""
+                    )
                 )
             )
-        ),
-        sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
-        maxResults = 300
-    )
+        )
+    }
+
+    fun libraryAutocompleteSuggestions(field: SmartField): List<String> = when (field) {
+        SmartField.ARTIST -> (artists.value.map { it.artist } + allTracks.value.map { it.artist })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.ALBUM -> (albums.value.map { it.album } + allTracks.value.map { it.album })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.ALBUM_ARTIST -> (albumArtists.value.map { it.artist } + allTracks.value.map { it.albumArtist })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.COMPOSER -> (composers.value.map { it.artist } + allTracks.value.map { it.composer })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.GENRE -> (genres.value.map { it.genre } + allTracks.value.map { it.genre })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals("Unknown Genre", ignoreCase = true) }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.FOLDER_PATH -> folders.value
+            .map { it.folderPath.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.RECORD_LABEL -> allTracks.value.map { it.recordLabel.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.PUBLISHER -> allTracks.value.map { it.publisher.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        SmartField.YEAR -> years.value.map { it.year.toString() }
+            .filter { it.isNotBlank() && it != "0" }
+            .sortedDescending()
+        SmartField.TITLE -> allTracks.value.map { it.title.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+        else -> emptyList()
+    }
 
     fun updateSmartSearchDefinition(def: SmartPlaylistDefinition) {
         _smartSearchDef.value = def
@@ -2286,41 +2368,117 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, listTitle)
+            putExtra(Intent.EXTRA_TITLE, listTitle)
             putExtra(Intent.EXTRA_TEXT, body)
         }
         val chooser = Intent.createChooser(intent, "Share Tracklist").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(chooser)
+        runCatching { ctx.startActivity(chooser) }
+            .onFailure { showMessage("No app available to share tracklist.") }
+    }
+
+    private fun resolveShareableTrackUri(ctx: Context, track: TrackEntity, authority: String): Uri? {
+        if (track.isDemoTrack()) return null
+        if (track.filePath.isNotBlank()) {
+            val file = File(track.filePath)
+            if (file.exists() && file.canRead()) {
+                val provided = runCatching { FileProvider.getUriForFile(ctx, authority, file) }.getOrNull()
+                if (provided != null) return provided
+            }
+        }
+        val rawUriStr = track.contentUri.trim()
+        if (rawUriStr.isBlank()) return null
+        val parsed = runCatching { Uri.parse(rawUriStr) }.getOrNull() ?: return null
+        return when (parsed.scheme?.lowercase()) {
+            "file" -> {
+                val path = parsed.path ?: return null
+                val file = File(path)
+                if (file.exists() && file.canRead()) {
+                    runCatching { FileProvider.getUriForFile(ctx, authority, file) }.getOrNull()
+                } else null
+            }
+            "content" -> {
+                if (rawUriStr.startsWith("content://media/", ignoreCase = true)) {
+                    parsed
+                } else {
+                    // Copy SAF / third-party content URIs into FileProvider-backed cache so share targets can read them.
+                    runCatching {
+                        val ext = track.format.trim().lowercase().takeIf { it.isNotBlank() && it.length <= 6 }
+                            ?: track.fileName.substringAfterLast('.', "").lowercase().takeIf { it.isNotBlank() && it.length <= 6 }
+                            ?: "mp3"
+                        val safeBase = TextNormalizer.sanitizeFilename(
+                            track.title.ifBlank { "shared_track_${track.id}" }
+                        ).ifBlank { "shared_track" }
+                        val dir = File(ctx.cacheDir, "shared_audio").apply { mkdirs() }
+                        val outFile = File(dir, "${safeBase}_${track.id}.$ext")
+                        ctx.contentResolver.openInputStream(parsed)?.use { input ->
+                            outFile.outputStream().use { output -> input.copyTo(output) }
+                        } ?: return@runCatching null
+                        FileProvider.getUriForFile(ctx, authority, outFile)
+                    }.getOrNull() ?: parsed
+                }
+            }
+            else -> null
+        }
     }
 
     // Share intents
     fun shareTracks(tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
-        val ctx = getApplication<Application>()
-        val uris = tracks.mapNotNull { t ->
-            runCatching {
-                if (t.filePath.isNotBlank() && File(t.filePath).exists()) {
-                    FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", File(t.filePath))
-                } else {
-                    Uri.parse(t.contentUri)
+        if (tracks.all { it.isDemoTrack() }) {
+            val header = if (tracks.size == 1) {
+                "${tracks.first().title} — ${tracks.first().artist}"
+            } else {
+                "Cadence Demo Tracks"
+            }
+            shareTracklistAsText(header, tracks)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val authority = "${ctx.packageName}.fileprovider"
+            val uris = tracks.mapNotNull { t -> resolveShareableTrackUri(ctx, t, authority) }
+            if (uris.isEmpty()) {
+                withContext(Dispatchers.Main.immediate) {
+                    showMessage("Unable to access audio file(s) to share.")
                 }
-            }.getOrNull()
-        }
-        if (uris.isEmpty()) return
-        val intent = if (uris.size == 1) {
-            Intent(Intent.ACTION_SEND).apply {
-                type = "audio/*"
-                putExtra(Intent.EXTRA_STREAM, uris.first())
+                return@launch
+            }
+            val shareLabel = if (tracks.size == 1) {
+                val single = tracks.first()
+                listOf(single.artist, single.title).filter { it.isNotBlank() }.joinToString(" — ")
+                    .ifBlank { "Shared Audio" }
+            } else {
+                "${tracks.size} Audio Tracks"
+            }
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "audio/*"
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                    putExtra(Intent.EXTRA_SUBJECT, shareLabel)
+                    putExtra(Intent.EXTRA_TITLE, shareLabel)
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "audio/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                    putExtra(Intent.EXTRA_SUBJECT, shareLabel)
+                    putExtra(Intent.EXTRA_TITLE, shareLabel)
+                }
+            }.apply {
+                clipData = ClipData.newUri(ctx.contentResolver, shareLabel, uris.first()).apply {
+                    uris.drop(1).forEach { extraUri -> addItem(ClipData.Item(extraUri)) }
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = "audio/*"
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            val chooser = Intent.createChooser(intent, "Share Audio").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { ctx.startActivity(chooser) }
+                    .onFailure { showMessage("No app available to share this audio.") }
+            }
         }
-        val chooser = Intent.createChooser(intent, "Share Audio").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(chooser)
     }
 
     fun deleteTrack(track: TrackEntity) {
@@ -2572,24 +2730,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val ctx = getApplication<Application>()
             val pair = loadOriginalArtworkBytes(ctx, artworkUri, contentUri)
             if (pair == null) {
-                showMessage("No cover art available to share.")
+                withContext(Dispatchers.Main.immediate) {
+                    showMessage("No cover art available to share.")
+                }
                 return@launch
             }
             val (bytes, mime) = pair
             val ext = if (mime == "image/png") "png" else "jpg"
             val dir = File(ctx.cacheDir, "shared_artwork").apply { mkdirs() }
             val outFile = File(dir, "cover_share.$ext")
-            outFile.writeBytes(bytes)
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+            val uri = runCatching {
+                outFile.writeBytes(bytes)
+                FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", outFile)
+            }.getOrNull()
+            if (uri == null) {
+                withContext(Dispatchers.Main.immediate) {
+                    showMessage("Unable to prepare cover art for sharing.")
+                }
+                return@launch
+            }
+            val label = "$title cover art"
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "$title cover art")
+                putExtra(Intent.EXTRA_SUBJECT, label)
+                putExtra(Intent.EXTRA_TITLE, label)
+                clipData = ClipData.newUri(ctx.contentResolver, label, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val chooser = Intent.createChooser(intent, "Share Cover Art").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val chooser = Intent.createChooser(intent, "Share Cover Art").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             withContext(Dispatchers.Main.immediate) {
-                ctx.startActivity(chooser)
+                runCatching { ctx.startActivity(chooser) }
+                    .onFailure { showMessage("No app available to share cover art.") }
             }
         }
     }
@@ -3495,11 +3670,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateCollectionSort(screenKey: String, option: CollectionSortOption) {
+    fun updateCollectionSort(
+        screenKey: String,
+        option: CollectionSortOption,
+        direction: SortDirection? = null
+    ) {
         updateSettings { cur ->
-            val updated = cur.collectionSortModes.toMutableMap()
-            updated[screenKey] = option
-            cur.copy(collectionSortModes = updated)
+            val canonicalOpt = option.canonical()
+            val resolvedDir = direction ?: if (option == CollectionSortOption.NAME_DESC) SortDirection.DESC else option.defaultDirection()
+            val updatedModes = cur.collectionSortModes.toMutableMap()
+            val updatedDirs = cur.collectionSortDirections.toMutableMap()
+            updatedModes[screenKey] = canonicalOpt
+            updatedDirs[screenKey] = resolvedDir
+            cur.copy(collectionSortModes = updatedModes, collectionSortDirections = updatedDirs)
+        }
+    }
+
+    fun updateCollectionSortDirection(screenKey: String, direction: SortDirection) {
+        updateSettings { cur ->
+            val updatedDirs = cur.collectionSortDirections.toMutableMap()
+            updatedDirs[screenKey] = direction
+            cur.copy(collectionSortDirections = updatedDirs)
         }
     }
 

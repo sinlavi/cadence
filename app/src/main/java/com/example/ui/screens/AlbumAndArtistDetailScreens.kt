@@ -741,26 +741,34 @@ fun ArtistDetailScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val artistArtworkSearchState by viewModel.artistArtworkSearchState.collectAsStateWithLifecycle()
     val albumsAsList = settings.artistDetailAlbumsAsList
-    val albumSortOption = settings.collectionSortModes["artist_albums"] ?: CollectionSortOption.YEAR_DESC
-    val sortedAlbums = remember(albums, albumSortOption) {
-        when (albumSortOption) {
-            CollectionSortOption.NAME_ASC -> albums.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.NAME_DESC -> albums.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.TRACK_COUNT_DESC -> albums.sortedWith(compareByDescending<com.example.data.db.AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.DURATION_DESC -> albums.sortedWith(compareByDescending<com.example.data.db.AlbumSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
-            CollectionSortOption.YEAR_DESC -> albums.sortedWith(compareByDescending<com.example.data.db.AlbumSummary> { it.year }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album })
+    val (albumSortOption, albumSortDirection) = settings.effectiveCollectionSort("artist_albums", CollectionSortOption.YEAR_DESC)
+    val sortedAlbums = remember(albums, albumSortOption, albumSortDirection) {
+        val cmp: Comparator<com.example.data.db.AlbumSummary> = when (albumSortOption.canonical()) {
+            CollectionSortOption.TRACK_COUNT_DESC -> compareBy<com.example.data.db.AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            CollectionSortOption.DURATION_DESC -> compareBy<com.example.data.db.AlbumSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            CollectionSortOption.YEAR_DESC -> compareBy<com.example.data.db.AlbumSummary> { it.year }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+            else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+        }
+        if (albumSortDirection == com.example.core.model.SortDirection.DESC) {
+            albums.sortedWith(cmp.reversed())
+        } else {
+            albums.sortedWith(cmp)
         }
     }
     val trackSortMode = settings.artistDetailTrackSortMode // 0=Album, 1=Title, 2=Most Played
-    val displayedTracks = remember(tracks, trackSortMode) {
-        when (trackSortMode) {
-            1 -> tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            2 -> tracks.sortedWith(compareByDescending<TrackEntity> { it.playCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            else -> tracks.sortedWith(
-                compareBy<TrackEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
-                    .thenBy { it.discNumber.coerceAtLeast(1) }
-                    .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
-            )
+    val trackSortDirection = settings.effectiveArtistTrackSortDirection()
+    val displayedTracks = remember(tracks, trackSortMode, trackSortDirection) {
+        val cmp: Comparator<TrackEntity> = when (trackSortMode) {
+            1 -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            2 -> compareBy<TrackEntity> { it.playCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            else -> compareBy<TrackEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+                .thenBy { it.discNumber.coerceAtLeast(1) }
+                .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
+        }
+        if (trackSortDirection == com.example.core.model.SortDirection.DESC) {
+            tracks.sortedWith(cmp.reversed())
+        } else {
+            tracks.sortedWith(cmp)
         }
     }
 
@@ -1139,33 +1147,19 @@ fun ArtistDetailScreen(
                                             style = MaterialTheme.typography.h6.tabular(),
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Box {
-                                            IconButton(
-                                                onClick = { albumSortMenuOpen = true },
-                                                modifier = Modifier.minimumInteractiveComponentSize()
-                                            ) {
-                                                Icon(AppIcons.Sort, contentDescription = "Sort Albums")
-                                            }
-                                            DropdownMenu(
-                                                expanded = albumSortMenuOpen,
-                                                onDismissRequest = { albumSortMenuOpen = false }
-                                            ) {
-                                                CollectionSortOption.entries.forEach { opt ->
-                                                    DropdownMenuItem(onClick = {
-                                                        albumSortMenuOpen = false
-                                                        viewModel.updateCollectionSort("artist_albums", opt)
-                                                    }) {
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            if (albumSortOption == opt) {
-                                                                Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
-                                                                Spacer(Modifier.width(8.dp))
-                                                            }
-                                                            Text(opt.label)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        CollectionSortButton(
+                                            selected = albumSortOption,
+                                            direction = albumSortDirection,
+                                            options = listOf(
+                                                CollectionSortOption.NAME_ASC,
+                                                CollectionSortOption.YEAR_DESC,
+                                                CollectionSortOption.TRACK_COUNT_DESC,
+                                                CollectionSortOption.DURATION_DESC
+                                            ),
+                                            contentDescription = "Sort Albums",
+                                            onSelectOption = { viewModel.updateCollectionSort("artist_albums", it) },
+                                            onSelectDirection = { viewModel.updateCollectionSortDirection("artist_albums", it) }
+                                        )
                                         IconButton(
                                             onClick = { viewModel.updateSettings { it.copy(artistDetailAlbumsAsList = !albumsAsList) } },
                                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -1243,8 +1237,28 @@ fun ArtistDetailScreen(
                                         itemsIndexed(listOf("By Album", "Title", "Most Played"), key = { idx, _ -> "sort_chip_$idx" }, contentType = { _, _ -> "sort_chip" }) { idx, label ->
                                             CadenceFilterChip(
                                                 selected = trackSortMode == idx,
-                                                onClick = { viewModel.updateSettings { it.copy(artistDetailTrackSortMode = idx) } },
+                                                onClick = {
+                                                    val defaultDir = if (idx == 2) com.example.core.model.SortDirection.DESC else com.example.core.model.SortDirection.ASC
+                                                    viewModel.updateSettings {
+                                                        it.copy(
+                                                            artistDetailTrackSortMode = idx,
+                                                            artistDetailTrackSortDirection = defaultDir
+                                                        )
+                                                    }
+                                                },
                                                 label = label
+                                            )
+                                        }
+                                        item(key = "sort_chip_dir", contentType = "sort_chip") {
+                                            val isAsc = trackSortDirection == com.example.core.model.SortDirection.ASC
+                                            CadenceFilterChip(
+                                                selected = !isAsc,
+                                                leadingIcon = if (isAsc) AppIcons.ArrowUpward else AppIcons.ArrowDownward,
+                                                onClick = {
+                                                    val nextDir = if (isAsc) com.example.core.model.SortDirection.DESC else com.example.core.model.SortDirection.ASC
+                                                    viewModel.updateSettings { it.copy(artistDetailTrackSortDirection = nextDir) }
+                                                },
+                                                label = if (isAsc) "Ascending" else "Descending"
                                             )
                                         }
                                     }

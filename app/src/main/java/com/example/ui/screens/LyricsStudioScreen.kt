@@ -493,7 +493,8 @@ fun LyricsScreen(
             putExtra(Intent.EXTRA_SUBJECT, "${t.title} — ${t.artist}")
             putExtra(Intent.EXTRA_TEXT, payload)
         }
-        context.startActivity(Intent.createChooser(intent, "Share Lyrics"))
+        runCatching { context.startActivity(Intent.createChooser(intent, "Share Lyrics")) }
+            .onFailure { viewModel.showMessage("No app available to share lyrics.") }
     }
 
     if (showCardShareDialog) {
@@ -950,7 +951,7 @@ fun LyricsScreen(
                 )
                 TabRow(
                     selectedTabIndex = activeEditorTabIdx,
-                    backgroundColor = MaterialTheme.colors.surface,
+                    backgroundColor = ext.elevatedSurface,
                     contentColor = MaterialTheme.colors.primary,
                     indicator = { tabPositions ->
                         CadenceAnimatedTabIndicator(
@@ -2008,9 +2009,15 @@ internal fun LyricCardShareDialog(
                                         type = "image/png"
                                         putExtra(Intent.EXTRA_STREAM, uri)
                                         putExtra(Intent.EXTRA_TEXT, "${tr.title} — ${tr.artist}")
+                                        putExtra(Intent.EXTRA_TITLE, "${tr.title} — ${tr.artist}")
+                                        clipData = ClipData.newUri(context.contentResolver, "${tr.title} Lyric Card", uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "Share Lyric Card"))
+                                    val chooser = Intent.createChooser(intent, "Share Lyric Card").apply {
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    runCatching { context.startActivity(chooser) }
+                                        .onFailure { onShowMessage("No app available to share lyric card.") }
                                 } else {
                                     onShowMessage("Could not generate lyric card image.")
                                 }
