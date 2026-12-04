@@ -10,11 +10,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +39,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
@@ -73,10 +79,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -126,6 +134,8 @@ import com.example.ui.components.TrackCardGridItem
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePinchGridColumns
+import com.example.ui.components.cadencePressScale
+import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
@@ -1929,6 +1939,7 @@ private fun ArtistListPane(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TrackCollectionDetailScreen(
     title: String,
@@ -1959,7 +1970,10 @@ fun TrackCollectionDetailScreen(
     viewModel: MainViewModel? = null,
     sortScreenKey: String? = null,
     fabPage: PlayShuffleFabPage? = null,
-    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
+    heroBadgeText: String? = null,
+    descriptionText: String? = null,
+    heroIcon: ImageVector? = null
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
@@ -2083,8 +2097,11 @@ fun TrackCollectionDetailScreen(
             CadenceAdaptiveTopBar(
                 elevation = 0.dp,
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = cleanUiTag(title),
+                        style = MaterialTheme.typography.h6,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.cadenceDoubleTapHeaderToTop(
                             enabled = detailGesturePrefs.doubleTapHeaderScrollTop && !detailGridMode,
                             hapticFeedback = detailGesturePrefs.hapticFeedback,
@@ -2095,21 +2112,7 @@ fun TrackCollectionDetailScreen(
                                 }
                             }
                         )
-                    ) {
-                        if (playlistCoverItems != null) {
-                            PlaylistCollageArtwork(
-                                items = playlistCoverItems,
-                                playlistName = title,
-                                modifier = Modifier.size(34.dp),
-                                cornerRadius = 8.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                        }
-                        Column {
-                            Text(cleanUiTag(title), style = MaterialTheme.typography.h6, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(cleanUiTag(subtitle), style = MaterialTheme.typography.caption.tabular(), color = ext.subtleText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
@@ -2280,266 +2283,517 @@ fun TrackCollectionDetailScreen(
                 onAction = onAddTracksFromPicker ?: onEditSmartRules
             )
         } else {
-            if (playlistCoverItems != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ext.elevatedSurface)
-                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PlaylistCollageArtwork(
-                        items = playlistCoverItems,
-                        playlistName = title,
-                        modifier = Modifier.size(68.dp),
-                        cornerRadius = 8.dp
-                    )
-                    Spacer(Modifier.width(CadenceSpacing.md))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.subtitle1,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.caption.tabular(),
-                            color = ext.subtleText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (reorderMode && supportsReorder) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Drag handles to reorder playlist tracks",
-                                style = MaterialTheme.typography.caption,
-                                color = MaterialTheme.colors.primary
+            val gesturePrefs = LocalGesturePrefs.current
+            val effectiveCoverItems = remember(playlistCoverItems, tracks) {
+                if (!playlistCoverItems.isNullOrEmpty()) {
+                    playlistCoverItems
+                } else {
+                    tracks.asSequence()
+                        .filter { !it.artworkUri.isNullOrBlank() || it.hasEmbeddedArtwork }
+                        .distinctBy { it.album.trim().lowercase().ifBlank { it.id.toString() } }
+                        .take(4)
+                        .map { tr ->
+                            PlaylistCoverTuple(
+                                playlistId = 0L,
+                                title = tr.title,
+                                artworkUri = tr.artworkUri,
+                                contentUri = tr.contentUri
                             )
                         }
-                    }
+                        .toList()
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ext.elevatedSurface)
-                    .padding(start = hPad, end = CadenceSpacing.xs, top = CadenceSpacing.sm, bottom = CadenceSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = { onPlayAll(0, false) },
-                    elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    SingleLineButtonLabel("PLAY ALL")
-                }
-                OutlinedButton(
-                    onClick = { onPlayAll(0, true) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    SingleLineButtonLabel("SHUFFLE")
-                }
-                Box {
-                    IconButton(onClick = { sortMenuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                        Icon(AppIcons.Sort, contentDescription = "Sort Tracks")
-                    }
-                    DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                        val sortLabels = listOf(
-                            0 to if (onReorderTracks != null) "Custom Order" else "Default Order",
-                            1 to "Title (A–Z)",
-                            2 to "Artist (A–Z)",
-                            3 to "Most Played",
-                            4 to "Longest Duration",
-                            5 to "Recently Added"
-                        )
-                        sortLabels.forEach { (idx, label) ->
-                            DropdownMenuItem(onClick = {
-                                sortMenuOpen = false
-                                trackSortIdx = idx
-                                if (idx != 0) reorderMode = false
-                            }) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (trackSortIdx == idx) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    Text(label)
-                                }
-                            }
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = {
-                        reorderMode = false
-                        if (viewModel != null) {
-                            viewModel.updateSettings { it.copy(songsGridMode = !it.songsGridMode) }
-                        } else {
-                            localGridMode = !localGridMode
-                        }
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("detail_view_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (detailGridMode) AppIcons.ViewList else AppIcons.GridView,
-                        contentDescription = if (detailGridMode) "Switch to List View" else "Switch to Grid View"
-                    )
-                }
+            val totalDurationMs = remember(tracks) { tracks.sumOf { it.durationMs } }
+            val formatLabel = remember(tracks) {
+                tracks.map { it.format }.filter { it.isNotBlank() }.distinct().take(2).joinToString(" / ")
             }
-            Divider(color = ext.dividerColor)
+            val distinctArtistsCount = remember(tracks) {
+                tracks.map { it.artist.trim() }.filter { it.isNotBlank() }.distinct().size
+            }
+            val resolvedSubtitle = remember(descriptionText, subtitle, tracks.size) {
+                descriptionText?.takeIf { it.isNotBlank() }
+                    ?: subtitle.takeIf { it.isNotBlank() && !it.startsWith("${tracks.size} tracks") }
+            }
+
             val detailFabAction = fabPage?.let { vmSettings.playShuffleFabActionFor(it) } ?: PlayShuffleFabAction.HIDDEN
             val showDetailFab = fabPage != null && viewModel != null &&
                 detailFabAction != PlayShuffleFabAction.HIDDEN &&
                 displayedRows.isNotEmpty() && selectedIds.isEmpty() && !reorderMode
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (detailGridMode) {
-                val gridCols = if (vmSettings.gridColumnCount > 0) {
-                    GridCells.Fixed(vmSettings.gridColumnCount)
-                } else {
-                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
-                }
-                LazyVerticalGrid(
-                    columns = gridCols,
-                    contentPadding = PaddingValues(
-                        start = hPad,
-                        top = hPad,
-                        end = hPad,
-                        bottom = if (showDetailFab) 96.dp else hPad
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(displayedRows, key = { _, row -> "${row.uid}_g" }, contentType = { _, _ -> "track_grid" }) { idx, row ->
-                        val track = row.track
-                        val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
-                        val isSelected = track.id in selectedIds
-                        TrackCardGridItem(
-                            track = track,
-                            isPlayingCurrent = currentTrackId == track.id,
-                            isSelected = isSelected,
-                            selectionMode = selectedIds.isNotEmpty(),
-                            onClick = {
-                                if (selectedIds.isNotEmpty()) {
-                                    selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                } else {
-                                    onPlayAll(originalIdx, false)
-                                }
-                            },
-                            onLongClick = {
-                                selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                            },
-                            onMoreClick = { onTrackMore(track) }
-                        )
-                    }
-                    if (viewModel != null && onOpenShortcut != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "detail_grid_shortcuts") {
-                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
-                        }
-                    }
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = detailListState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = if (showDetailFab) 96.dp else CadenceSpacing.xl)
+
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val twoPane = maxWidth >= 760.dp
+                val artDim = if (twoPane) 220.dp else if (isCompact) 180.dp else 210.dp
+
+                val collectionHeroPanel: @Composable () -> Unit = {
+                    Surface(
+                        color = ext.elevatedSurface,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        itemsIndexed(displayedRows, key = { _, row -> row.uid }, contentType = { _, _ -> "track" }) { idx, row ->
-                            val track = row.track
-                            val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
-                            val isSelected = track.id in selectedIds
-                            if (reorderMode && supportsReorder) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .dragReorderItem(reorderState, row.uid),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    DragReorderHandle(
-                                        reorderState = reorderState,
-                                        itemKey = row.uid,
-                                        contentDescription = "Drag to reorder ${track.title}",
-                                        modifier = Modifier.padding(start = 4.dp).testTag("playlist_drag_handle_${idx}")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = CadenceSpacing.lg),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            PlaylistCollageArtwork(
+                                items = effectiveCoverItems,
+                                playlistName = title,
+                                highRes = true,
+                                cornerRadius = 10.dp,
+                                modifier = Modifier
+                                    .size(artDim)
+                                    .cadenceSpringBackFocusZoom(
+                                        enabled = gesturePrefs.pinchCoverFocusZoom,
+                                        hapticEnabled = gesturePrefs.hapticFeedback
                                     )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        TrackListItem(
-                                            track = track,
-                                            isPlayingCurrent = currentTrackId == track.id,
-                                            onClick = { onPlayAll(originalIdx, false) },
-                                            onLongClick = {},
-                                            onMoreClick = { onTrackMore(track) },
-                                            onToggleFavorite = { onToggleFavorite(track) },
-                                            onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                            onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                    .testTag("collection_hero_artwork")
+                            )
+                            Spacer(Modifier.height(CadenceSpacing.md))
+                            if (!heroBadgeText.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = ext.primaryContainer,
+                                    elevation = 0.dp
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (heroIcon != null) {
+                                            Icon(
+                                                imageVector = heroIcon,
+                                                contentDescription = null,
+                                                tint = ext.onPrimaryContainer,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = cleanUiTag(heroBadgeText),
+                                            style = MaterialTheme.typography.overline,
+                                            color = ext.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                            } else {
-                                TrackListItem(
-                                    track = track,
-                                    isPlayingCurrent = currentTrackId == track.id,
-                                    isSelected = isSelected,
-                                    selectionMode = selectedIds.isNotEmpty(),
-                                    onClick = {
-                                        if (selectedIds.isNotEmpty()) {
-                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                        } else {
-                                            onPlayAll(originalIdx, false)
-                                        }
-                                    },
-                                    onLongClick = {
-                                        selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                    },
-                                    onMoreClick = { onTrackMore(track) },
-                                    onToggleFavorite = { onToggleFavorite(track) },
-                                    onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                    onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            Text(
+                                text = cleanUiTag(title),
+                                style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!resolvedSubtitle.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = cleanUiTag(resolvedSubtitle),
+                                    style = MaterialTheme.typography.body2,
+                                    color = ext.subtleText,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        if (viewModel != null && onOpenShortcut != null) {
-                            item(key = "detail_list_shortcuts") {
-                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                MetadataIconText(AppIcons.MusicNote, "${tracks.size} tracks")
+                                MetadataIconText(AppIcons.Schedule, TextNormalizer.formatDuration(totalDurationMs))
+                                if (distinctArtistsCount > 1) {
+                                    MetadataIconText(AppIcons.Person, "$distinctArtistsCount artists")
+                                }
+                                if (formatLabel.isNotBlank()) {
+                                    MetadataIconText(AppIcons.GraphicEq, formatLabel)
+                                }
+                            }
+                            Spacer(Modifier.height(CadenceSpacing.md))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Button(
+                                    onClick = { onPlayAll(0, false) },
+                                    elevation = if (ext.isLiteSpeed) ButtonDefaults.elevation(0.dp, 0.dp) else ButtonDefaults.elevation(0.dp, 2.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        .testTag("collection_play_all")
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineButtonLabel("PLAY ALL")
+                                }
+                                OutlinedButton(
+                                    onClick = { onPlayAll(0, true) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        .testTag("collection_shuffle")
+                                ) {
+                                    Icon(AppIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineButtonLabel("SHUFFLE")
+                                }
+                                when {
+                                    onAddTracksFromPicker != null -> {
+                                        OutlinedButton(
+                                            onClick = onAddTracksFromPicker,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                            modifier = Modifier.cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        ) {
+                                            Icon(AppIcons.PlaylistAdd, contentDescription = "Add / Manage Tracks", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    onSaveAsPlaylist != null -> {
+                                        OutlinedButton(
+                                            onClick = onSaveAsPlaylist,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                            modifier = Modifier.cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        ) {
+                                            Icon(AppIcons.PlaylistAdd, contentDescription = "Save Mix as Playlist", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    onEditSmartRules != null -> {
+                                        OutlinedButton(
+                                            onClick = onEditSmartRules,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                            modifier = Modifier.cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        ) {
+                                            Icon(AppIcons.Tune, contentDescription = "Edit Smart Rules", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    else -> {
+                                        OutlinedButton(
+                                            onClick = { onAddToPlaylist(tracks.map { it.id }) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                                            modifier = Modifier.cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        ) {
+                                            Icon(AppIcons.PlaylistAdd, contentDescription = "Add All to Playlist", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    FastScrollLazyListOverlay(
-                        listState = detailListState,
-                        itemCount = displayedRows.size,
-                        labelForIndex = { idx -> "#${idx + 1}" }
+                }
+
+                val tracksToolbar: @Composable () -> Unit = {
+                    val sortLabels = listOf(
+                        0 to if (onReorderTracks != null) "Custom Order" else "Default Order",
+                        1 to "Title (A–Z)",
+                        2 to "Artist (A–Z)",
+                        3 to "Most Played",
+                        4 to "Longest Duration",
+                        5 to "Recently Added"
+                    )
+                    Surface(
+                        color = MaterialTheme.colors.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = hPad, end = CadenceSpacing.xs, top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    reorderMode && supportsReorder -> "Drag handles to reorder tracks"
+                                    filterQuery.isNotBlank() && showFilterBar -> "${displayedRows.size} of ${tracks.size} tracks"
+                                    else -> "${displayedRows.size} tracks • ${sortLabels.firstOrNull { it.first == trackSortIdx }?.second ?: "Default"}"
+                                },
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = if (reorderMode && supportsReorder) MaterialTheme.colors.primary else ext.subtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box {
+                                IconButton(
+                                    onClick = { sortMenuOpen = true },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(AppIcons.Sort, contentDescription = "Sort Tracks")
+                                }
+                                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                    sortLabels.forEach { (idx, label) ->
+                                        DropdownMenuItem(onClick = {
+                                            sortMenuOpen = false
+                                            trackSortIdx = idx
+                                            if (idx != 0) reorderMode = false
+                                        }) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (trackSortIdx == idx) {
+                                                    Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(8.dp))
+                                                }
+                                                Text(label)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    reorderMode = false
+                                    if (viewModel != null) {
+                                        viewModel.updateSettings { it.copy(songsGridMode = !it.songsGridMode) }
+                                    } else {
+                                        localGridMode = !localGridMode
+                                    }
+                                },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("detail_view_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (detailGridMode) AppIcons.ViewList else AppIcons.GridView,
+                                    contentDescription = if (detailGridMode) "Switch to List View" else "Switch to Grid View"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val collectionTracksPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                    Column(modifier = paneModifier) {
+                        if (twoPane) {
+                            tracksToolbar()
+                            Divider(color = ext.dividerColor)
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            if (detailGridMode) {
+                                val gridCols = if (vmSettings.gridColumnCount > 0) {
+                                    GridCells.Fixed(vmSettings.gridColumnCount)
+                                } else {
+                                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
+                                }
+                                LazyVerticalGrid(
+                                    columns = gridCols,
+                                    contentPadding = PaddingValues(
+                                        start = hPad,
+                                        top = if (twoPane) hPad else 0.dp,
+                                        end = hPad,
+                                        bottom = if (showDetailFab) 96.dp else hPad
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    if (!twoPane) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "collection_grid_hero") {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = CadenceSpacing.xs)
+                                            ) {
+                                                collectionHeroPanel()
+                                                Divider(color = ext.dividerColor)
+                                                tracksToolbar()
+                                                Divider(color = ext.dividerColor)
+                                            }
+                                        }
+                                    }
+                                    if (displayedRows.isEmpty()) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "collection_grid_empty") {
+                                            EmptyStateView(
+                                                title = "No Matching Tracks",
+                                                subtitle = "Try clearing your filter query to view all tracks.",
+                                                actionLabel = "Clear Filter",
+                                                onAction = { filterQuery = "" },
+                                                icon = Icons.Default.Search
+                                            )
+                                        }
+                                    } else {
+                                        itemsIndexed(displayedRows, key = { _, row -> "${row.uid}_g" }, contentType = { _, _ -> "track_grid" }) { idx, row ->
+                                            val track = row.track
+                                            val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                                            val isSelected = track.id in selectedIds
+                                            TrackCardGridItem(
+                                                track = track,
+                                                isPlayingCurrent = currentTrackId == track.id,
+                                                isSelected = isSelected,
+                                                selectionMode = selectedIds.isNotEmpty(),
+                                                onClick = {
+                                                    if (selectedIds.isNotEmpty()) {
+                                                        selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                    } else {
+                                                        onPlayAll(originalIdx, false)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                },
+                                                onMoreClick = { onTrackMore(track) }
+                                            )
+                                        }
+                                    }
+                                    if (viewModel != null && onOpenShortcut != null) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "detail_grid_shortcuts") {
+                                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    LazyColumn(
+                                        state = detailListState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(bottom = if (showDetailFab) 96.dp else CadenceSpacing.xl)
+                                    ) {
+                                        if (!twoPane) {
+                                            item(key = "collection_hero") {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    collectionHeroPanel()
+                                                    Divider(color = ext.dividerColor)
+                                                    tracksToolbar()
+                                                    Divider(color = ext.dividerColor)
+                                                }
+                                            }
+                                        }
+                                        if (displayedRows.isEmpty()) {
+                                            item(key = "collection_list_empty") {
+                                                EmptyStateView(
+                                                    title = "No Matching Tracks",
+                                                    subtitle = "Try clearing your filter query to view all tracks.",
+                                                    actionLabel = "Clear Filter",
+                                                    onAction = { filterQuery = "" },
+                                                    icon = Icons.Default.Search
+                                                )
+                                            }
+                                        } else {
+                                            itemsIndexed(displayedRows, key = { _, row -> row.uid }, contentType = { _, _ -> "track" }) { idx, row ->
+                                                val track = row.track
+                                                val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                                                val isSelected = track.id in selectedIds
+                                                if (reorderMode && supportsReorder) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .dragReorderItem(reorderState, row.uid),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        DragReorderHandle(
+                                                            reorderState = reorderState,
+                                                            itemKey = row.uid,
+                                                            contentDescription = "Drag to reorder ${track.title}",
+                                                            modifier = Modifier.padding(start = 4.dp).testTag("playlist_drag_handle_${idx}")
+                                                        )
+                                                        Box(modifier = Modifier.weight(1f)) {
+                                                            TrackListItem(
+                                                                track = track,
+                                                                isPlayingCurrent = currentTrackId == track.id,
+                                                                onClick = { onPlayAll(originalIdx, false) },
+                                                                onLongClick = {},
+                                                                onMoreClick = { onTrackMore(track) },
+                                                                onToggleFavorite = { onToggleFavorite(track) },
+                                                                onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                                                onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    TrackListItem(
+                                                        track = track,
+                                                        isPlayingCurrent = currentTrackId == track.id,
+                                                        isSelected = isSelected,
+                                                        selectionMode = selectedIds.isNotEmpty(),
+                                                        leadingNumber = if (onReorderTracks != null && trackSortIdx == 0 && filterQuery.isBlank()) {
+                                                            "${idx + 1}"
+                                                        } else null,
+                                                        onClick = {
+                                                            if (selectedIds.isNotEmpty()) {
+                                                                selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                            } else {
+                                                                onPlayAll(originalIdx, false)
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                        },
+                                                        onMoreClick = { onTrackMore(track) },
+                                                        onToggleFavorite = { onToggleFavorite(track) },
+                                                        onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                                        onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (viewModel != null && onOpenShortcut != null) {
+                                            item(key = "detail_list_shortcuts") {
+                                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                                            }
+                                        }
+                                    }
+                                    val trackIndexOffset = if (twoPane) 0 else 1
+                                    FastScrollLazyListOverlay(
+                                        listState = detailListState,
+                                        itemCount = displayedRows.size + trackIndexOffset,
+                                        labelForIndex = { idx ->
+                                            val tIdx = (idx - trackIndexOffset).coerceIn(0, (displayedRows.size - 1).coerceAtLeast(0))
+                                            "#${tIdx + 1}"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (twoPane) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            color = ext.elevatedSurface,
+                            modifier = Modifier
+                                .width(340.dp)
+                                .fillMaxHeight()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                collectionHeroPanel()
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(0.8.dp)
+                                .fillMaxHeight()
+                                .background(ext.dividerColor)
+                        )
+                        collectionTracksPane(Modifier.weight(1f).fillMaxHeight())
+                    }
+                } else {
+                    collectionTracksPane(Modifier.fillMaxSize())
+                }
+
+                if (showDetailFab && fabPage != null && viewModel != null) {
+                    PlayShuffleEditableFab(
+                        page = fabPage,
+                        action = detailFabAction,
+                        onExecuteAction = { act ->
+                            viewModel.executePlayShuffleFabAction(
+                                action = act,
+                                tracks = displayedRows.map { it.track },
+                                emptyMessage = "No tracks in this collection."
+                            )
+                        },
+                        onChangeDefaultAction = { act ->
+                            viewModel.updatePlayShuffleFabAction(fabPage, act)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = if (!detailGridMode) 20.dp else 16.dp, bottom = 16.dp)
                     )
                 }
-            }
-            if (showDetailFab && fabPage != null && viewModel != null) {
-                PlayShuffleEditableFab(
-                    page = fabPage,
-                    action = detailFabAction,
-                    onExecuteAction = { act ->
-                        viewModel.executePlayShuffleFabAction(
-                            action = act,
-                            tracks = displayedRows.map { it.track },
-                            emptyMessage = "No tracks in this collection."
-                        )
-                    },
-                    onChangeDefaultAction = { act ->
-                        viewModel.updatePlayShuffleFabAction(fabPage, act)
-                    },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = if (!detailGridMode) 20.dp else 16.dp, bottom = 16.dp)
-                )
-            }
             }
         }
     }

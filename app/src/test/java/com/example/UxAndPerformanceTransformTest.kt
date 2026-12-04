@@ -907,8 +907,8 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithTag("home_tag_tip_box").assertDoesNotExist()
         composeRule.onNodeWithTag("home_tag_tip_cta").assertDoesNotExist()
 
-        val homeTabBounds = composeRule.onNodeWithTag("home_shortcut_SONGS").getUnclippedBoundsInRoot()
-        val homeSearchBounds = composeRule.onNodeWithTag("inline_search_bar").getUnclippedBoundsInRoot()
+        val homeTabBounds = composeRule.onNodeWithTag("home_shortcut_songs").getUnclippedBoundsInRoot()
+        val homeSearchBounds = composeRule.onNodeWithTag("inline_search_bar", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue(homeTabBounds.bottom <= homeSearchBounds.top + 2.dp)
     }
 
@@ -956,5 +956,110 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithTag("all_mixes_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("all_mixes_view_toggle").assertIsDisplayed()
         composeRule.onNodeWithText("Filter mixes...").assertIsDisplayed()
+    }
+
+    @Test
+    fun `library picker places select all mini fab above normal smart search fab and opens full smart rule search`() {
+        val tracks = listOf(
+            com.example.data.db.TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Starlight", artist = "Muse", album = "BH&R", albumId = 101L, durationMs = 240_000L),
+            com.example.data.db.TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Daydream", artist = "Tame", album = "Innerspeaker", albumId = 102L, durationMs = 190_000L)
+        )
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.components.CadenceLibraryPickerScreen(
+                    title = "Pick Tracks",
+                    allTracks = tracks,
+                    multiSelect = true,
+                    onConfirmMulti = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val selectAllBounds = composeRule.onNodeWithTag("library_picker_select_all_fab").getUnclippedBoundsInRoot()
+        val smartSearchBounds = composeRule.onNodeWithTag("library_picker_smart_search_fab").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected select_all_fab (${selectAllBounds.bottom}) above smart_search_fab (${smartSearchBounds.top})",
+            selectAllBounds.bottom <= smartSearchBounds.top + 2.dp
+        )
+        val smartSearchHeight = smartSearchBounds.bottom - smartSearchBounds.top
+        val selectAllHeight = selectAllBounds.bottom - selectAllBounds.top
+        assertTrue(
+            "Expected smart_search_fab to be normal FAB size >= 54.dp (was $smartSearchHeight)",
+            smartSearchHeight >= 54.dp
+        )
+        assertTrue(
+            "Expected smart_search_fab ($smartSearchHeight) larger than mini select_all_fab ($selectAllHeight)",
+            smartSearchHeight > selectAllHeight
+        )
+
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("picker_smart_search_screen").assertIsDisplayed()
+        composeRule.onNodeWithText("Smart Rule Search").assertIsDisplayed()
+        composeRule.onNodeWithTag("picker_smart_apply_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun `shortcuts settings opens multi-select shortcut picker ui`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.ShortcutsSettingsScreen(
+                    viewModel = vm,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("add_home_shortcut_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shortcut_picker_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("shortcut_picker_tab_9").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shortcut_picker_select_all_fab").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("shortcut_picker_confirm_btn").assertIsDisplayed().assertIsEnabled()
+    }
+
+    @Test
+    fun `track collection detail screen renders album style hero panel and play actions`() {
+        val tracks = listOf(
+            com.example.data.db.TrackEntity(id = 1L, contentUri = "content://audio/1", title = "Song One", artist = "Artist A", album = "Album X", durationMs = 200_000L),
+            com.example.data.db.TrackEntity(id = 2L, contentUri = "content://audio/2", title = "Song Two", artist = "Artist B", album = "Album Y", durationMs = 210_000L)
+        )
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.TrackCollectionDetailScreen(
+                    title = "Late Night Mix",
+                    subtitle = "2 tracks • Curated mix",
+                    tracks = tracks,
+                    currentTrackId = null,
+                    onBack = {},
+                    onPlayAll = { _, _ -> },
+                    onPlayNext = {},
+                    onQueueTracks = {},
+                    onAddToPlaylist = {},
+                    onBatchTagEdit = {},
+                    onShareTracks = {},
+                    onToggleFavorite = {},
+                    onTrackMore = {},
+                    heroBadgeText = "GENERATED MIX",
+                    descriptionText = "Smooth tracks for late night listening."
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("collection_hero_artwork").assertIsDisplayed()
+        composeRule.onNodeWithText("GENERATED MIX").assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_play_all").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("collection_shuffle").performScrollTo().assertIsDisplayed()
     }
 }

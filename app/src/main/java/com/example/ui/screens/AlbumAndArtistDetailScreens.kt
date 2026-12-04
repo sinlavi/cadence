@@ -1349,7 +1349,7 @@ fun ArtistDetailScreen(
 }
 
 @Composable
-private fun MetadataIconText(icon: ImageVector, text: String) {
+internal fun MetadataIconText(icon: ImageVector, text: String) {
     val ext = LocalCadenceTheme.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(

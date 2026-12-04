@@ -3751,6 +3751,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Added \"$title\" to Home shortcuts.")
     }
 
+    fun addCustomHomeShortcuts(entries: List<HomeShortcutItem>) {
+        if (entries.isEmpty()) return
+        if (entries.size == 1) {
+            val single = entries.first()
+            addCustomHomeShortcut(single.kind, single.title, single.targetKey, single.extraMeta)
+            return
+        }
+        val now = System.currentTimeMillis()
+        updateSettings { cur ->
+            val mutable = cur.homeShortcuts.toMutableList()
+            entries.forEach { entry ->
+                val id = HomeShortcutSorter.shortcutId(entry.kind, entry.targetKey)
+                val idx = mutable.indexOfFirst { it.id == id }
+                val added = HomeShortcutItem(
+                    id = id,
+                    kind = entry.kind,
+                    title = entry.title,
+                    targetKey = entry.targetKey,
+                    extraMeta = entry.extraMeta,
+                    isPinned = if (idx >= 0) mutable[idx].isPinned else false,
+                    useCount = (if (idx >= 0) mutable[idx].useCount else 0) + 1,
+                    lastUsedAt = now,
+                    isRemoved = false,
+                    isUserAdded = true
+                )
+                if (idx >= 0) mutable[idx] = added else mutable.add(added)
+            }
+            cur.copy(homeShortcuts = mutable)
+        }
+        showMessage("Added ${entries.size} shortcut(s) to Home.")
+    }
+
     fun reorderNavTabs(fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
         updateSettings { cur ->

@@ -583,4 +583,54 @@ fun SmartSearchMiniFab(
     }
 }
 
+/**
+ * Full-size 56dp main FAB for launching or adjusting Smart Search inside library pickers.
+ */
+@Composable
+fun SmartSearchMainFab(
+    isActive: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    contentDescription: String = if (isActive) "Edit Smart Search Filter" else "Smart Search"
+) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val haptic = LocalHapticFeedback.current
+    val containerColor = MaterialTheme.colors.primary
+    val contentColor = MaterialTheme.colors.onPrimary
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = if (isActive) BorderStroke(2.dp, ext.onPrimaryContainer.copy(alpha = 0.35f)) else null,
+        elevation = if (ext.isLiteSpeed) 0.dp else 6.dp,
+        modifier = modifier
+            .size(56.dp)
+            .minimumInteractiveComponentSize()
+            .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+            .clip(CircleShape)
+            .clickable(
+                onClickLabel = contentDescription,
+                onClick = {
+                    if (gesturePrefs.hapticFeedback) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    onClick()
+                }
+            )
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = contentDescription,
+                tint = contentColor,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
 

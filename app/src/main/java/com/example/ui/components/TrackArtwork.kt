@@ -449,6 +449,7 @@ fun PlaylistCollageArtwork(
     playlistName: String,
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 8.dp,
+    highRes: Boolean = false,
     contentDescription: String? = playlistName
 ) {
     val ext = LocalCadenceTheme.current
@@ -477,6 +478,7 @@ fun PlaylistCollageArtwork(
                     artworkUri = item.artworkUri,
                     contentUri = item.contentUri,
                     contentDescription = contentDescription,
+                    highRes = highRes,
                     shape = shape,
                     placeholderKind = ArtworkKind.PLAYLIST,
                     placeholderSeed = item.title,
@@ -489,7 +491,12 @@ fun PlaylistCollageArtwork(
                 val tr = topFour.getOrNull(1)
                 val bl = topFour.getOrNull(2)
                 val br = topFour.getOrNull(3)
-                val cellDecodePx = if (ext.isLiteSpeed) 96 else 144
+                val cellDecodePx = when {
+                    highRes && ext.isLiteSpeed -> 192
+                    highRes -> 320
+                    ext.isLiteSpeed -> 96
+                    else -> 144
+                }
 
                 Column(
                     modifier = Modifier

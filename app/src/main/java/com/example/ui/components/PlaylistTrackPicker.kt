@@ -25,10 +25,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.Divider
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -59,9 +60,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.core.model.SearchFabAction
 import com.example.core.model.SmartCombinator
 import com.example.core.model.SmartCondition
@@ -69,6 +71,9 @@ import com.example.core.model.SmartField
 import com.example.core.model.SmartOperator
 import com.example.core.model.SmartPlaylistDefinition
 import com.example.core.model.SmartRuleGroup
+import com.example.core.model.SmartSortSpec
+import com.example.core.model.SortDirection
+import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.ArtistSummary
@@ -80,9 +85,11 @@ import com.example.data.db.TrackEntity
 import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.ui.icons.AppIcons
 import com.example.ui.screens.RuleGroupEditorCard
+import com.example.ui.screens.searchTracksResultItems
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
+import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
@@ -421,12 +428,23 @@ fun CadenceLibraryPickerScreen(
     if (showSmartSearchDialog) {
         PickerSmartSearchDialog(
             allTracks = allTracks,
+            multiSelect = multiSelect,
+            initialSelectedIds = selectedIdSet,
             initialDef = smartFilterDef,
             initialLabel = smartFilterLabel,
-            onApply = { def, label ->
+            onApply = { def, label, updatedSelectedIds ->
                 smartFilterDef = def
                 smartFilterLabel = label
+                if (multiSelect && updatedSelectedIds != null) {
+                    val orderedAdded = updatedSelectedIds.filterNot { it in selectedIdSet }
+                    selectedTrackIds = (selectedTrackIds.filter { it in updatedSelectedIds } + orderedAdded).distinct()
+                }
                 showSmartSearchDialog = false
+            },
+            onSelectSingleTrack = { track ->
+                showSmartSearchDialog = false
+                focusManager.clearFocus()
+                onSelectSingle(track)
             },
             onClear = {
                 smartFilterDef = null
@@ -689,7 +707,7 @@ fun CadenceLibraryPickerScreen(
             val allActiveSelected = activeCandidateIds.isNotEmpty() &&
                 activeCandidateIds.all { it in selectedIdSet }
             val isMainFabClearMode = allActiveSelected || (activeCandidateIds.isEmpty() && selectedTrackIds.isNotEmpty())
-            val bottomListPad = if (showPickerSelectAllFab) 136.dp else 80.dp
+            val bottomListPad = if (showPickerSelectAllFab) 136.dp else 88.dp
 
             Box(
                 modifier = Modifier
@@ -1022,15 +1040,11 @@ fun CadenceLibraryPickerScreen(
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
                 ) {
-                    SmartSearchMiniFab(
-                        isActive = smartFilterDef != null,
-                        onClick = { showSmartSearchDialog = true },
-                        testTag = "library_picker_smart_search_fab"
-                    )
                     if (showPickerSelectAllFab) {
-                        SelectAllMainFab(
-                            isClearMode = isMainFabClearMode,
-                            onToggleSelectAllOrClear = {
+                        SelectAllMiniFab(
+                            allSelected = allActiveSelected,
+                            contentDescription = if (isMainFabClearMode) "Clear Selection" else "Select All",
+                            onToggleSelectAll = {
                                 selectedTrackIds = when {
                                     activeCandidateIds.isEmpty() -> emptyList()
                                     allActiveSelected -> {
@@ -1043,6 +1057,11 @@ fun CadenceLibraryPickerScreen(
                             testTag = "library_picker_select_all_fab"
                         )
                     }
+                    SmartSearchMainFab(
+                        isActive = smartFilterDef != null,
+                        onClick = { showSmartSearchDialog = true },
+                        testTag = "library_picker_smart_search_fab"
+                    )
                 }
             }
 
@@ -1142,12 +1161,22 @@ fun PlaylistTrackPickerScreen(
 @Composable
 private fun PickerSmartSearchDialog(
     allTracks: List<TrackEntity>,
+    multiSelect: Boolean,
+    initialSelectedIds: Set<Long>,
     initialDef: SmartPlaylistDefinition?,
     initialLabel: String?,
-    onApply: (SmartPlaylistDefinition, String?) -> Unit,
+    onApply: (SmartPlaylistDefinition, String?, Set<Long>?) -> Unit,
+    onSelectSingleTrack: (TrackEntity) -> Unit,
     onClear: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val scope = rememberCoroutineScope()
+    val resultsListState = rememberLazyListState()
+
     val defaultDef = remember {
         SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
@@ -1162,65 +1191,335 @@ private fun PickerSmartSearchDialog(
                     )
                 )
             ),
+            sorts = listOf(SmartSortSpec(SortField.TITLE, SortDirection.ASC)),
             maxResults = 1000
         )
     }
     var draftDef by remember(initialDef) { mutableStateOf(initialDef ?: defaultDef) }
     var draftLabel by remember(initialLabel) { mutableStateOf(initialLabel) }
-    val previewCount = remember(draftDef, allTracks) {
-        SmartPlaylistEvaluator.evaluateInMemory(allTracks, draftDef).size
+    var showSortOptions by remember { mutableStateOf(false) }
+    var draftSelectedIds by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
+
+    val results = remember(draftDef, allTracks) {
+        SmartPlaylistEvaluator.evaluateInMemory(allTracks, draftDef)
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text("Smart Search Filter", maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        text = {
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
+        val (systemTop, systemBottom) = rememberFullScreenDialogSystemInsets()
+
+        BackHandler(onBack = onDismiss)
+
+        Surface(
+            color = MaterialTheme.colors.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = systemTop)
+                .testTag("picker_smart_search_screen")
+        ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    .fillMaxSize()
+                    .imePadding()
             ) {
-                RuleGroupEditorCard(
-                    group = draftDef.rootGroup,
-                    depth = 0,
-                    onChange = { updatedGroup ->
-                        draftLabel = null
-                        draftDef = draftDef.copy(rootGroup = updatedGroup)
-                    },
-                    onRemoveGroup = null
-                )
-                Text(
-                    text = "Matches $previewCount of ${allTracks.size} tracks",
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = MaterialTheme.colors.primary
-                )
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                if (initialDef != null) {
-                    TextButton(
-                        onClick = onClear,
-                        modifier = Modifier.testTag("picker_smart_clear_btn")
+                CadenceAdaptiveTopBar(
+                    elevation = 0.dp,
+                    modifier = Modifier.cadenceDoubleTapHeaderToTop(
+                        enabled = gesturePrefs.doubleTapHeaderScrollTop && results.isNotEmpty(),
+                        hapticEnabled = gesturePrefs.hapticFeedback
                     ) {
-                        SingleLineButtonLabel("CLEAR")
+                        scope.launch { resultsListState.scrollToItem(0) }
+                    },
+                    title = {
+                        Text(
+                            text = "Smart Rule Search",
+                            style = MaterialTheme.typography.h6,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                draftLabel = null
+                                draftDef = defaultDef
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Reset Rules")
+                        }
+                    }
+                )
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                val showMiniSelectAll = multiSelect && (results.isNotEmpty() || draftSelectedIds.isNotEmpty())
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(
+                        state = resultsListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = if (showMiniSelectAll) 80.dp else CadenceSpacing.xxl)
+                    ) {
+                        item(key = "picker_smart_rules", contentType = "rules") {
+                            RuleGroupEditorCard(
+                                group = draftDef.rootGroup,
+                                depth = 0,
+                                onChange = { updatedGroup ->
+                                    draftLabel = null
+                                    draftDef = draftDef.copy(rootGroup = updatedGroup)
+                                },
+                                onRemoveGroup = null
+                            )
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+
+                        item(key = "picker_smart_sort_row", contentType = "sort_row") {
+                            val primarySort = draftDef.sorts.firstOrNull() ?: SmartSortSpec()
+                            var sortMenuOpen by remember { mutableStateOf(false) }
+                            Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { showSortOptions = !showSortOptions }
+                                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Sort: ${primarySort.field.label} (${if (primarySort.direction == SortDirection.DESC) "Desc" else "Asc"}) • Max ${draftDef.maxResults}",
+                                            style = MaterialTheme.typography.caption.tabular(),
+                                            color = ext.subtleText,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = if (showSortOptions) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                                            contentDescription = "Toggle Sort & Limit",
+                                            tint = MaterialTheme.colors.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    if (showSortOptions) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
+                                        ) {
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                OutlinedButton(
+                                                    onClick = { sortMenuOpen = true },
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    SingleLineButtonLabel(
+                                                        text = "Sort: ${primarySort.field.label}",
+                                                        style = MaterialTheme.typography.caption,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                                    SortField.entries.forEach { sf ->
+                                                        DropdownMenuItem(
+                                                            onClick = {
+                                                                draftDef = draftDef.copy(sorts = listOf(primarySort.copy(field = sf)))
+                                                                sortMenuOpen = false
+                                                            }
+                                                        ) {
+                                                            Text(sf.label)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            CadenceFilterChip(
+                                                selected = primarySort.direction == SortDirection.DESC,
+                                                onClick = {
+                                                    val nextDir = if (primarySort.direction == SortDirection.DESC) SortDirection.ASC else SortDirection.DESC
+                                                    draftDef = draftDef.copy(sorts = listOf(primarySort.copy(direction = nextDir)))
+                                                },
+                                                label = if (primarySort.direction == SortDirection.DESC) "Desc" else "Asc"
+                                            )
+                                        }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
+                                        ) {
+                                            listOf(50, 100, 250, 500, 1000).forEach { limitVal ->
+                                                CadenceFilterChip(
+                                                    selected = draftDef.maxResults == limitVal,
+                                                    onClick = { draftDef = draftDef.copy(maxResults = limitVal) },
+                                                    label = "Max $limitVal"
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+
+                        searchTracksResultItems(
+                            tracks = results,
+                            currentTrackId = null,
+                            hPad = hPad,
+                            keyPrefix = "picker_smart",
+                            selectedIds = if (multiSelect) draftSelectedIds else emptySet(),
+                            forceSelectionMode = multiSelect,
+                            showHeaderPlayActions = false,
+                            showMoreButton = false,
+                            emptyTitle = "No Matching Tracks",
+                            emptySubtitle = "Adjust your rules above to match songs in your library.",
+                            emptyActionLabel = "Reset Rules",
+                            onEmptyAction = {
+                                draftLabel = null
+                                draftDef = defaultDef
+                            },
+                            onScrollToTop = {
+                                scope.launch {
+                                    if (ext.isLiteSpeed || ext.config.reducedMotion) resultsListState.scrollToItem(0)
+                                    else resultsListState.animateScrollToItem(0)
+                                }
+                            },
+                            onPlaySongs = { _, _ -> },
+                            onTrackClickOverride = { tr, _ ->
+                                if (multiSelect) {
+                                    draftSelectedIds = if (tr.id in draftSelectedIds) {
+                                        draftSelectedIds - tr.id
+                                    } else {
+                                        draftSelectedIds + tr.id
+                                    }
+                                } else {
+                                    onSelectSingleTrack(tr)
+                                }
+                            },
+                            onTrackLongClick = if (multiSelect) {
+                                { tr ->
+                                    draftSelectedIds = if (tr.id in draftSelectedIds) {
+                                        draftSelectedIds - tr.id
+                                    } else {
+                                        draftSelectedIds + tr.id
+                                    }
+                                }
+                            } else null,
+                            onToggleFavorite = {},
+                            onSwipePlayNext = {},
+                            onSwipeAddToQueue = {},
+                            onTrackMore = {}
+                        )
+                    }
+
+                    FastScrollLazyListOverlay(
+                        listState = resultsListState,
+                        itemCount = results.size,
+                        labelForIndex = { idx ->
+                            results.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                        }
+                    )
+
+                    if (showMiniSelectAll) {
+                        val resultIds = results.map { it.id }
+                        val allMatchedSelected = resultIds.isNotEmpty() && resultIds.all { it in draftSelectedIds }
+                        SelectAllMiniFab(
+                            allSelected = allMatchedSelected,
+                            contentDescription = if (allMatchedSelected) "Deselect All Matches" else "Select All Matches",
+                            onToggleSelectAll = {
+                                draftSelectedIds = when {
+                                    resultIds.isEmpty() -> emptySet()
+                                    allMatchedSelected -> draftSelectedIds - resultIds.toSet()
+                                    else -> draftSelectedIds + resultIds
+                                }
+                            },
+                            testTag = "picker_smart_search_select_all_fab",
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(16.dp)
+                        )
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    SingleLineButtonLabel("CANCEL")
-                }
-                Button(
-                    onClick = { onApply(draftDef, draftLabel ?: "Custom Rules") },
-                    modifier = Modifier.testTag("picker_smart_apply_btn")
-                ) {
-                    SingleLineButtonLabel("APPLY ($previewCount)")
+
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = CadenceSpacing.lg,
+                                end = CadenceSpacing.lg,
+                                top = CadenceSpacing.md,
+                                bottom = if (systemBottom > 0.dp) systemBottom + CadenceSpacing.sm else CadenceSpacing.md
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                    ) {
+                        if (initialDef != null) {
+                            OutlinedButton(
+                                onClick = onClear,
+                                shape = RoundedCornerShape(CadenceRadius.sm),
+                                border = BorderStroke(1.dp, ext.subtleBorder),
+                                contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                    .testTag("picker_smart_clear_btn")
+                            ) {
+                                SingleLineButtonLabel("CLEAR")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(CadenceRadius.sm),
+                                border = BorderStroke(1.dp, ext.subtleBorder),
+                                contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                            ) {
+                                SingleLineButtonLabel("CANCEL")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                onApply(
+                                    draftDef,
+                                    draftLabel ?: "Custom Rules",
+                                    if (multiSelect) draftSelectedIds else null
+                                )
+                            },
+                            shape = RoundedCornerShape(CadenceRadius.sm),
+                            elevation = cadenceButtonElevation(),
+                            contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                .testTag("picker_smart_apply_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineButtonLabel("APPLY (${results.size})")
+                        }
+                    }
                 }
             }
         }
-    )
+    }
 }
 

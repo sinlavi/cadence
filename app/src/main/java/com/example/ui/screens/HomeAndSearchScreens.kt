@@ -2344,6 +2344,9 @@ internal fun LazyListScope.searchTracksResultItems(
     hPad: Dp,
     keyPrefix: String = "sr",
     selectedIds: Set<Long> = emptySet(),
+    forceSelectionMode: Boolean? = null,
+    showHeaderPlayActions: Boolean = true,
+    showMoreButton: Boolean = true,
     emptyTitle: String = "No Matching Songs",
     emptySubtitle: String = "Adjust your search or rule filters to match more tracks.",
     emptyActionLabel: String? = null,
@@ -2390,36 +2393,40 @@ internal fun LazyListScope.searchTracksResultItems(
                 color = MaterialTheme.colors.primary,
                 modifier = Modifier.weight(1f).padding(vertical = CadenceSpacing.sm)
             )
-            TextButton(
-                onClick = {
-                    onHeaderAction()
-                    onPlaySongs(tracks.shuffled(), 0)
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("${keyPrefix}_shuffle_btn")
-            ) {
-                SingleLineButtonLabel("SHUFFLE")
-            }
-            TextButton(
-                onClick = {
-                    onHeaderAction()
-                    onPlaySongs(tracks, 0)
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("${keyPrefix}_play_all_btn")
-            ) {
-                SingleLineButtonLabel("PLAY ALL")
+            if (showHeaderPlayActions) {
+                TextButton(
+                    onClick = {
+                        onHeaderAction()
+                        onPlaySongs(tracks.shuffled(), 0)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("${keyPrefix}_shuffle_btn")
+                ) {
+                    SingleLineButtonLabel("SHUFFLE")
+                }
+                TextButton(
+                    onClick = {
+                        onHeaderAction()
+                        onPlaySongs(tracks, 0)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("${keyPrefix}_play_all_btn")
+                ) {
+                    SingleLineButtonLabel("PLAY ALL")
+                }
             }
         }
     }
 
+    val effectiveSelectionMode = forceSelectionMode ?: selectedIds.isNotEmpty()
     itemsIndexed(tracks, key = { _, t -> "${keyPrefix}_${t.id}" }, contentType = { _, _ -> "track" }) { idx, track ->
         val isSelected = track.id in selectedIds
         TrackListItem(
             track = track,
             isPlayingCurrent = currentTrackId == track.id,
             isSelected = isSelected,
-            selectionMode = selectedIds.isNotEmpty(),
+            selectionMode = effectiveSelectionMode,
+            showMoreButton = showMoreButton,
             onClick = {
                 if (onTrackClickOverride != null) {
                     onTrackClickOverride(track, idx)

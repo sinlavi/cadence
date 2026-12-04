@@ -1946,7 +1946,10 @@ fun CadenceApp(
                                 }
                                 HomeShortcutKind.GENRE -> navController.navigate(CadenceRoute.GenreDetail(item.targetKey))
                                 HomeShortcutKind.YEAR -> item.targetKey.toIntOrNull()?.let { navController.navigate(CadenceRoute.YearDetail(it)) }
-                                HomeShortcutKind.MIX -> viewModel.personalizedMixes.value.firstOrNull { it.id == item.targetKey }?.let {
+                                HomeShortcutKind.MIX -> (
+                                    viewModel.personalizedMixes.value.firstOrNull { it.id == item.targetKey }
+                                        ?: viewModel.allHistoricalMixes.value.firstOrNull { it.id == item.targetKey }
+                                    )?.let {
                                     navController.navigate(CadenceRoute.GeneratedMixDetail(it.id))
                                 }
                             }
@@ -3003,8 +3006,10 @@ fun CadenceApp(
                                         composable<CadenceRoute.GeneratedMixDetail> { entry ->
                                             val route = entry.toRoute<CadenceRoute.GeneratedMixDetail>()
                                             val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
+                                            val historicalMixes by viewModel.allHistoricalMixes.collectAsStateWithLifecycle()
                                             val mixCoverMap by viewModel.mixCoverMap.collectAsStateWithLifecycle()
                                             val mix = personalizedMixes.firstOrNull { it.id == route.mixId }
+                                                ?: historicalMixes.firstOrNull { it.id == route.mixId }
                                             val tracks by remember(route.mixId) {
                                                 viewModel.observeMixTracks(route.mixId)
                                             }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -3046,7 +3051,10 @@ fun CadenceApp(
                                                 viewModel = viewModel,
                                                 sortScreenKey = "mix_${route.mixId}",
                                                 fabPage = PlayShuffleFabPage.MIXES,
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = mix?.badge?.let { "MIX • $it" } ?: "GENERATED MIX",
+                                                descriptionText = mix?.subtitle,
+                                                heroIcon = AppIcons.AutoAwesome
                                             )
                                         }
 
@@ -3114,7 +3122,10 @@ fun CadenceApp(
                                                 viewModel = viewModel,
                                                 sortScreenKey = "playlist_${route.playlistId}",
                                                 fabPage = PlayShuffleFabPage.PLAYLIST,
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "PLAYLIST",
+                                                descriptionText = plMeta?.description?.takeIf { it.isNotBlank() },
+                                                heroIcon = AppIcons.PlaylistPlay
                                             )
                                         }
 
@@ -3160,7 +3171,10 @@ fun CadenceApp(
                                                 viewModel = viewModel,
                                                 sortScreenKey = "smart_${route.smartPlaylistId}",
                                                 fabPage = PlayShuffleFabPage.PLAYLIST,
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "SMART PLAYLIST",
+                                                descriptionText = sp?.description?.takeIf { it.isNotBlank() },
+                                                heroIcon = AppIcons.AutoAwesome
                                             )
                                         }
 
@@ -3205,7 +3219,10 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "folder_${route.folderPath}",
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "FOLDER",
+                                                descriptionText = route.folderPath,
+                                                heroIcon = AppIcons.Folder
                                             )
                                         }
 
@@ -3250,7 +3267,9 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "genre_${route.genreName}",
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "GENRE",
+                                                heroIcon = AppIcons.Category
                                             )
                                         }
 
@@ -3295,7 +3314,9 @@ fun CadenceApp(
                                                 },
                                                 viewModel = viewModel,
                                                 sortScreenKey = "year_${route.year}",
-                                                onOpenShortcut = ::executeHomeShortcut
+                                                onOpenShortcut = ::executeHomeShortcut,
+                                                heroBadgeText = "YEAR",
+                                                heroIcon = AppIcons.CalendarToday
                                             )
                                         }
                                     }
