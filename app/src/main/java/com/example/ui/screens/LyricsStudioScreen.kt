@@ -24,6 +24,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,11 +44,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -55,6 +61,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
@@ -71,6 +79,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
+import androidx.compose.material.SnackbarHostState
 import androidx.compose.material.Surface
 import androidx.compose.material.Switch
 import androidx.compose.material.Tab
@@ -101,15 +110,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -128,10 +144,15 @@ import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsLookupResult
 import com.example.data.tagger.TagWriteOutcome
+import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceButtonDefaults
+import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
+import com.example.ui.components.CadenceStringTabStrip
+import com.example.ui.components.CadenceSwipeDismissSnackbarHost
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KaraokeCountdownCue
 import com.example.ui.components.KaraokeSweepText
@@ -142,6 +163,7 @@ import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadenceHorizontalTabSwipe
 import com.example.ui.components.cadenceSliderDoubleTapReset
+import com.example.ui.components.cleanUiTag
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.icons.AppIcons
 import com.example.player.NeuralSeparationState
@@ -239,6 +261,7 @@ internal fun resolveLyricCardPalette(
 fun LyricsScreen(
     trackId: Long,
     startInEditor: Boolean,
+    autoFetchOnline: Boolean = false,
     viewModel: MainViewModel,
     artworkPalette: ArtworkPaletteColors?,
     onBack: () -> Unit,
@@ -368,11 +391,27 @@ fun LyricsScreen(
         }
     }
 
-    fun runProviderSearch(overrideQuery: String? = null) {
+    var isApplyingCandidate by remember { mutableStateOf(false) }
+
+    fun runProviderSearch(overrideQuery: String? = null, forceNetworkEnabled: Boolean = false) {
         val t = track ?: return
+        if (overrideQuery == null && customSearchQuery.isBlank()) {
+            customSearchQuery = listOf(t.artist, t.title)
+                .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
+                .joinToString(" ")
+                .ifBlank { t.fileName }
+        }
+        val effectiveSettings = if (forceNetworkEnabled) settings.copy(networkLookupsEnabled = true) else settings
+        showCandidateDialog = true
+        if (!effectiveSettings.networkLookupsEnabled) {
+            candidates = emptyList()
+            searchWarnings = listOf("Online lyrics lookups are disabled in Privacy settings.")
+            isSearching = false
+            return
+        }
         isSearching = true
         scope.launch {
-            val res = viewModel.container.lyricsRepository.searchProviders(t, settings, overrideQuery)
+            val res = viewModel.container.lyricsRepository.searchProviders(t, effectiveSettings, overrideQuery)
             isSearching = false
             when (res) {
                 is LyricsLookupResult.Success -> {
@@ -380,9 +419,24 @@ fun LyricsScreen(
                     searchWarnings = res.warnings
                     showCandidateDialog = true
                 }
-                is LyricsLookupResult.OfflineOrDisabled -> viewModel.showMessage(res.message)
-                is LyricsLookupResult.Error -> viewModel.showMessage(res.message)
+                is LyricsLookupResult.OfflineOrDisabled -> {
+                    candidates = emptyList()
+                    searchWarnings = listOf(res.message)
+                    showCandidateDialog = true
+                }
+                is LyricsLookupResult.Error -> {
+                    searchWarnings = listOf(res.message)
+                    viewModel.showMessage(res.message)
+                }
             }
+        }
+    }
+
+    var didAutoFetchOnline by remember(trackId, autoFetchOnline) { mutableStateOf(false) }
+    LaunchedEffect(track?.id, autoFetchOnline) {
+        if (autoFetchOnline && !didAutoFetchOnline && track != null) {
+            didAutoFetchOnline = true
+            runProviderSearch()
         }
     }
 
@@ -517,173 +571,61 @@ fun LyricsScreen(
     }
 
     if (showCandidateDialog) {
-        Dialog(
-            onDismissRequest = { showCandidateDialog = false },
-            properties = DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
-        ) {
-            Surface(
-                color = MaterialTheme.colors.background,
-                elevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .testTag("lyrics_search_results_dialog")
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    CadenceAdaptiveTopBar(
-                        elevation = 0.dp,
-                        navigationIcon = {
-                            IconButton(
-                                onClick = { showCandidateDialog = false },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Close")
-                            }
-                        },
-                        title = {
-                            Column {
-                                Text("Lyrics Search Results", style = MaterialTheme.typography.h6)
-                                track?.let {
-                                    Text(
-                                        text = "${it.title} • ${it.artist}",
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+        val activeTrack = track
+        OnlineLyricsSearchDialog(
+            trackTitle = activeTrack?.title.orEmpty(),
+            trackArtist = activeTrack?.artist.orEmpty(),
+            trackAlbum = activeTrack?.album.orEmpty(),
+            trackDurationMs = activeTrack?.durationMs ?: 0L,
+            currentArtworkUri = activeTrack?.artworkUri,
+            currentContentUri = activeTrack?.contentUri,
+            query = customSearchQuery,
+            onQueryChange = { customSearchQuery = it },
+            candidates = candidates,
+            warnings = searchWarnings,
+            isSearching = isSearching,
+            isApplying = isApplyingCandidate,
+            networkAllowed = settings.networkLookupsEnabled,
+            onEnableOnlineLookups = {
+                viewModel.updateSettings { it.copy(networkLookupsEnabled = true) }
+                runProviderSearch(customSearchQuery.ifBlank { null }, forceNetworkEnabled = true)
+            },
+            onSearch = { q -> runProviderSearch(q) },
+            onConfirmCandidate = { cand ->
+                val t = track ?: return@OnlineLyricsSearchDialog
+                fun applyPickedCandidate() {
+                    isApplyingCandidate = true
+                    scope.launch {
+                        try {
+                            val (parsed, saveOutcome) = engine.applyCandidateWithOutcome(t, cand, storageMode, settings)
+                            plainDraft = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                            when (saveOutcome) {
+                                is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
+                                    writePermissionHelper.requestRuntimeStoragePermission { applyPickedCandidate() }
+                                }
+                                is TagWriteOutcome.NeedsFolderWriteAccess -> {
+                                    writePermissionHelper.requestFolderWriteAccess(saveOutcome.folderHint, saveOutcome.reason) { applyPickedCandidate() }
+                                }
+                                is TagWriteOutcome.NeedsUserPermission -> {
+                                    writePermissionHelper.requestPendingIntent(saveOutcome.pendingIntent) { applyPickedCandidate() }
+                                }
+                                is TagWriteOutcome.Failure -> viewModel.showMessage(saveOutcome.reason)
+                                else -> {
+                                    showCandidateDialog = false
+                                    viewModel.showMessage("Loaded lyrics from ${cand.provider.displayName}.")
                                 }
                             }
-                        }
-                    )
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
-                        ) {
-                            OutlinedTextField(
-                                value = customSearchQuery,
-                                onValueChange = { customSearchQuery = it },
-                                label = { Text("Refine search query") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(CadenceSpacing.xs))
-                            Button(
-                                onClick = { runProviderSearch(customSearchQuery) },
-                                elevation = cadenceButtonElevation(),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                                modifier = Modifier
-                                    .padding(top = 8.dp)
-                                    .fillMaxHeight()
-                            ) { SingleLineButtonLabel("Go") }
-                        }
-                        searchWarnings.forEach { w ->
-                            Text(
-                                w,
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                modifier = Modifier.padding(top = CadenceSpacing.xs)
-                            )
-                        }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                    if (candidates.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(CadenceSpacing.lg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "No matching lyrics found across enabled providers.",
-                                style = MaterialTheme.typography.body2,
-                                color = ext.subtleText,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
-                        ) {
-                            items(candidates) { cand ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val t = track ?: return@clickable
-                                            showCandidateDialog = false
-                                            fun applyPickedCandidate() {
-                                                scope.launch {
-                                                    val (parsed, saveOutcome) = engine.applyCandidateWithOutcome(t, cand, storageMode, settings)
-                                                    plainDraft = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
-                                                    when (saveOutcome) {
-                                                        is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
-                                                            writePermissionHelper.requestRuntimeStoragePermission { applyPickedCandidate() }
-                                                        }
-                                                        is TagWriteOutcome.NeedsFolderWriteAccess -> {
-                                                            writePermissionHelper.requestFolderWriteAccess(saveOutcome.folderHint, saveOutcome.reason) { applyPickedCandidate() }
-                                                        }
-                                                        is TagWriteOutcome.NeedsUserPermission -> {
-                                                            writePermissionHelper.requestPendingIntent(saveOutcome.pendingIntent) { applyPickedCandidate() }
-                                                        }
-                                                        is TagWriteOutcome.Failure -> viewModel.showMessage(saveOutcome.reason)
-                                                        else -> viewModel.showMessage("Loaded lyrics from ${cand.provider.displayName}.")
-                                                    }
-                                                }
-                                            }
-                                            applyPickedCandidate()
-                                        }
-                                        .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            cand.trackName,
-                                            style = MaterialTheme.typography.subtitle2,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Spacer(Modifier.width(CadenceSpacing.xs))
-                                        Surface(color = ext.primaryContainer, shape = MaterialTheme.shapes.small) {
-                                            Text(
-                                                text = if (!cand.syncedLyrics.isNullOrBlank()) "SYNCED • ${(cand.confidenceScore * 100).toInt()}%" else "PLAIN • ${(cand.confidenceScore * 100).toInt()}%",
-                                                style = MaterialTheme.typography.overline.tabular(),
-                                                color = ext.onPrimaryContainer,
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        "${cand.artistName} • ${cand.provider.displayName}",
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                            }
+                        } finally {
+                            isApplyingCandidate = false
                         }
                     }
                 }
+                applyPickedCandidate()
+            },
+            onDismiss = {
+                if (!isApplyingCandidate) showCandidateDialog = false
             }
-        }
+        )
     }
 
     val listState = rememberLazyListState()
@@ -1198,16 +1140,47 @@ fun LyricsScreen(
                             CircularProgressIndicator(color = highlightColor)
                         }
                     } else if (lines.isEmpty()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            if (!settings.hasDismissedMissingLyricsHint && track != null) {
+                                CadenceContextualHintBanner(
+                                    title = "No Lyrics Saved Yet",
+                                    message = "Search LRCLIB online in one tap, or run Auto Lyric Fetcher in Tools for your whole library.",
+                                    icon = AppIcons.Lyrics,
+                                    actionLabel = "SEARCH ONLINE",
+                                    onAction = { runProviderSearch() },
+                                    onDismiss = {
+                                        viewModel.updateSettings { it.copy(hasDismissedMissingLyricsHint = true) }
+                                    },
+                                    bannerTag = "lyrics_missing_hint_banner",
+                                    actionTag = "lyrics_missing_hint_action_btn",
+                                    dismissTag = "lyrics_missing_hint_dismiss_btn"
+                                )
+                            }
                             EmptyStateView(
                                 title = "No Lyrics Loaded",
                                 subtitle = "Fetch synchronized LRC lyrics from LRCLIB, import a .lrc file, or tap Edit to type & sync manually.",
                                 actionLabel = "Search LRCLIB",
                                 onAction = { runProviderSearch() },
-                                icon = AppIcons.MusicNote
+                                icon = AppIcons.MusicNote,
+                                modifier = Modifier.weight(1f).fillMaxWidth()
                             )
                         }
                     } else {
+                        if (!syncState.isSynced && !settings.hasDismissedUnsyncedLyricsHint && track != null) {
+                            CadenceContextualHintBanner(
+                                title = "Plain Lyrics • Not Time-Synced",
+                                message = "Search LRCLIB for timestamped LRC lines, or switch to Timeline Sync in Edit.",
+                                icon = AppIcons.Schedule,
+                                actionLabel = "FIND LRC",
+                                onAction = { runProviderSearch() },
+                                onDismiss = {
+                                    viewModel.updateSettings { it.copy(hasDismissedUnsyncedLyricsHint = true) }
+                                },
+                                bannerTag = "lyrics_unsynced_hint_banner",
+                                actionTag = "lyrics_unsynced_hint_action_btn",
+                                dismissTag = "lyrics_unsynced_hint_dismiss_btn"
+                            )
+                        }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -2186,5 +2159,704 @@ private fun LyricsSyncTimestampText(progressFlow: StateFlow<PlaybackProgressStat
         color = MaterialTheme.colors.primary,
         maxLines = 1
     )
+}
+
+private enum class LyricsCandidateTypeFilter {
+    ALL,
+    SYNCED,
+    PLAIN
+}
+
+private fun extractLyricsSnippet(cand: LyricsCandidate): String {
+    if (cand.instrumental) return "Instrumental track"
+    val raw = cand.plainLyrics?.takeIf { it.isNotBlank() } ?: cand.syncedLyrics.orEmpty()
+    if (raw.isBlank()) return ""
+    val parsed = LrcParser.parse(raw)
+    val previewLines = parsed.lines
+        .map { it.text.trim() }
+        .filter { it.isNotBlank() }
+        .take(2)
+    return if (previewLines.isNotEmpty()) {
+        previewLines.joinToString(" / ")
+    } else {
+        raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString(" / ")
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun OnlineLyricsSearchDialog(
+    trackTitle: String,
+    trackArtist: String,
+    trackAlbum: String,
+    trackDurationMs: Long,
+    currentArtworkUri: String?,
+    currentContentUri: String?,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    candidates: List<LyricsCandidate>,
+    warnings: List<String>,
+    isSearching: Boolean,
+    isApplying: Boolean = false,
+    networkAllowed: Boolean = true,
+    alertMessage: String? = null,
+    onClearAlertMessage: () -> Unit = {},
+    onEnableOnlineLookups: (() -> Unit)? = null,
+    onSearch: (String) -> Unit,
+    onConfirmCandidate: (LyricsCandidate) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val focusManager = LocalFocusManager.current
+
+    var selectedCandidate by remember(candidates) { mutableStateOf<LyricsCandidate?>(null) }
+    var typeFilter by remember(candidates) { mutableStateOf(LyricsCandidateTypeFilter.ALL) }
+
+    val syncedCount = remember(candidates) { candidates.count { !it.syncedLyrics.isNullOrBlank() } }
+    val plainCount = remember(candidates) { candidates.count { it.syncedLyrics.isNullOrBlank() } }
+    val filteredCandidates = remember(candidates, typeFilter) {
+        when (typeFilter) {
+            LyricsCandidateTypeFilter.ALL -> candidates
+            LyricsCandidateTypeFilter.SYNCED -> candidates.filter { !it.syncedLyrics.isNullOrBlank() }
+            LyricsCandidateTypeFilter.PLAIN -> candidates.filter { it.syncedLyrics.isNullOrBlank() }
+        }
+    }
+
+    val dialogSnackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(alertMessage) {
+        val msg = alertMessage ?: return@LaunchedEffect
+        dialogSnackbarHostState.showSnackbar(msg)
+        onClearAlertMessage()
+    }
+
+    Dialog(
+        onDismissRequest = {
+            if (!isApplying) {
+                if (selectedCandidate != null) selectedCandidate = null else onDismiss()
+            }
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = !isApplying,
+            dismissOnClickOutside = false
+        )
+    ) {
+        BackHandler(enabled = !isApplying) {
+            if (selectedCandidate != null) {
+                selectedCandidate = null
+            } else {
+                onDismiss()
+            }
+        }
+        Surface(
+            color = MaterialTheme.colors.background,
+            elevation = 0.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
+                .testTag("lyrics_search_results_dialog")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                val activeCand = selectedCandidate
+                if (activeCand == null) {
+                    // Step 1: Track Picker-style Header + Tab Strip + Inline Search Bar + Track List Results
+                    val vPad = ext.config.density.rowVerticalPaddingDp.dp
+                    val hStartPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+                    val hEndPad = CadenceSpacing.md
+                    val artSize = if (isCompact) 44.dp else 48.dp
+                    val artGap = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+                    val dividerColor = ext.dividerColor
+                    val indentDp = hStartPad + artSize + artGap
+
+                    val lyricsTabLabels = remember(candidates.size, syncedCount, plainCount) {
+                        listOf(
+                            if (candidates.isNotEmpty()) "All (${candidates.size})" else "All",
+                            if (syncedCount > 0) "Synced LRC ($syncedCount)" else "Synced LRC",
+                            if (plainCount > 0) "Plain Text ($plainCount)" else "Plain Text"
+                        )
+                    }
+                    val selectedTabIdx = when (typeFilter) {
+                        LyricsCandidateTypeFilter.ALL -> 0
+                        LyricsCandidateTypeFilter.SYNCED -> 1
+                        LyricsCandidateTypeFilter.PLAIN -> 2
+                    }
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            color = ext.elevatedSurface,
+                            elevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                                CadenceAdaptiveTopBar(
+                                    backgroundColor = Color.Transparent,
+                                    elevation = 0.dp,
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = onDismiss,
+                                            enabled = !isApplying,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("lyrics_search_close_btn")
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Close Lyrics Search")
+                                        }
+                                    },
+                                    title = {
+                                        Column {
+                                            Text(
+                                                text = "Online Lyrics Search",
+                                                style = MaterialTheme.typography.h6,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}",
+                                                style = MaterialTheme.typography.caption.tabular(),
+                                                color = ext.subtleText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    },
+                                    actions = {
+                                        if (isSearching) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier
+                                                    .padding(end = CadenceSpacing.md)
+                                                    .size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+
+                                CadenceStringTabStrip(
+                                    tabs = lyricsTabLabels,
+                                    selectedIndex = selectedTabIdx,
+                                    onSelectTab = { idx ->
+                                        typeFilter = when (idx) {
+                                            1 -> LyricsCandidateTypeFilter.SYNCED
+                                            2 -> LyricsCandidateTypeFilter.PLAIN
+                                            else -> LyricsCandidateTypeFilter.ALL
+                                        }
+                                        focusManager.clearFocus()
+                                    },
+                                    tabTags = listOf("lyrics_search_tab_all", "lyrics_search_tab_synced", "lyrics_search_tab_plain"),
+                                    fullWidth = true,
+                                    backgroundColor = Color.Transparent
+                                )
+                            }
+                        }
+
+                        if (!networkAllowed) {
+                            Surface(
+                                color = ext.errorContainer,
+                                elevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Online lyrics lookups are disabled in Privacy settings.",
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (onEnableOnlineLookups != null) {
+                                        TextButton(
+                                            onClick = {
+                                                focusManager.clearFocus(force = true)
+                                                onEnableOnlineLookups()
+                                            },
+                                            modifier = Modifier.testTag("lyrics_search_enable_online_btn")
+                                        ) {
+                                            SingleLineButtonLabel("ENABLE", color = ext.onErrorContainer)
+                                        }
+                                    }
+                                }
+                            }
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+
+                        CadenceInlineSearchBar(
+                            query = query,
+                            onQueryChange = onQueryChange,
+                            placeholder = "Search artist, song title, or album...",
+                            onSubmit = {
+                                if (query.isNotBlank() && !isSearching && networkAllowed) {
+                                    onSearch(query)
+                                }
+                            },
+                            inputTestTag = "lyrics_search_query_input",
+                            trailingContent = {
+                                TextButton(
+                                    onClick = {
+                                        focusManager.clearFocus(force = true)
+                                        onSearch(query)
+                                    },
+                                    enabled = !isSearching && query.isNotBlank() && networkAllowed,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("lyrics_search_btn")
+                                ) {
+                                    SingleLineButtonLabel(
+                                        text = if (isSearching) "..." else "SEARCH",
+                                        color = if (!isSearching && query.isNotBlank() && networkAllowed) {
+                                            MaterialTheme.colors.primary
+                                        } else {
+                                            ext.subtleText.copy(alpha = 0.5f)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+
+                        // Full-width summary strip matching Track Picker's track count band
+                        Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val durationSuffix = trackDurationMs.takeIf { it > 0L }
+                                    ?.let { " • ${TextNormalizer.formatDuration(it)}" }
+                                    .orEmpty()
+                                Text(
+                                    text = "Target: ${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}$durationSuffix",
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!isSearching) {
+                                    Spacer(Modifier.width(CadenceSpacing.sm))
+                                    Text(
+                                        text = "${filteredCandidates.size} ${if (filteredCandidates.size == 1) "result" else "results"}",
+                                        style = MaterialTheme.typography.caption.tabular(),
+                                        color = MaterialTheme.colors.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        if (warnings.isNotEmpty() && networkAllowed) {
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                            Surface(
+                                color = ext.tonalSurface,
+                                elevation = 0.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs)) {
+                                    warnings.forEach { w ->
+                                        Text(
+                                            text = w,
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isSearching) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        }
+
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            when {
+                                isSearching && candidates.isEmpty() -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(CadenceSpacing.xl),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(34.dp))
+                                        Spacer(Modifier.height(CadenceSpacing.md))
+                                        Text(
+                                            text = "Searching LRCLIB & lyrics providers…",
+                                            style = MaterialTheme.typography.body2,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colors.onBackground,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Checking time-synced LRC & plain lyrics matches",
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                filteredCandidates.isEmpty() -> {
+                                    EmptyStateView(
+                                        title = "No Lyrics Matches",
+                                        subtitle = if (networkAllowed) {
+                                            "Try simplifying the query above to Artist + Song Title without Remix or Live labels."
+                                        } else {
+                                            "Enable online lookups above to search LRCLIB and lyrics providers."
+                                        },
+                                        icon = AppIcons.Lyrics
+                                    )
+                                }
+                                else -> {
+                                    LazyColumn(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("lyrics_search_results_list"),
+                                        contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                                    ) {
+                                        itemsIndexed(
+                                            items = filteredCandidates,
+                                            key = { idx, c -> "${c.provider.name}_${c.externalId}_${c.trackName}_$idx" },
+                                            contentType = { _, _ -> "lyrics_candidate" }
+                                        ) { index, cand ->
+                                            val hasSynced = !cand.syncedLyrics.isNullOrBlank()
+                                            val scorePct = (cand.confidenceScore * 100).toInt().coerceIn(0, 100)
+                                            val isTopSynced = index == 0 && hasSynced && scorePct >= 75
+                                            val snippet = remember(cand) { extractLyricsSnippet(cand) }
+                                            val rowBg = if (isTopSynced) {
+                                                ext.primaryContainer.copy(alpha = 0.25f)
+                                            } else {
+                                                MaterialTheme.colors.surface
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clipToBounds()
+                                                    .background(rowBg)
+                                                    .clickable(enabled = !isSearching && !isApplying) {
+                                                        focusManager.clearFocus(force = true)
+                                                        selectedCandidate = cand
+                                                    }
+                                                    .drawBehind {
+                                                        val strokePx = 0.6.dp.toPx()
+                                                        val y = size.height - strokePx / 2f
+                                                        drawLine(
+                                                            color = dividerColor,
+                                                            start = Offset(indentDp.toPx(), y),
+                                                            end = Offset(size.width, y),
+                                                            strokeWidth = strokePx
+                                                        )
+                                                    }
+                                                    .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad)
+                                                    .testTag("lyrics_search_result_$index"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                TrackArtwork(
+                                                    artworkUri = currentArtworkUri,
+                                                    contentUri = currentContentUri,
+                                                    contentDescription = cand.trackName,
+                                                    placeholderKind = ArtworkKind.TRACK,
+                                                    modifier = Modifier.size(artSize)
+                                                )
+                                                Spacer(Modifier.width(artGap))
+                                                Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                                    Text(
+                                                        text = cand.trackName,
+                                                        style = MaterialTheme.typography.subtitle1,
+                                                        fontWeight = if (isTopSynced) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isTopSynced) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(Modifier.height(3.dp))
+                                                    val artistAlbum = listOfNotNull(
+                                                        cand.artistName.takeIf { it.isNotBlank() },
+                                                        cand.albumName?.takeIf { it.isNotBlank() },
+                                                        cand.provider.displayName
+                                                    ).joinToString(" • ")
+                                                    Text(
+                                                        text = artistAlbum,
+                                                        style = MaterialTheme.typography.body2,
+                                                        color = ext.subtleText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (snippet.isNotBlank()) {
+                                                        Text(
+                                                            text = snippet,
+                                                            style = MaterialTheme.typography.caption.copy(fontStyle = FontStyle.Italic),
+                                                            color = ext.subtleText.copy(alpha = 0.85f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.width(CadenceSpacing.sm))
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = if (hasSynced) ext.primaryContainer else ext.tonalSurface,
+                                                    border = if (hasSynced) null else BorderStroke(0.5.dp, ext.subtleBorder)
+                                                ) {
+                                                    Text(
+                                                        text = when {
+                                                            hasSynced -> "LRC"
+                                                            cand.instrumental -> "INST"
+                                                            else -> "TXT"
+                                                        },
+                                                        style = MaterialTheme.typography.overline,
+                                                        fontWeight = if (hasSynced) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (hasSynced) ext.onPrimaryContainer else MaterialTheme.colors.primary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = ext.tonalSurface,
+                                                    border = BorderStroke(0.5.dp, ext.subtleBorder)
+                                                ) {
+                                                    Text(
+                                                        text = "$scorePct%",
+                                                        style = MaterialTheme.typography.overline.tabular(),
+                                                        color = if (scorePct >= 80) MaterialTheme.colors.primary else ext.subtleText,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                cand.durationSec?.takeIf { it > 0 }?.let { sec ->
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = TextNormalizer.formatDuration(sec * 1000L),
+                                                        style = MaterialTheme.typography.caption.tabular(),
+                                                        color = ext.subtleText,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Step 2: Full-width Lyrics Preview & Apply Pane
+                    val cand = activeCand
+                    val hasSynced = !cand.syncedLyrics.isNullOrBlank()
+                    val previewLines = remember(cand) {
+                        val raw = cand.syncedLyrics?.takeIf { it.isNotBlank() } ?: cand.plainLyrics.orEmpty()
+                        LrcParser.parse(raw).lines
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .testTag("lyrics_search_preview_pane")
+                    ) {
+                        CadenceAdaptiveTopBar(
+                            elevation = 0.dp,
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = { if (!isApplying) selectedCandidate = null },
+                                    enabled = !isApplying,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("lyrics_search_preview_back_btn")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Results")
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = "Review Lyrics Match",
+                                        style = MaterialTheme.typography.h6,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${cand.provider.displayName} • ${(cand.confidenceScore * 100).toInt()}% match",
+                                        style = MaterialTheme.typography.caption,
+                                        color = MaterialTheme.colors.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { if (!isApplying) onDismiss() },
+                                    enabled = !isApplying,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close")
+                                }
+                            }
+                        )
+                        Divider(color = ext.dividerColor)
+
+                        Surface(
+                            color = ext.tonalSurface,
+                            elevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = cand.trackName,
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cand.artistName,
+                                    style = MaterialTheme.typography.body2,
+                                    color = MaterialTheme.colors.primary,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val meta = listOfNotNull(
+                                    cand.albumName?.takeIf { it.isNotBlank() },
+                                    cand.durationSec?.takeIf { it > 0 }?.let { TextNormalizer.formatDuration(it * 1000L) },
+                                    if (hasSynced) "Synced LRC (${previewLines.size} lines)" else "Plain Text (${previewLines.size} lines)"
+                                ).joinToString(" • ")
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                        if (cand.instrumental && previewLines.isEmpty()) {
+                            EmptyStateView(
+                                title = "Instrumental Track",
+                                subtitle = "This entry is marked as instrumental with no spoken lyrics.",
+                                icon = AppIcons.MusicNote
+                            )
+                        } else if (previewLines.isEmpty()) {
+                            EmptyStateView(
+                                title = "Empty Lyrics Text",
+                                subtitle = "No readable lyric lines were returned for this entry.",
+                                icon = AppIcons.Lyrics
+                            )
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colors.surface),
+                                contentPadding = PaddingValues(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(previewLines) { _, line ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (hasSynced) {
+                                            Text(
+                                                text = line.timeMs?.let { TextNormalizer.formatDuration(it) } ?: "--:--",
+                                                style = MaterialTheme.typography.caption.copy(fontFamily = JetBrainsMonoFamily).tabular(),
+                                                color = MaterialTheme.colors.primary.copy(alpha = 0.85f),
+                                                modifier = Modifier.width(48.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = line.text.ifBlank { "• • •" },
+                                            style = MaterialTheme.typography.body2,
+                                            color = MaterialTheme.colors.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Divider(color = ext.dividerColor)
+                        Surface(
+                            color = ext.elevatedSurface,
+                            elevation = cadenceSurfaceElevation(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { selectedCandidate = null },
+                                    enabled = !isApplying,
+                                    shape = RoundedCornerShape(CadenceRadius.sm),
+                                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("lyrics_search_back_to_results_btn")
+                                ) {
+                                    SingleLineButtonLabel("BACK TO RESULTS")
+                                }
+                                Button(
+                                    onClick = { onConfirmCandidate(cand) },
+                                    enabled = !isApplying,
+                                    shape = RoundedCornerShape(CadenceRadius.sm),
+                                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                    elevation = cadenceButtonElevation(),
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("lyrics_search_confirm_btn")
+                                ) {
+                                    if (isApplying) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = MaterialTheme.colors.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel("SAVING...")
+                                    } else {
+                                        SingleLineButtonLabel("APPLY LYRICS")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                CadenceSwipeDismissSnackbarHost(
+                    hostState = dialogSnackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = CadenceSpacing.sm)
+                )
+            }
+        }
+    }
 }
 

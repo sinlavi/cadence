@@ -39,11 +39,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -76,7 +78,6 @@ import androidx.compose.material.TextFieldDefaults
 import androidx.compose.material.TopAppBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -96,7 +97,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,6 +120,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.model.EditableTrackTags
 import com.example.core.model.MetadataCandidate
+import com.example.core.model.ProviderId
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.data.metadata.MetadataLookupResult
@@ -124,7 +129,8 @@ import com.example.data.tagger.ReadTagResult
 import com.example.data.tagger.TagWriteOutcome
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceButtonDefaults
-import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CadenceContextualHintBanner
+import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.components.CadenceSwipeDismissSnackbarHost
 import com.example.ui.components.EmptyStateView
@@ -156,6 +162,7 @@ fun TagEditorScreen(
     trackIds: List<Long>,
     viewModel: MainViewModel,
     startInDetails: Boolean = false,
+    autoFetchOnline: Boolean = false,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -388,24 +395,10 @@ fun TagEditorScreen(
         tags = next
     }
 
-    fun mergeCandidateIntoTags(base: EditableTrackTags, chosen: MetadataCandidate, batch: Boolean): EditableTrackTags {
-        return base.copy(
-            title = if (!batch && chosen.title.isNotBlank()) chosen.title else base.title,
-            artist = chosen.artist.ifBlank { base.artist },
-            album = chosen.album ?: base.album,
-            albumArtist = chosen.albumArtist ?: base.albumArtist,
-            genre = chosen.genre ?: base.genre,
-            year = chosen.year?.toString() ?: base.year,
-            releaseDate = chosen.releaseDate ?: base.releaseDate,
-            trackNumber = if (!batch) chosen.trackNumber?.toString() ?: base.trackNumber else base.trackNumber,
-            totalTracks = chosen.totalTracks?.toString() ?: base.totalTracks,
-            discNumber = if (!batch) chosen.discNumber?.toString() ?: base.discNumber else base.discNumber,
-            recordLabel = chosen.recordLabel ?: base.recordLabel,
-            isrc = chosen.isrc ?: base.isrc
-        )
-    }
+    fun mergeCandidateIntoTags(base: EditableTrackTags, chosen: MetadataCandidate, batch: Boolean): EditableTrackTags =
+        mergeMetadataCandidateIntoTags(base = base, chosen = chosen, batch = batch)
 
-    fun runOnlineLookup(overrideQuery: String? = null) {
+    fun runOnlineLookup(overrideQuery: String? = null, forceNetworkEnabled: Boolean = false) {
         val target = tracks.firstOrNull() ?: return
         if (overrideQuery == null && matcherQuery.isBlank()) {
             matcherQuery = listOf(target.artist, target.title)
@@ -413,9 +406,17 @@ fun TagEditorScreen(
                 .joinToString(" ")
                 .ifBlank { target.fileName }
         }
+        val effectiveSettings = if (forceNetworkEnabled) settings.copy(networkLookupsEnabled = true) else settings
+        showMatcherDialog = true
+        if (!effectiveSettings.networkLookupsEnabled) {
+            lookupCandidates = emptyList()
+            lookupNotices = listOf("Online metadata lookups are disabled in Privacy settings.")
+            isLookingUp = false
+            return
+        }
         isLookingUp = true
         scope.launch {
-            val res = viewModel.container.metadataRepository.searchMetadata(target, settings, overrideQuery)
+            val res = viewModel.container.metadataRepository.searchMetadata(target, effectiveSettings, overrideQuery)
             isLookingUp = false
             when (res) {
                 is MetadataLookupResult.Success -> {
@@ -429,6 +430,14 @@ fun TagEditorScreen(
                     showMatcherDialog = true
                 }
             }
+        }
+    }
+
+    var didAutoFetchOnline by remember(trackIds, autoFetchOnline) { mutableStateOf(false) }
+    LaunchedEffect(tracks, autoFetchOnline) {
+        if (autoFetchOnline && !didAutoFetchOnline && tracks.isNotEmpty()) {
+            didAutoFetchOnline = true
+            runOnlineLookup()
         }
     }
 
@@ -708,7 +717,7 @@ fun TagEditorScreen(
             onClearAlertMessage = { matcherAlertMessage = null },
             onEnableOnlineLookups = {
                 viewModel.updateSettings { it.copy(networkLookupsEnabled = true) }
-                runOnlineLookup(matcherQuery)
+                runOnlineLookup(matcherQuery.ifBlank { null }, forceNetworkEnabled = true)
             },
             onSearch = { q -> runOnlineLookup(q) },
             onConfirmMatch = { chosen, downloadArt, saveDirectly ->
@@ -928,6 +937,42 @@ fun TagEditorScreen(
                         .verticalScroll(rememberScrollState())
                         .testTag("tag_editor_edit_content")
                 ) {
+                    val missingCoreTags = tracks.isNotEmpty() && (
+                        (!isBatch && (
+                            tags.title.isBlank() ||
+                                tags.artist.isBlank() ||
+                                tags.artist.contains("unknown", ignoreCase = true) ||
+                                tags.album.isBlank() ||
+                                tags.album.contains("unknown", ignoreCase = true) ||
+                                (artworkBytes == null && !removeArtwork)
+                            )) ||
+                            (isBatch && (
+                                tracks.any {
+                                    it.artist.isBlank() ||
+                                        it.artist.contains("unknown", ignoreCase = true) ||
+                                        it.album.isBlank() ||
+                                        it.album.contains("unknown", ignoreCase = true) ||
+                                        (!it.hasEmbeddedArtwork && it.artworkUri == null)
+                                }
+                            ))
+                        )
+                    if (missingCoreTags && !settings.hasDismissedTagEditorOnlineHint) {
+                        CadenceContextualHintBanner(
+                            title = if (isBatch) "Incomplete Tags in ${tracks.size} Tracks" else "Missing Tags or Cover Art",
+                            message = "Auto-Match searches iTunes, Deezer & MusicBrainz to fill verified metadata and artwork.",
+                            icon = AppIcons.AutoFixHigh,
+                            actionLabel = "AUTO-MATCH",
+                            onAction = { runOnlineLookup() },
+                            onDismiss = {
+                                viewModel.updateSettings { it.copy(hasDismissedTagEditorOnlineHint = true) }
+                            },
+                            horizontalPadding = hPad,
+                            bannerTag = "tag_editor_online_hint_banner",
+                            actionTag = "tag_editor_online_hint_action_btn",
+                            dismissTag = "tag_editor_online_hint_dismiss_btn"
+                        )
+                    }
+
                     // Section 1: Full-width Artwork Studio Band
                     Surface(
                         color = MaterialTheme.colors.surface,
@@ -2057,23 +2102,45 @@ private fun TagSectionCard(
 private fun TagDiffRow(field: String, current: String, proposed: String) {
     val ext = LocalCadenceTheme.current
     if (proposed.isBlank() && current.isBlank()) return
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(field, style = MaterialTheme.typography.overline, color = ext.subtleText)
-        Text(
-            text = current.ifBlank { "(empty)" },
-            style = MaterialTheme.typography.caption,
-            color = ext.subtleText,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "-> ${proposed.ifBlank { "(unchanged)" }}",
-            style = MaterialTheme.typography.body2,
-            fontWeight = FontWeight.Medium,
-            color = if (proposed.isNotBlank() && proposed != current) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+    val isChanged = proposed.isNotBlank() && proposed != current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = field.uppercase(),
+                    style = MaterialTheme.typography.overline,
+                    color = if (isChanged) MaterialTheme.colors.primary else ext.subtleText,
+                    fontWeight = if (isChanged) FontWeight.Bold else FontWeight.Medium
+                )
+                if (isChanged) {
+                    Text(
+                        text = "• UPDATED",
+                        style = MaterialTheme.typography.overline,
+                        color = MaterialTheme.colors.primary
+                    )
+                }
+            }
+            Text(
+                text = current.ifBlank { "(empty)" },
+                style = MaterialTheme.typography.caption,
+                color = ext.subtleText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "→ ${proposed.ifBlank { "(unchanged)" }}",
+                style = MaterialTheme.typography.body2,
+                fontWeight = if (isChanged) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isChanged) MaterialTheme.colors.onSurface else ext.subtleText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -2277,6 +2344,27 @@ private fun FilenameTemplateDialog(
     )
 }
 
+internal fun mergeMetadataCandidateIntoTags(
+    base: EditableTrackTags,
+    chosen: MetadataCandidate,
+    batch: Boolean
+): EditableTrackTags {
+    return base.copy(
+        title = if (!batch && chosen.title.isNotBlank()) chosen.title else base.title,
+        artist = chosen.artist.ifBlank { base.artist },
+        album = chosen.album ?: base.album,
+        albumArtist = chosen.albumArtist ?: base.albumArtist,
+        genre = chosen.genre ?: base.genre,
+        year = chosen.year?.toString() ?: base.year,
+        releaseDate = chosen.releaseDate ?: base.releaseDate,
+        trackNumber = if (!batch) chosen.trackNumber?.toString() ?: base.trackNumber else base.trackNumber,
+        totalTracks = chosen.totalTracks?.toString() ?: base.totalTracks,
+        discNumber = if (!batch) chosen.discNumber?.toString() ?: base.discNumber else base.discNumber,
+        recordLabel = chosen.recordLabel ?: base.recordLabel,
+        isrc = chosen.isrc ?: base.isrc
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnlineMetadataMatcherDialog(
@@ -2313,11 +2401,37 @@ internal fun OnlineMetadataMatcherDialog(
     var selectedCandidate by remember(candidates, initialSelectedCandidate) {
         mutableStateOf(initialSelectedCandidate)
     }
+    var selectedProviderFilter by remember(candidates) {
+        mutableStateOf<ProviderId?>(null)
+    }
     var applyMatchedArtwork by remember(selectedCandidate) {
         mutableStateOf(selectedCandidate?.artworkUrl != null)
     }
     var saveDirectlyChecked by remember(defaultSaveDirectly) {
         mutableStateOf(defaultSaveDirectly)
+    }
+    val providerCounts = remember(candidates) {
+        candidates.groupingBy { it.provider }.eachCount()
+    }
+    val tabProviders = remember(providerCounts) {
+        val baseProviders = listOf(ProviderId.ITUNES, ProviderId.DEEZER, ProviderId.MUSICBRAINZ)
+        val extraProviders = providerCounts.keys.filterNot { it in baseProviders }
+        val orderedProviders = baseProviders + extraProviders
+        buildList<Pair<ProviderId?, String>> {
+            add(null to if (candidates.isNotEmpty()) "All (${candidates.size})" else "All")
+            orderedProviders.forEach { provider ->
+                val count = providerCounts[provider] ?: 0
+                val label = if (count > 0) "${provider.displayName} ($count)" else provider.displayName
+                add(provider to label)
+            }
+        }
+    }
+    val selectedTabIdx = remember(tabProviders, selectedProviderFilter) {
+        tabProviders.indexOfFirst { it.first == selectedProviderFilter }.coerceAtLeast(0)
+    }
+    val filteredCandidates = remember(candidates, selectedProviderFilter) {
+        val filter = selectedProviderFilter
+        if (filter == null) candidates else candidates.filter { it.provider == filter }
     }
     val dialogSnackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(alertMessage) {
@@ -2347,55 +2461,93 @@ internal fun OnlineMetadataMatcherDialog(
         }
         Surface(
             color = MaterialTheme.colors.background,
+            elevation = 0.dp,
             modifier = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
                 .testTag("online_metadata_matcher_dialog")
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 val activeCand = selectedCandidate
                 if (activeCand == null) {
-                    // Step 1: Full-screen Metadata Search & Full-Width Results List
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                    ) {
-                        CadenceAdaptiveTopBar(
-                            title = {
-                                Column {
-                                    Text(
-                                        text = "Online Metadata Search",
-                                        style = MaterialTheme.typography.h6,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (isBatch) {
-                                            "$batchTrackCount tracks • ${cleanUiTag(trackTitle)}"
-                                        } else {
-                                            "${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}"
-                                        },
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            },
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = onDismiss,
-                                    enabled = !isApplying,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("tag_matcher_close_btn")
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Close Online Search")
-                                }
+                    // Step 1: Track Picker-style Header + Tab Strip + Inline Search Bar + Track List Results
+                    val vPad = ext.config.density.rowVerticalPaddingDp.dp
+                    val hStartPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+                    val hEndPad = CadenceSpacing.md
+                    val artSize = if (isCompact) 44.dp else 48.dp
+                    val artGap = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+                    val dividerColor = ext.dividerColor
+                    val indentDp = hStartPad + artSize + artGap
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            color = ext.elevatedSurface,
+                            elevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                                CadenceAdaptiveTopBar(
+                                    backgroundColor = Color.Transparent,
+                                    elevation = 0.dp,
+                                    title = {
+                                        Column {
+                                            Text(
+                                                text = "Online Metadata Search",
+                                                style = MaterialTheme.typography.h6,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (isBatch) {
+                                                    "$batchTrackCount tracks • ${cleanUiTag(trackTitle)}"
+                                                } else {
+                                                    "${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}"
+                                                },
+                                                style = MaterialTheme.typography.caption.tabular(),
+                                                color = ext.subtleText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    },
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = onDismiss,
+                                            enabled = !isApplying,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("tag_matcher_close_btn")
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Close Online Search")
+                                        }
+                                    },
+                                    actions = {
+                                        if (isLookingUp) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier
+                                                    .padding(end = CadenceSpacing.md)
+                                                    .size(18.dp)
+                                            )
+                                        }
+                                    }
+                                )
+
+                                CadenceStringTabStrip(
+                                    tabs = tabProviders.map { it.second },
+                                    selectedIndex = selectedTabIdx,
+                                    onSelectTab = { idx ->
+                                        selectedProviderFilter = tabProviders.getOrNull(idx)?.first
+                                        focusManager.clearFocus()
+                                    },
+                                    tabTags = tabProviders.map { (provider, _) ->
+                                        "tag_matcher_tab_${provider?.name?.lowercase() ?: "all"}"
+                                    },
+                                    backgroundColor = Color.Transparent
+                                )
                             }
-                        )
-                        Divider(color = ext.dividerColor)
+                        }
 
                         if (!networkAllowed) {
                             Surface(
@@ -2431,114 +2583,66 @@ internal fun OnlineMetadataMatcherDialog(
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)
                         }
 
-                        Surface(
-                            color = MaterialTheme.colors.surface,
-                            elevation = 0.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Max)
-                                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
-                            ) {
-                                OutlinedTextField(
-                                    value = query,
-                                    onValueChange = onQueryChange,
-                                    label = { Text("Artist, Title, or Album") },
-                                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                                    trailingIcon = {
-                                        if (query.isNotEmpty()) {
-                                            IconButton(onClick = { onQueryChange("") }) {
-                                                Icon(Icons.Default.Close, contentDescription = "Clear query")
-                                            }
-                                        }
-                                    },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = {
-                                            focusManager.clearFocus(force = true)
-                                            if (query.isNotBlank() && !isLookingUp && networkAllowed) {
-                                                onSearch(query)
-                                            }
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("tag_matcher_query_input")
-                                )
-                                Button(
+                        CadenceInlineSearchBar(
+                            query = query,
+                            onQueryChange = onQueryChange,
+                            placeholder = "Search artist, title, or album...",
+                            onSubmit = {
+                                if (query.isNotBlank() && !isLookingUp && networkAllowed) {
+                                    onSearch(query)
+                                }
+                            },
+                            inputTestTag = "tag_matcher_query_input",
+                            trailingContent = {
+                                TextButton(
                                     onClick = {
                                         focusManager.clearFocus(force = true)
                                         onSearch(query)
                                     },
                                     enabled = !isLookingUp && query.isNotBlank() && networkAllowed,
-                                    shape = RoundedCornerShape(CadenceRadius.sm),
-                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
-                                    elevation = cadenceButtonElevation(),
-                                    modifier = Modifier
-                                        .padding(top = 8.dp)
-                                        .fillMaxHeight()
-                                        .testTag("tag_matcher_search_btn")
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("tag_matcher_search_btn")
                                 ) {
-                                    SingleLineButtonLabel(if (isLookingUp) "..." else "SEARCH")
+                                    SingleLineButtonLabel(
+                                        text = if (isLookingUp) "..." else "SEARCH",
+                                        color = if (!isLookingUp && query.isNotBlank() && networkAllowed) {
+                                            MaterialTheme.colors.primary
+                                        } else {
+                                            ext.subtleText.copy(alpha = 0.5f)
+                                        }
+                                    )
                                 }
                             }
-                        }
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        )
 
-                        // Full-width current file metadata summary list row
-                        Surface(
-                            color = MaterialTheme.colors.surface,
-                            elevation = 0.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        // Full-width summary strip matching Track Picker's track count band
+                        Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                    .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TrackArtwork(
-                                    artworkUri = currentArtworkUri,
-                                    contentUri = currentContentUri,
-                                    contentDescription = trackTitle,
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(CadenceRadius.xs))
+                                Text(
+                                    text = if (isBatch) {
+                                        "Matching $batchTrackCount tracks • ${cleanUiTag(trackTitle)}"
+                                    } else {
+                                        "Target: ${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}"
+                                    },
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(CadenceSpacing.sm))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "CURRENT: ${cleanUiTag(trackTitle)} • ${cleanUiTag(trackArtist)}",
-                                        style = MaterialTheme.typography.caption,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val subCurrent = listOfNotNull(
-                                        trackAlbum.takeIf { it.isNotBlank() && !it.equals("Unknown Album", true) },
-                                        currentTags.year.takeIf { it.isNotBlank() }
-                                    ).joinToString(" • ")
-                                    if (subCurrent.isNotBlank()) {
-                                        Text(
-                                            text = subCurrent,
-                                            style = MaterialTheme.typography.overline,
-                                            color = ext.subtleText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
                                 if (!isLookingUp) {
+                                    Spacer(Modifier.width(CadenceSpacing.sm))
                                     Text(
-                                        text = "${candidates.size} result(s)",
-                                        style = MaterialTheme.typography.overline.tabular(),
+                                        text = "${filteredCandidates.size} ${if (filteredCandidates.size == 1) "match" else "matches"}",
+                                        style = MaterialTheme.typography.caption.tabular(),
                                         color = MaterialTheme.colors.primary,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -2551,7 +2655,7 @@ internal fun OnlineMetadataMatcherDialog(
                                 elevation = 0.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.xs)) {
+                                Column(modifier = Modifier.padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs)) {
                                     notices.forEach { notice ->
                                         Text(
                                             text = notice,
@@ -2566,7 +2670,7 @@ internal fun OnlineMetadataMatcherDialog(
                         if (isLookingUp) {
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         } else {
-                            Divider(color = ext.dividerColor)
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp)
                         }
 
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -2584,11 +2688,18 @@ internal fun OnlineMetadataMatcherDialog(
                                         Text(
                                             text = "Searching iTunes, Deezer & MusicBrainz…",
                                             style = MaterialTheme.typography.body2,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colors.onBackground
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Matching tags, release details & high-res cover art",
+                                            style = MaterialTheme.typography.caption,
                                             color = ext.subtleText
                                         )
                                     }
                                 }
-                                candidates.isEmpty() -> {
+                                filteredCandidates.isEmpty() -> {
                                     EmptyStateView(
                                         title = "No Metadata Matches",
                                         subtitle = if (networkAllowed) {
@@ -2602,114 +2713,133 @@ internal fun OnlineMetadataMatcherDialog(
                                 else -> {
                                     LazyColumn(
                                         modifier = Modifier.fillMaxSize().testTag("tag_matcher_results_list"),
-                                        contentPadding = PaddingValues(0.dp)
+                                        contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
                                     ) {
                                         itemsIndexed(
-                                            items = candidates,
-                                            key = { index, c -> "${c.provider.name}_${c.title}_${c.artist}_$index" },
+                                            items = filteredCandidates,
+                                            key = { index, c -> "${c.provider.name}_${c.externalId}_${c.title}_${c.artist}_$index" },
                                             contentType = { _, _ -> "metadata_candidate" }
                                         ) { index, cand ->
                                             val scorePct = (cand.confidenceScore * 100).toInt().coerceIn(0, 100)
-                                            Column(
+                                            val isTopHit = index == 0 && scorePct >= 82
+                                            val rowBackground = if (isTopHit) {
+                                                ext.primaryContainer.copy(alpha = 0.25f)
+                                            } else {
+                                                MaterialTheme.colors.surface
+                                            }
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .background(MaterialTheme.colors.surface)
+                                                    .clipToBounds()
+                                                    .background(rowBackground)
                                                     .clickable(enabled = !isLookingUp) {
                                                         focusManager.clearFocus(force = true)
                                                         applyMatchedArtwork = cand.artworkUrl != null
                                                         selectedCandidate = cand
                                                     }
-                                                    .testTag("tag_matcher_result_$index")
+                                                    .drawBehind {
+                                                        val strokePx = 0.6.dp.toPx()
+                                                        val y = size.height - strokePx / 2f
+                                                        drawLine(
+                                                            color = dividerColor,
+                                                            start = Offset(indentDp.toPx(), y),
+                                                            end = Offset(size.width, y),
+                                                            strokeWidth = strokePx
+                                                        )
+                                                    }
+                                                    .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad)
+                                                    .testTag("tag_matcher_result_$index"),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                Surface(
+                                                    color = ext.tonalSurface,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.size(artSize)
                                                 ) {
-                                                    Surface(
-                                                        color = ext.tonalSurface,
-                                                        shape = RoundedCornerShape(CadenceRadius.sm),
-                                                        border = BorderStroke(0.6.dp, ext.subtleBorder),
-                                                        modifier = Modifier.size(56.dp)
-                                                    ) {
-                                                        if (!cand.artworkUrl.isNullOrBlank()) {
-                                                            AsyncImage(
-                                                                model = cand.artworkUrl,
-                                                                contentDescription = cand.album ?: cand.title,
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize()
+                                                    if (!cand.artworkUrl.isNullOrBlank()) {
+                                                        AsyncImage(
+                                                            model = cand.artworkUrl,
+                                                            contentDescription = cand.album ?: cand.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    } else {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = AppIcons.Album,
+                                                                contentDescription = null,
+                                                                tint = ext.subtleText,
+                                                                modifier = Modifier.size(20.dp)
                                                             )
-                                                        } else {
-                                                            Box(
-                                                                contentAlignment = Alignment.Center,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = AppIcons.Album,
-                                                                    contentDescription = null,
-                                                                    tint = ext.subtleText,
-                                                                    modifier = Modifier.size(24.dp)
-                                                                )
-                                                            }
                                                         }
                                                     }
-                                                    Spacer(Modifier.width(CadenceSpacing.md))
-                                                    Column(
-                                                        modifier = Modifier.weight(1f),
-                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                                    ) {
+                                                }
+                                                Spacer(Modifier.width(artGap))
+                                                Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                                    Text(
+                                                        text = cand.title,
+                                                        style = MaterialTheme.typography.subtitle1,
+                                                        fontWeight = if (isTopHit) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isTopHit) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(Modifier.height(3.dp))
+                                                    val subLine = listOfNotNull(
+                                                        cand.artist.takeIf { it.isNotBlank() },
+                                                        cand.album?.takeIf { it.isNotBlank() },
+                                                        cand.year?.takeIf { it > 0 }?.toString()
+                                                    ).joinToString(" • ")
+                                                    if (subLine.isNotBlank()) {
                                                         Text(
-                                                            text = cand.title,
-                                                            style = MaterialTheme.typography.subtitle1,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = cand.artist,
+                                                            text = subLine,
                                                             style = MaterialTheme.typography.body2,
-                                                            color = MaterialTheme.colors.primary,
+                                                            color = ext.subtleText,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
-                                                        val albumLine = listOfNotNull(
-                                                            cand.album?.takeIf { it.isNotBlank() },
-                                                            cand.year?.takeIf { it > 0 }?.toString()
-                                                        ).joinToString(" • ")
-                                                        if (albumLine.isNotBlank()) {
-                                                            Text(
-                                                                text = albumLine,
-                                                                style = MaterialTheme.typography.caption,
-                                                                color = ext.subtleText,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        FlowRow(
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                            modifier = Modifier.padding(top = 2.dp)
-                                                        ) {
-                                                            DetailSpecPill(cand.provider.displayName)
-                                                            DetailSpecPill("$scorePct% match", highlighted = scorePct >= 75)
-                                                            cand.trackNumber?.takeIf { it > 0 }?.let { trk ->
-                                                                DetailSpecPill("Track #$trk")
-                                                            }
-                                                            cand.genre?.takeIf { it.isNotBlank() }?.let { g ->
-                                                                DetailSpecPill(g)
-                                                            }
-                                                        }
                                                     }
-                                                    Spacer(Modifier.width(CadenceSpacing.xs))
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                                        contentDescription = "Inspect Match",
-                                                        tint = ext.subtleText,
-                                                        modifier = Modifier.size(22.dp)
+                                                }
+                                                Spacer(Modifier.width(CadenceSpacing.sm))
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = if (isTopHit) ext.primaryContainer else ext.tonalSurface,
+                                                    border = if (isTopHit) null else BorderStroke(0.5.dp, ext.subtleBorder)
+                                                ) {
+                                                    Text(
+                                                        text = cand.provider.displayName,
+                                                        style = MaterialTheme.typography.overline,
+                                                        fontWeight = if (isTopHit) FontWeight.Bold else FontWeight.Medium,
+                                                        color = if (isTopHit) ext.onPrimaryContainer else MaterialTheme.colors.primary,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                     )
                                                 }
-                                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                                Spacer(Modifier.width(4.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    color = ext.tonalSurface,
+                                                    border = BorderStroke(0.5.dp, ext.subtleBorder)
+                                                ) {
+                                                    Text(
+                                                        text = "$scorePct%",
+                                                        style = MaterialTheme.typography.overline.tabular(),
+                                                        color = if (scorePct >= 80) MaterialTheme.colors.primary else ext.subtleText,
+                                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                                cand.durationMs?.takeIf { it > 0L }?.let { durMs ->
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = TextNormalizer.formatDuration(durMs),
+                                                        style = MaterialTheme.typography.caption.tabular(),
+                                                        color = ext.subtleText,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2720,6 +2850,22 @@ internal fun OnlineMetadataMatcherDialog(
                 } else {
                     // Step 2: Full-screen Selected Match Review with Full-Width List Rows
                     val cand = activeCand
+                    val changedFieldCount = remember(cand, currentTags, isBatch) {
+                        var count = 0
+                        if (!isBatch && cand.title.isNotBlank() && cand.title != currentTags.title) count++
+                        if (cand.artist.isNotBlank() && cand.artist != currentTags.artist) count++
+                        if (!cand.album.isNullOrBlank() && cand.album != currentTags.album) count++
+                        if (!cand.albumArtist.isNullOrBlank() && cand.albumArtist != currentTags.albumArtist) count++
+                        if (!cand.genre.isNullOrBlank() && cand.genre != currentTags.genre) count++
+                        val newDate = cand.releaseDate ?: cand.year?.toString().orEmpty()
+                        val oldDate = currentTags.releaseDate.ifBlank { currentTags.year }
+                        if (newDate.isNotBlank() && newDate != oldDate) count++
+                        if (!isBatch && cand.trackNumber != null && cand.trackNumber.toString() != currentTags.trackNumber) count++
+                        if (!isBatch && cand.discNumber != null && cand.discNumber.toString() != currentTags.discNumber) count++
+                        if (!cand.recordLabel.isNullOrBlank() && cand.recordLabel != currentTags.recordLabel) count++
+                        if (!cand.isrc.isNullOrBlank() && cand.isrc != currentTags.isrc) count++
+                        count
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -2728,6 +2874,7 @@ internal fun OnlineMetadataMatcherDialog(
                             .testTag("tag_matcher_preview_pane")
                     ) {
                         CadenceAdaptiveTopBar(
+                            elevation = 0.dp,
                             title = {
                                 Column {
                                     Text(
@@ -2776,7 +2923,7 @@ internal fun OnlineMetadataMatcherDialog(
                         ) {
                             // Full-width Candidate Summary Row
                             Surface(
-                                color = MaterialTheme.colors.surface,
+                                color = ext.tonalSurface,
                                 elevation = 0.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -2787,10 +2934,10 @@ internal fun OnlineMetadataMatcherDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(
-                                        color = ext.tonalSurface,
+                                        color = MaterialTheme.colors.surface,
                                         shape = RoundedCornerShape(CadenceRadius.sm),
                                         border = BorderStroke(0.6.dp, ext.subtleBorder),
-                                        modifier = Modifier.size(84.dp)
+                                        modifier = Modifier.size(80.dp)
                                     ) {
                                         if (!cand.artworkUrl.isNullOrBlank()) {
                                             AsyncImage(
@@ -2821,12 +2968,14 @@ internal fun OnlineMetadataMatcherDialog(
                                             text = cand.artist,
                                             style = MaterialTheme.typography.body2,
                                             color = MaterialTheme.colors.primary,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val sub = listOfNotNull(
                                             cand.album?.takeIf { it.isNotBlank() },
-                                            cand.year?.takeIf { it > 0 }?.toString()
+                                            cand.year?.takeIf { it > 0 }?.toString(),
+                                            cand.durationMs?.takeIf { it > 0L }?.let { TextNormalizer.formatDuration(it) }
                                         ).joinToString(" • ")
                                         if (sub.isNotBlank()) {
                                             Text(
@@ -2864,14 +3013,25 @@ internal fun OnlineMetadataMatcherDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text(
-                                        text = "METADATA COMPARISON",
-                                        style = MaterialTheme.typography.overline,
-                                        color = MaterialTheme.colors.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = CadenceSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "METADATA COMPARISON",
+                                            style = MaterialTheme.typography.overline,
+                                            color = MaterialTheme.colors.primary,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (changedFieldCount == 0) "No changes" else "$changedFieldCount field(s) updating",
+                                            style = MaterialTheme.typography.overline.tabular(),
+                                            color = if (changedFieldCount > 0) MaterialTheme.colors.primary else ext.subtleText
+                                        )
+                                    }
                                     Divider(color = ext.dividerColor)
                                     if (!isBatch) {
                                         TagDiffRow("Title", currentTags.title, cand.title)

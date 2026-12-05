@@ -129,6 +129,7 @@ import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceCollectionCard
+import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceSectionHeader
 import com.example.ui.components.CadenceStringTabStrip
@@ -155,6 +156,7 @@ import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
+import com.example.ui.components.rememberAvailableStorageBytes
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -564,6 +566,77 @@ fun HomeScreen(
                         }
                     }
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
+            }
+            if (totalTrackCount > 0 && !settings.developerDemoModeEnabled) {
+                item(key = "home_contextual_library_hint") {
+                    val smartViewResultsMap by viewModel.smartViewResults.collectAsStateWithLifecycle()
+                    val freeStorageBytes = rememberAvailableStorageBytes()
+                    val isLowStorage = freeStorageBytes in 1L until (2L * 1024L * 1024L * 1024L)
+                    val dupCount = smartViewResultsMap[SmartViewCategory.DUPLICATES].orEmpty().size
+                    val missingTagsCount = smartViewResultsMap[SmartViewCategory.MISSING_METADATA].orEmpty().size
+                    val missingLyricsCount = smartViewResultsMap[SmartViewCategory.MISSING_LYRICS].orEmpty().size
+
+                    when {
+                        isLowStorage && dupCount >= 2 && !settings.hasDismissedLowStorageDedupHint -> {
+                            CadenceContextualHintBanner(
+                                title = "Low Storage • $dupCount Duplicate Tracks",
+                                message = "Reclaim storage by removing lower-quality duplicate copies in Deduplicator.",
+                                icon = AppIcons.ContentCopy,
+                                actionLabel = "DEDUPLICATOR",
+                                onAction = onOpenDeduplicator,
+                                onDismiss = {
+                                    viewModel.updateSettings { it.copy(hasDismissedLowStorageDedupHint = true) }
+                                },
+                                horizontalPadding = hPad,
+                                bannerTag = "home_low_storage_dedup_hint_banner",
+                                actionTag = "home_low_storage_dedup_hint_action_btn",
+                                dismissTag = "home_low_storage_dedup_hint_dismiss_btn"
+                            )
+                        }
+                        !settings.hasDismissedHomeTagTip && dupCount >= 4 && dupCount >= missingTagsCount -> {
+                            CadenceContextualHintBanner(
+                                title = "$dupCount Duplicate Tracks Found",
+                                message = "Compare bitrates and keep the best copy of each song with Deduplicator.",
+                                icon = AppIcons.ContentCopy,
+                                actionLabel = "DEDUPLICATOR",
+                                onAction = onOpenDeduplicator,
+                                onDismiss = { viewModel.dismissHomeTagTip() },
+                                horizontalPadding = hPad,
+                                bannerTag = "home_library_hint_banner",
+                                actionTag = "home_library_hint_action_btn",
+                                dismissTag = "home_library_hint_dismiss_btn"
+                            )
+                        }
+                        !settings.hasDismissedHomeTagTip && missingTagsCount >= 5 -> {
+                            CadenceContextualHintBanner(
+                                title = "$missingTagsCount Tracks Need Tag Cleanup",
+                                message = "Use Auto Tag Fixer to fill missing artists, albums, and cover art.",
+                                icon = AppIcons.AutoFixHigh,
+                                actionLabel = "TAG FIXER",
+                                onAction = onOpenTagFixer,
+                                onDismiss = { viewModel.dismissHomeTagTip() },
+                                horizontalPadding = hPad,
+                                bannerTag = "home_library_hint_banner",
+                                actionTag = "home_library_hint_action_btn",
+                                dismissTag = "home_library_hint_dismiss_btn"
+                            )
+                        }
+                        !settings.hasDismissedHomeTagTip && missingLyricsCount >= 8 -> {
+                            CadenceContextualHintBanner(
+                                title = "$missingLyricsCount Songs Missing Lyrics",
+                                message = "Fetch synced LRC & plain lyrics automatically with Auto Lyric Fetcher.",
+                                icon = AppIcons.Lyrics,
+                                actionLabel = "LYRIC FETCHER",
+                                onAction = onOpenLyricFetcher,
+                                onDismiss = { viewModel.dismissHomeTagTip() },
+                                horizontalPadding = hPad,
+                                bannerTag = "home_library_hint_banner",
+                                actionTag = "home_library_hint_action_btn",
+                                dismissTag = "home_library_hint_dismiss_btn"
+                            )
+                        }
+                    }
                 }
             }
             if (!hasAudioPermission && !settings.developerDemoModeEnabled) {

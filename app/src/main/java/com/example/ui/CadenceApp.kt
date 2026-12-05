@@ -2530,6 +2530,15 @@ fun CadenceApp(
                                             onOpenShortcut = ::executeHomeShortcut,
                                             onOpenScanSettings = {
                                                 navController.navigate(CadenceRoute.Settings(initialCategory = "LIBRARY"))
+                                            },
+                                            onOpenDeduplicator = {
+                                                navController.navigate(CadenceRoute.ToolDeduplicator)
+                                            },
+                                            onOpenTagFixer = {
+                                                navController.navigate(CadenceRoute.ToolTagFixer)
+                                            },
+                                            onOpenLyricFetcher = {
+                                                navController.navigate(CadenceRoute.ToolLyricFetcher)
                                             }
                                         )
                                     }
@@ -2923,6 +2932,7 @@ fun CadenceApp(
                                             LyricsScreen(
                                                 trackId = route.trackId,
                                                 startInEditor = route.startInEditor,
+                                                autoFetchOnline = route.autoFetchOnline,
                                                 viewModel = viewModel,
                                                 artworkPalette = artworkPalette,
                                                 onBack = { navController.popBackStack() },
@@ -2946,6 +2956,7 @@ fun CadenceApp(
                                                 trackIds = ids,
                                                 viewModel = viewModel,
                                                 startInDetails = route.startInDetails,
+                                                autoFetchOnline = route.autoFetchOnline,
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
@@ -3520,6 +3531,10 @@ fun CadenceApp(
                                         closeNowPlaying(immediate = false)
                                         navController.navigate(CadenceRoute.Lyrics(trId, false))
                                     },
+                                    onFetchLyricsOnline = { trId ->
+                                        closeNowPlaying(immediate = false)
+                                        navController.navigate(CadenceRoute.Lyrics(trId, startInEditor = false, autoFetchOnline = true))
+                                    },
                                     onOpenEqualizer = {
                                         closeNowPlaying(immediate = false)
                                         navController.navigate(CadenceRoute.Equalizer())
@@ -3531,6 +3546,10 @@ fun CadenceApp(
                                     onOpenTagEditor = { trId ->
                                         closeNowPlaying(immediate = false)
                                         navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true))
+                                    },
+                                    onFetchTagsOnline = { trId ->
+                                        closeNowPlaying(immediate = false)
+                                        navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true, autoFetchOnline = true))
                                     },
                                     onOpenAlbum = { albName, albArtist ->
                                         closeNowPlaying(immediate = false)

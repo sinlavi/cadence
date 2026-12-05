@@ -113,6 +113,7 @@ import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
+import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceTopTabStrip
 import com.example.ui.components.CollectionBatchActionBar
@@ -140,6 +141,7 @@ import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
+import com.example.ui.components.rememberAvailableStorageBytes
 import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -203,7 +205,10 @@ fun LibraryScreen(
     onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
     onOpenSmartSearch: (SmartField) -> Unit = {},
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
-    onOpenScanSettings: () -> Unit = {}
+    onOpenScanSettings: () -> Unit = {},
+    onOpenDeduplicator: () -> Unit = {},
+    onOpenTagFixer: () -> Unit = {},
+    onOpenLyricFetcher: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
@@ -315,10 +320,15 @@ fun LibraryScreen(
         else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val smartViewResultsMap by remember(warmCollections) {
-        if (warmCollections) viewModel.smartViewResults
+    val smartViewResultsMap by remember(warmCollections, warmSongs) {
+        if (warmCollections || warmSongs) viewModel.smartViewResults
         else kotlinx.coroutines.flow.flowOf(emptyMap())
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val freeStorageBytes = rememberAvailableStorageBytes()
+    val isLowStorage = freeStorageBytes in 1L until (2L * 1024L * 1024L * 1024L)
+    val dupTracksCount = smartViewResultsMap[SmartViewCategory.DUPLICATES].orEmpty().size
+    val missingMetaCount = smartViewResultsMap[SmartViewCategory.MISSING_METADATA].orEmpty().size
+    val missingLyricsCount = smartViewResultsMap[SmartViewCategory.MISSING_LYRICS].orEmpty().size
     val albums by remember(warmAlbums) {
         if (warmAlbums) viewModel.albums else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -774,6 +784,74 @@ fun LibraryScreen(
                             }
                         }
                         Divider(color = ext.dividerColor)
+                        if (filteredSongs.isNotEmpty()) {
+                            when {
+                                isLowStorage && dupTracksCount >= 2 && !settings.hasDismissedLowStorageDedupHint -> {
+                                    CadenceContextualHintBanner(
+                                        title = "Low Storage • $dupTracksCount Duplicate Tracks",
+                                        message = "Free up device space by keeping the highest-quality copy in Deduplicator.",
+                                        icon = AppIcons.ContentCopy,
+                                        actionLabel = "DEDUPLICATOR",
+                                        onAction = onOpenDeduplicator,
+                                        onDismiss = {
+                                            viewModel.updateSettings { it.copy(hasDismissedLowStorageDedupHint = true) }
+                                        },
+                                        horizontalPadding = hPad,
+                                        bannerTag = "library_low_storage_dedup_hint_banner",
+                                        actionTag = "library_low_storage_dedup_hint_action_btn",
+                                        dismissTag = "library_low_storage_dedup_hint_dismiss_btn"
+                                    )
+                                }
+                                dupTracksCount >= 4 && !settings.hasDismissedDuplicatesHint -> {
+                                    CadenceContextualHintBanner(
+                                        title = "$dupTracksCount Duplicate Tracks Detected",
+                                        message = "Compare audio quality and remove redundant copies safely in Deduplicator.",
+                                        icon = AppIcons.ContentCopy,
+                                        actionLabel = "DEDUPLICATOR",
+                                        onAction = onOpenDeduplicator,
+                                        onDismiss = {
+                                            viewModel.updateSettings { it.copy(hasDismissedDuplicatesHint = true) }
+                                        },
+                                        horizontalPadding = hPad,
+                                        bannerTag = "library_duplicates_hint_banner",
+                                        actionTag = "library_duplicates_hint_action_btn",
+                                        dismissTag = "library_duplicates_hint_dismiss_btn"
+                                    )
+                                }
+                                missingMetaCount >= 5 && !settings.hasDismissedMissingTagsHint -> {
+                                    CadenceContextualHintBanner(
+                                        title = "$missingMetaCount Tracks Need Tag Cleanup",
+                                        message = "Fix missing artists, album metadata, and covers in bulk with Auto Tag Fixer.",
+                                        icon = AppIcons.AutoFixHigh,
+                                        actionLabel = "TAG FIXER",
+                                        onAction = onOpenTagFixer,
+                                        onDismiss = {
+                                            viewModel.updateSettings { it.copy(hasDismissedMissingTagsHint = true) }
+                                        },
+                                        horizontalPadding = hPad,
+                                        bannerTag = "library_missing_tags_hint_banner",
+                                        actionTag = "library_missing_tags_hint_action_btn",
+                                        dismissTag = "library_missing_tags_hint_dismiss_btn"
+                                    )
+                                }
+                                missingLyricsCount >= 8 && !settings.hasDismissedMissingLyricsHint -> {
+                                    CadenceContextualHintBanner(
+                                        title = "$missingLyricsCount Songs Missing Lyrics",
+                                        message = "Batch-download synced LRC and plain lyrics using Auto Lyric Fetcher.",
+                                        icon = AppIcons.Lyrics,
+                                        actionLabel = "LYRIC FETCHER",
+                                        onAction = onOpenLyricFetcher,
+                                        onDismiss = {
+                                            viewModel.updateSettings { it.copy(hasDismissedMissingLyricsHint = true) }
+                                        },
+                                        horizontalPadding = hPad,
+                                        bannerTag = "library_missing_lyrics_hint_banner",
+                                        actionTag = "library_missing_lyrics_hint_action_btn",
+                                        dismissTag = "library_missing_lyrics_hint_dismiss_btn"
+                                    )
+                                }
+                            }
+                        }
                         if (filteredSongs.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1626,6 +1704,60 @@ fun LibraryScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor)
+                            if (filteredSmartViewTracks.isNotEmpty()) {
+                                when (activeSmartView) {
+                                    SmartViewCategory.DUPLICATES -> if (filteredSmartViewTracks.size >= 2 && !settings.hasDismissedDuplicatesHint) {
+                                        CadenceContextualHintBanner(
+                                            title = "Clean Up Duplicate Copies",
+                                            message = "Compare formats & bitrates and keep only the best copy with Deduplicator.",
+                                            icon = AppIcons.ContentCopy,
+                                            actionLabel = "DEDUPLICATOR",
+                                            onAction = onOpenDeduplicator,
+                                            onDismiss = {
+                                                viewModel.updateSettings { it.copy(hasDismissedDuplicatesHint = true) }
+                                            },
+                                            horizontalPadding = hPad,
+                                            bannerTag = "smart_view_dedup_hint_banner",
+                                            actionTag = "smart_view_dedup_hint_action_btn",
+                                            dismissTag = "smart_view_dedup_hint_dismiss_btn"
+                                        )
+                                    }
+                                    SmartViewCategory.MISSING_METADATA,
+                                    SmartViewCategory.MISSING_ARTWORK -> if (!settings.hasDismissedMissingTagsHint) {
+                                        CadenceContextualHintBanner(
+                                            title = "Fix Missing Tags & Artwork",
+                                            message = "Clean filenames and match verified metadata & covers with Auto Tag Fixer.",
+                                            icon = AppIcons.AutoFixHigh,
+                                            actionLabel = "TAG FIXER",
+                                            onAction = onOpenTagFixer,
+                                            onDismiss = {
+                                                viewModel.updateSettings { it.copy(hasDismissedMissingTagsHint = true) }
+                                            },
+                                            horizontalPadding = hPad,
+                                            bannerTag = "smart_view_tags_hint_banner",
+                                            actionTag = "smart_view_tags_hint_action_btn",
+                                            dismissTag = "smart_view_tags_hint_dismiss_btn"
+                                        )
+                                    }
+                                    SmartViewCategory.MISSING_LYRICS -> if (!settings.hasDismissedMissingLyricsHint) {
+                                        CadenceContextualHintBanner(
+                                            title = "Fetch Lyrics in Bulk",
+                                            message = "Download synchronized LRC and plain lyrics for these tracks automatically.",
+                                            icon = AppIcons.Lyrics,
+                                            actionLabel = "LYRIC FETCHER",
+                                            onAction = onOpenLyricFetcher,
+                                            onDismiss = {
+                                                viewModel.updateSettings { it.copy(hasDismissedMissingLyricsHint = true) }
+                                            },
+                                            horizontalPadding = hPad,
+                                            bannerTag = "smart_view_lyrics_hint_banner",
+                                            actionTag = "smart_view_lyrics_hint_action_btn",
+                                            dismissTag = "smart_view_lyrics_hint_dismiss_btn"
+                                        )
+                                    }
+                                    else -> Unit
+                                }
+                            }
                             if (filteredSmartViewTracks.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Tracks",
@@ -2391,6 +2523,33 @@ fun TrackCollectionDetailScreen(
                 placeholder = "Filter inside $title...",
                 resultCount = displayedRows.size
             )
+        }
+
+        if (onDeduplicate != null && tracks.size > 1 && !vmSettings.hasDismissedPlaylistDedupHint) {
+            val playlistDupCount = remember(tracks) {
+                (tracks.size - tracks.distinctBy { it.id }.size)
+                    .coerceAtLeast(
+                        tracks.size - tracks.distinctBy {
+                            TextNormalizer.normalizeForSearch("${it.title}|${it.artist}")
+                        }.size
+                    )
+            }
+            if (playlistDupCount > 0) {
+                CadenceContextualHintBanner(
+                    title = "$playlistDupCount Duplicate Track(s) Here",
+                    message = "Remove repeated entries from this playlist in one tap.",
+                    icon = AppIcons.ContentCopy,
+                    actionLabel = "DEDUPLICATE",
+                    onAction = onDeduplicate,
+                    onDismiss = {
+                        viewModel?.updateSettings { it.copy(hasDismissedPlaylistDedupHint = true) }
+                    },
+                    horizontalPadding = hPad,
+                    bannerTag = "playlist_dedup_hint_banner",
+                    actionTag = "playlist_dedup_hint_action_btn",
+                    dismissTag = "playlist_dedup_hint_dismiss_btn"
+                )
+            }
         }
 
         if (tracks.isEmpty()) {

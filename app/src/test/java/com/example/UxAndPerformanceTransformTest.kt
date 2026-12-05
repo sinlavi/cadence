@@ -476,22 +476,22 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithText("DIRECT SAVE").assertDoesNotExist()
         composeRule.onNodeWithText("SAVE DIRECTLY").assertDoesNotExist()
 
-        // Search button matches the OutlinedTextField box height (total height minus 8dp label top overhang) and aligns with its bottom
+        // Inline search bar input and trailing SEARCH button are aligned horizontally on the same row
         val inputBounds = composeRule.onNodeWithTag("tag_matcher_query_input")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
         val searchBtnBounds = composeRule.onNodeWithTag("tag_matcher_search_btn")
             .assertIsDisplayed()
             .getUnclippedBoundsInRoot()
-        val inputBoxHeight = (inputBounds.bottom - inputBounds.top) - 8.dp
-        val btnHeight = searchBtnBounds.bottom - searchBtnBounds.top
+        val inputCenterY = (inputBounds.top + inputBounds.bottom) / 2f
+        val btnCenterY = (searchBtnBounds.top + searchBtnBounds.bottom) / 2f
         assertTrue(
-            "Expected search button height ($btnHeight) to match outlined input box height ($inputBoxHeight)",
-            kotlin.math.abs((btnHeight - inputBoxHeight).value) <= 2f
+            "Expected search button vertical center ($btnCenterY) to align with inline input ($inputCenterY)",
+            kotlin.math.abs((btnCenterY - inputCenterY).value) <= 6f
         )
         assertTrue(
-            "Expected search button bottom (${searchBtnBounds.bottom}) to align closely with input bottom (${inputBounds.bottom})",
-            kotlin.math.abs((searchBtnBounds.bottom - inputBounds.bottom).value) <= 2f
+            "Expected search button (${searchBtnBounds.left}) to sit to the right of inline input (${inputBounds.right})",
+            searchBtnBounds.left >= inputBounds.right - 2.dp
         )
 
         // Open Step 2 and verify "SAVE" CTA and updated immediate-save label without "DIRECT SAVE"

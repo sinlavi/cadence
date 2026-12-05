@@ -68,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,9 +79,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.core.model.EditableTrackTags
+import com.example.core.model.LyricsCandidate
+import com.example.core.model.MetadataCandidate
 import com.example.core.util.TextNormalizer
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.TrackEntity
+import com.example.data.lyrics.LrcParser
+import com.example.data.lyrics.LyricsLookupResult
+import com.example.data.metadata.MetadataLookupResult
+import com.example.data.tagger.TagWriteOutcome
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
 import com.example.ui.components.CadenceButtonDefaults
@@ -91,8 +99,12 @@ import com.example.ui.components.SettingsActionRow
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadencePressScale
+import com.example.ui.components.prepareArtworkBytesForEmbed
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.theme.AdaptivePerformanceMonitor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -1020,6 +1032,8 @@ private fun AutoTagFixerTab(
 ) {
     val state by viewModel.autoTagFixerState.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     var onlyMissingMetadata by rememberSaveable { mutableStateOf(true) }
     var overwriteExisting by rememberSaveable { mutableStateOf(false) }
@@ -1028,6 +1042,182 @@ private fun AutoTagFixerTab(
 
     val writePermissionHelper = rememberStorageWritePermissionHelper { msg ->
         viewModel.showMessage(msg)
+    }
+
+    var singleOnlineTarget by remember { mutableStateOf<TrackEntity?>(null) }
+    var singleCurrentTags by remember { mutableStateOf(EditableTrackTags()) }
+    var singleQuery by remember { mutableStateOf("") }
+    var singleCandidates by remember { mutableStateOf<List<MetadataCandidate>>(emptyList()) }
+    var singleNotices by remember { mutableStateOf<List<String>>(emptyList()) }
+    var singleIsLookingUp by remember { mutableStateOf(false) }
+    var singleIsApplying by remember { mutableStateOf(false) }
+    var singleAlertMessage by remember { mutableStateOf<String?>(null) }
+
+    fun runSingleOnlineSearch(target: TrackEntity, overrideQuery: String? = null, forceNetworkEnabled: Boolean = false) {
+        val rawSettings = viewModel.settings.value
+        val currentSettings = if (forceNetworkEnabled) rawSettings.copy(networkLookupsEnabled = true) else rawSettings
+        val resolvedQuery = overrideQuery ?: singleQuery.ifBlank {
+            listOf(target.artist, target.title)
+                .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
+                .joinToString(" ")
+                .ifBlank { target.fileName.substringBeforeLast('.') }
+        }
+        singleQuery = resolvedQuery
+        if (!currentSettings.networkLookupsEnabled) {
+            singleCandidates = emptyList()
+            singleNotices = listOf("Online metadata lookups are disabled in Privacy settings.")
+            singleIsLookingUp = false
+            return
+        }
+        singleIsLookingUp = true
+        scope.launch {
+            val res = viewModel.container.metadataRepository.searchMetadata(target, currentSettings, resolvedQuery)
+            singleIsLookingUp = false
+            when (res) {
+                is MetadataLookupResult.Success -> {
+                    singleCandidates = res.candidates
+                    singleNotices = res.providerNotices
+                }
+                is MetadataLookupResult.OfflineOrDisabled -> {
+                    singleCandidates = emptyList()
+                    singleNotices = listOf(res.message)
+                }
+            }
+        }
+    }
+
+    fun openSingleOnlineMatcher(target: TrackEntity) {
+        singleOnlineTarget = target
+        singleCurrentTags = EditableTrackTags(
+            title = target.title,
+            artist = target.artist,
+            album = target.album,
+            albumArtist = target.albumArtist,
+            trackNumber = target.trackNumber.takeIf { it > 0 }?.toString().orEmpty(),
+            totalTracks = target.totalTracks.takeIf { it > 0 }?.toString().orEmpty(),
+            discNumber = target.discNumber.takeIf { it > 0 }?.toString().orEmpty(),
+            totalDiscs = target.totalDiscs.takeIf { it > 0 }?.toString().orEmpty(),
+            year = target.year.takeIf { it > 0 }?.toString().orEmpty(),
+            releaseDate = target.releaseDate,
+            genre = target.genre,
+            composer = target.composer,
+            conductor = target.conductor,
+            isrc = target.isrc,
+            recordLabel = target.recordLabel,
+            rating = target.rating
+        )
+        singleQuery = listOf(target.artist, target.title)
+            .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
+            .joinToString(" ")
+            .ifBlank { target.fileName.substringBeforeLast('.') }
+        singleCandidates = emptyList()
+        singleNotices = emptyList()
+        singleAlertMessage = null
+        scope.launch {
+            val readTags = withContext(Dispatchers.IO) {
+                viewModel.container.tagEditorEngine.readTagsFromTrack(target)?.tags
+            }
+            if (readTags != null && singleOnlineTarget?.id == target.id) {
+                singleCurrentTags = readTags
+            }
+        }
+        runSingleOnlineSearch(target, singleQuery)
+    }
+
+    fun saveSingleOnlineMatch(target: TrackEntity, chosen: MetadataCandidate, downloadArtwork: Boolean) {
+        if (singleIsApplying) return
+        singleIsApplying = true
+        singleAlertMessage = null
+        scope.launch {
+            try {
+                val baseTags = withContext(Dispatchers.IO) {
+                    viewModel.container.tagEditorEngine.readTagsFromTrack(target)?.tags ?: singleCurrentTags
+                }
+                val mergedTags = mergeMetadataCandidateIntoTags(baseTags, chosen, batch = false)
+                val preparedArt = if (downloadArtwork && chosen.artworkUrl != null) {
+                    viewModel.container.metadataRepository.downloadFullResArtworkBytes(chosen.artworkUrl)
+                        ?.let { prepareArtworkBytesForEmbed(it) }
+                } else null
+                val artDownloadFailed = downloadArtwork && chosen.artworkUrl != null && preparedArt == null
+                when (val outcome = viewModel.container.tagEditorEngine.writeSingleTrackTags(
+                    track = target,
+                    newTags = mergedTags,
+                    newArtworkBytes = preparedArt?.first,
+                    newArtworkMime = preparedArt?.second ?: "image/jpeg",
+                    removeArtwork = false
+                )) {
+                    is TagWriteOutcome.Success -> {
+                        viewModel.container.playerConnection.refreshCurrentTrackFromDb(syncMediaMetadata = true)
+                        val msg = if (artDownloadFailed) {
+                            "Saved tags from ${chosen.provider.displayName}, but cover art download failed."
+                        } else {
+                            "Saved metadata from ${chosen.provider.displayName} for \"${target.title}\"."
+                        }
+                        viewModel.markSingleTagFixApplied(target.id, msg)
+                        viewModel.showMessage(msg)
+                        singleOnlineTarget = null
+                    }
+                    is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
+                        writePermissionHelper.requestRuntimeStoragePermission {
+                            saveSingleOnlineMatch(target, chosen, downloadArtwork)
+                        }
+                    }
+                    is TagWriteOutcome.NeedsFolderWriteAccess -> {
+                        writePermissionHelper.requestFolderWriteAccess(outcome.folderHint, outcome.reason) {
+                            saveSingleOnlineMatch(target, chosen, downloadArtwork)
+                        }
+                    }
+                    is TagWriteOutcome.NeedsUserPermission -> {
+                        writePermissionHelper.requestPendingIntent(outcome.pendingIntent) {
+                            saveSingleOnlineMatch(target, chosen, downloadArtwork)
+                        }
+                    }
+                    is TagWriteOutcome.Failure -> {
+                        singleAlertMessage = outcome.reason
+                    }
+                }
+            } finally {
+                singleIsApplying = false
+            }
+        }
+    }
+
+    val activeSingleTarget = singleOnlineTarget
+    if (activeSingleTarget != null) {
+        OnlineMetadataMatcherDialog(
+            trackTitle = activeSingleTarget.title,
+            trackArtist = activeSingleTarget.artist,
+            trackAlbum = activeSingleTarget.album,
+            currentArtworkUri = activeSingleTarget.artworkUri,
+            currentContentUri = activeSingleTarget.contentUri,
+            currentTags = singleCurrentTags,
+            isBatch = false,
+            query = singleQuery,
+            onQueryChange = { singleQuery = it },
+            candidates = singleCandidates,
+            notices = singleNotices,
+            isLookingUp = singleIsLookingUp,
+            isApplying = singleIsApplying,
+            networkAllowed = settings.networkLookupsEnabled,
+            defaultSaveDirectly = true,
+            showSaveDirectlyOption = false,
+            alertMessage = singleAlertMessage,
+            onClearAlertMessage = { singleAlertMessage = null },
+            onEnableOnlineLookups = {
+                viewModel.updateSettings { it.copy(networkLookupsEnabled = true) }
+                runSingleOnlineSearch(activeSingleTarget, singleQuery.ifBlank { null }, forceNetworkEnabled = true)
+            },
+            onSearch = { q -> runSingleOnlineSearch(activeSingleTarget, q) },
+            onConfirmMatch = { chosen, downloadArt, _ ->
+                saveSingleOnlineMatch(activeSingleTarget, chosen, downloadArt)
+            },
+            onDismiss = {
+                if (!singleIsApplying) {
+                    singleAlertMessage = null
+                    singleOnlineTarget = null
+                }
+            }
+        )
     }
 
     fun applyFixesWithPermissionRetry() {
@@ -1131,12 +1321,17 @@ private fun AutoTagFixerTab(
                     OutlinedButton(
                         onClick = {
                             if (networkAllowed) {
-                                viewModel.runOnlineAutoTagFetcher(
-                                    onlyMissingMetadata = false,
-                                    overwriteExisting = overwriteExisting,
-                                    selectedTrackIds = emptySet(),
-                                    maxTracks = Int.MAX_VALUE
-                                )
+                                if (allTracks.size == 1) {
+                                    openSingleOnlineMatcher(allTracks.single())
+                                } else {
+                                    viewModel.runOnlineAutoTagFetcher(
+                                        onlyMissingMetadata = false,
+                                        overwriteExisting = overwriteExisting,
+                                        selectedTrackIds = emptySet(),
+                                        maxTracks = Int.MAX_VALUE,
+                                        onSingleTrackTarget = { single -> openSingleOnlineMatcher(single) }
+                                    )
+                                }
                             } else {
                                 viewModel.scanOfflineTagFixes(selectedTrackIds = emptySet())
                             }
@@ -1262,10 +1457,18 @@ private fun AutoTagFixerTab(
                         }
                         Button(
                             onClick = {
+                                if (selectedBatchSet.size == 1) {
+                                    val single = allTracks.firstOrNull { it.id == selectedBatchSet.single() }
+                                    if (single != null) {
+                                        openSingleOnlineMatcher(single)
+                                        return@Button
+                                    }
+                                }
                                 viewModel.runOnlineAutoTagFetcher(
                                     onlyMissingMetadata = onlyMissingMetadata,
                                     overwriteExisting = overwriteExisting,
-                                    selectedTrackIds = selectedBatchSet
+                                    selectedTrackIds = selectedBatchSet,
+                                    onSingleTrackTarget = { single -> openSingleOnlineMatcher(single) }
                                 )
                             },
                             enabled = !state.isRunning && networkAllowed,
@@ -1421,12 +1624,154 @@ private fun AutoLyricFetcherTab(
     val state by viewModel.batchLyricFetchState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     var onlyMissingLyrics by rememberSaveable { mutableStateOf(true) }
     var preferSynced by rememberSaveable { mutableStateOf(true) }
     val selectedBatchSet = remember(selectedBatchTrackIds) { selectedBatchTrackIds.toSet() }
     val writePermissionHelper = rememberStorageWritePermissionHelper { msg ->
         viewModel.showMessage(msg)
+    }
+
+    var singleLyricTarget by remember { mutableStateOf<TrackEntity?>(null) }
+    var singleLyricQuery by remember { mutableStateOf("") }
+    var singleLyricCandidates by remember { mutableStateOf<List<LyricsCandidate>>(emptyList()) }
+    var singleLyricWarnings by remember { mutableStateOf<List<String>>(emptyList()) }
+    var singleIsSearchingLyrics by remember { mutableStateOf(false) }
+    var singleIsApplyingLyrics by remember { mutableStateOf(false) }
+    var singleLyricAlert by remember { mutableStateOf<String?>(null) }
+
+    fun runSingleLyricsSearch(target: TrackEntity, overrideQuery: String? = null, forceNetworkEnabled: Boolean = false) {
+        val rawSettings = viewModel.settings.value
+        val currentSettings = if (forceNetworkEnabled) rawSettings.copy(networkLookupsEnabled = true) else rawSettings
+        val resolvedQuery = overrideQuery ?: singleLyricQuery.ifBlank {
+            listOf(target.artist, target.title)
+                .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
+                .joinToString(" ")
+                .ifBlank { target.fileName.substringBeforeLast('.') }
+        }
+        singleLyricQuery = resolvedQuery
+        if (!currentSettings.networkLookupsEnabled) {
+            singleLyricCandidates = emptyList()
+            singleLyricWarnings = listOf("Online lyrics lookups are disabled in Privacy settings.")
+            singleIsSearchingLyrics = false
+            return
+        }
+        singleIsSearchingLyrics = true
+        scope.launch {
+            val res = viewModel.container.lyricsRepository.searchProviders(target, currentSettings, resolvedQuery)
+            singleIsSearchingLyrics = false
+            when (res) {
+                is LyricsLookupResult.Success -> {
+                    singleLyricCandidates = res.candidates
+                    singleLyricWarnings = res.warnings
+                }
+                is LyricsLookupResult.OfflineOrDisabled -> {
+                    singleLyricCandidates = emptyList()
+                    singleLyricWarnings = listOf(res.message)
+                }
+                is LyricsLookupResult.Error -> {
+                    singleLyricWarnings = listOf(res.message)
+                }
+            }
+        }
+    }
+
+    fun openSingleLyricsMatcher(target: TrackEntity) {
+        singleLyricTarget = target
+        singleLyricQuery = listOf(target.artist, target.title)
+            .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
+            .joinToString(" ")
+            .ifBlank { target.fileName.substringBeforeLast('.') }
+        singleLyricCandidates = emptyList()
+        singleLyricWarnings = emptyList()
+        singleLyricAlert = null
+        runSingleLyricsSearch(target, singleLyricQuery)
+    }
+
+    fun saveSingleMatchedLyrics(target: TrackEntity, cand: LyricsCandidate) {
+        if (singleIsApplyingLyrics) return
+        singleIsApplyingLyrics = true
+        singleLyricAlert = null
+        scope.launch {
+            try {
+                val chosenRaw = cand.syncedLyrics?.takeIf { it.isNotBlank() } ?: cand.plainLyrics.orEmpty()
+                val parsed = LrcParser.parse(chosenRaw)
+                val plain = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                val outcome = viewModel.container.lyricsSyncEngine.saveForTrackWithOutcome(
+                    track = target,
+                    linesToSave = parsed.lines,
+                    plainText = plain,
+                    storageMode = viewModel.settings.value.lyricsStorageMode,
+                    userEdited = false,
+                    source = cand.provider.name
+                )
+                when (outcome) {
+                    is TagWriteOutcome.Success -> {
+                        if (viewModel.playbackState.value.currentTrack?.id == target.id) {
+                            viewModel.container.lyricsSyncEngine.loadForTrack(target)
+                        }
+                        val isSynced = !cand.syncedLyrics.isNullOrBlank()
+                        viewModel.markSingleLyricApplied(target.title, isSynced = isSynced)
+                        viewModel.showMessage("Saved lyrics from ${cand.provider.displayName} for \"${target.title}\".")
+                        singleLyricTarget = null
+                    }
+                    is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
+                        writePermissionHelper.requestRuntimeStoragePermission {
+                            saveSingleMatchedLyrics(target, cand)
+                        }
+                    }
+                    is TagWriteOutcome.NeedsFolderWriteAccess -> {
+                        writePermissionHelper.requestFolderWriteAccess(outcome.folderHint, outcome.reason) {
+                            saveSingleMatchedLyrics(target, cand)
+                        }
+                    }
+                    is TagWriteOutcome.NeedsUserPermission -> {
+                        writePermissionHelper.requestPendingIntent(outcome.pendingIntent) {
+                            saveSingleMatchedLyrics(target, cand)
+                        }
+                    }
+                    is TagWriteOutcome.Failure -> {
+                        singleLyricAlert = outcome.reason
+                    }
+                }
+            } finally {
+                singleIsApplyingLyrics = false
+            }
+        }
+    }
+
+    val activeSingleLyricTarget = singleLyricTarget
+    if (activeSingleLyricTarget != null) {
+        OnlineLyricsSearchDialog(
+            trackTitle = activeSingleLyricTarget.title,
+            trackArtist = activeSingleLyricTarget.artist,
+            trackAlbum = activeSingleLyricTarget.album,
+            trackDurationMs = activeSingleLyricTarget.durationMs,
+            currentArtworkUri = activeSingleLyricTarget.artworkUri,
+            currentContentUri = activeSingleLyricTarget.contentUri,
+            query = singleLyricQuery,
+            onQueryChange = { singleLyricQuery = it },
+            candidates = singleLyricCandidates,
+            warnings = singleLyricWarnings,
+            isSearching = singleIsSearchingLyrics,
+            isApplying = singleIsApplyingLyrics,
+            networkAllowed = settings.networkLookupsEnabled,
+            alertMessage = singleLyricAlert,
+            onClearAlertMessage = { singleLyricAlert = null },
+            onEnableOnlineLookups = {
+                viewModel.updateSettings { it.copy(networkLookupsEnabled = true) }
+                runSingleLyricsSearch(activeSingleLyricTarget, singleLyricQuery.ifBlank { null }, forceNetworkEnabled = true)
+            },
+            onSearch = { q -> runSingleLyricsSearch(activeSingleLyricTarget, q) },
+            onConfirmCandidate = { cand -> saveSingleMatchedLyrics(activeSingleLyricTarget, cand) },
+            onDismiss = {
+                if (!singleIsApplyingLyrics) {
+                    singleLyricAlert = null
+                    singleLyricTarget = null
+                }
+            }
+        )
     }
 
     LazyColumn(
@@ -1506,25 +1851,28 @@ private fun AutoLyricFetcherTab(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            fun launchAllLyricsFetch() {
+                                if (allTracks.size == 1) {
+                                    openSingleLyricsMatcher(allTracks.single())
+                                } else {
+                                    viewModel.startBatchLyricFetch(
+                                        onlyMissingLyrics = false,
+                                        preferSynced = preferSynced,
+                                        selectedTrackIds = emptySet(),
+                                        maxTracks = Int.MAX_VALUE,
+                                        onSingleTrackTarget = { single -> openSingleLyricsMatcher(single) }
+                                    )
+                                }
+                            }
                             val needsExternalWrite =
                                 android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
                                     settings.lyricsStorageMode != com.example.core.model.LyricsStorageMode.APP_DATABASE
                             if (needsExternalWrite) {
                                 writePermissionHelper.requestRuntimeStoragePermission {
-                                    viewModel.startBatchLyricFetch(
-                                        onlyMissingLyrics = false,
-                                        preferSynced = preferSynced,
-                                        selectedTrackIds = emptySet(),
-                                        maxTracks = Int.MAX_VALUE
-                                    )
+                                    launchAllLyricsFetch()
                                 }
                             } else {
-                                viewModel.startBatchLyricFetch(
-                                    onlyMissingLyrics = false,
-                                    preferSynced = preferSynced,
-                                    selectedTrackIds = emptySet(),
-                                    maxTracks = Int.MAX_VALUE
-                                )
+                                launchAllLyricsFetch()
                             }
                         },
                         enabled = !state.isRunning && networkAllowed && allTracks.isNotEmpty(),
@@ -1619,23 +1967,30 @@ private fun AutoLyricFetcherTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
                         Button(
                             onClick = {
+                                fun launchSelectedOrMissingLyricsFetch() {
+                                    if (selectedBatchSet.size == 1) {
+                                        val single = allTracks.firstOrNull { it.id == selectedBatchSet.single() }
+                                        if (single != null) {
+                                            openSingleLyricsMatcher(single)
+                                            return
+                                        }
+                                    }
+                                    viewModel.startBatchLyricFetch(
+                                        onlyMissingLyrics = onlyMissingLyrics,
+                                        preferSynced = preferSynced,
+                                        selectedTrackIds = selectedBatchSet,
+                                        onSingleTrackTarget = { single -> openSingleLyricsMatcher(single) }
+                                    )
+                                }
                                 val needsExternalWrite =
                                     android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q &&
                                         settings.lyricsStorageMode != com.example.core.model.LyricsStorageMode.APP_DATABASE
                                 if (needsExternalWrite) {
                                     writePermissionHelper.requestRuntimeStoragePermission {
-                                        viewModel.startBatchLyricFetch(
-                                            onlyMissingLyrics = onlyMissingLyrics,
-                                            preferSynced = preferSynced,
-                                            selectedTrackIds = selectedBatchSet
-                                        )
+                                        launchSelectedOrMissingLyricsFetch()
                                     }
                                 } else {
-                                    viewModel.startBatchLyricFetch(
-                                        onlyMissingLyrics = onlyMissingLyrics,
-                                        preferSynced = preferSynced,
-                                        selectedTrackIds = selectedBatchSet
-                                    )
+                                    launchSelectedOrMissingLyricsFetch()
                                 }
                             },
                             enabled = !state.isRunning && networkAllowed,

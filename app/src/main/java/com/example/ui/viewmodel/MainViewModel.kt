@@ -2230,6 +2230,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Bookmarks
     fun observeBookmarks(trackId: Long) = db.historyAndStatsDao().observeBookmarks(trackId)
 
+    fun observeAllBookmarks() = db.historyAndStatsDao().observeAllBookmarks()
+
     fun addBookmark(trackId: Long, label: String, positionMs: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             db.historyAndStatsDao().insertBookmark(
@@ -2239,7 +2241,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     positionMs = positionMs
                 )
             )
-            showMessage("Saved bookmark at ${TextNormalizer.formatDuration(positionMs)}")
+            showMessage("Saved mark at ${TextNormalizer.formatDuration(positionMs)}")
+        }
+    }
+
+    fun renameBookmark(id: Long, label: String) {
+        val clean = label.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.historyAndStatsDao().renameBookmark(id, clean)
+            showMessage("Updated mark label.")
         }
     }
 
@@ -2247,6 +2258,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.historyAndStatsDao().deleteBookmark(id)
         }
+    }
+
+    fun playTrackAtPosition(track: TrackEntity, positionMs: Long) {
+        container.playerConnection.playTracks(
+            tracks = listOf(track),
+            startIndex = 0,
+            startPositionMs = positionMs.coerceAtLeast(0L)
+        )
     }
 
     // Themes
@@ -3078,7 +3097,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onlyMissingMetadata: Boolean = true,
         overwriteExisting: Boolean = false,
         selectedTrackIds: Set<Long> = emptySet(),
-        maxTracks: Int = 40
+        maxTracks: Int = 40,
+        onSingleTrackTarget: ((TrackEntity) -> Unit)? = null
     ) {
         val currentSettings = settings.value
         if (!currentSettings.networkLookupsEnabled) {
@@ -3109,6 +3129,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isRunning = false,
                     statusText = "No tracks matching filter need online tag fetching."
                 )
+                return@launch
+            }
+
+            if (candidatesTracks.size == 1 && onSingleTrackTarget != null) {
+                val single = candidatesTracks.single()
+                withContext(Dispatchers.Main.immediate) {
+                    onSingleTrackTarget(single)
+                }
                 return@launch
             }
 
@@ -3227,6 +3255,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun markSingleTagFixApplied(trackId: Long, statusMessage: String) {
+        val remaining = _autoTagFixerState.value.proposals.filterNot { it.track.id == trackId }
+        _autoTagFixerState.value = _autoTagFixerState.value.copy(
+            isRunning = false,
+            proposals = remaining,
+            statusText = statusMessage
+        )
+    }
+
     fun applySelectedTagFixes(
         embedCoverArt: Boolean = true,
         onNeedsRuntimePermission: (String) -> Unit = {
@@ -3334,7 +3371,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onlyMissingLyrics: Boolean = true,
         preferSynced: Boolean = true,
         selectedTrackIds: Set<Long> = emptySet(),
-        maxTracks: Int = 50
+        maxTracks: Int = 50,
+        onSingleTrackTarget: ((TrackEntity) -> Unit)? = null
     ) {
         val currentSettings = settings.value
         if (!currentSettings.networkLookupsEnabled) {
@@ -3363,6 +3401,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "All tracks already have lyrics."
                     }
                 )
+                return@launch
+            }
+
+            if (targets.size == 1 && onSingleTrackTarget != null) {
+                val single = targets.single()
+                withContext(Dispatchers.Main.immediate) {
+                    onSingleTrackTarget(single)
+                }
                 return@launch
             }
 
@@ -3461,6 +3507,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _batchLyricFetchState.value = _batchLyricFetchState.value.copy(
             isRunning = false,
             summaryText = "Stopped by user."
+        )
+    }
+
+    fun markSingleLyricApplied(trackTitle: String, isSynced: Boolean) {
+        _batchLyricFetchState.value = BatchLyricFetchState(
+            isRunning = false,
+            processed = 1,
+            total = 1,
+            syncedFound = if (isSynced) 1 else 0,
+            plainFound = if (isSynced) 0 else 1,
+            skipped = 0,
+            failed = 0,
+            summaryText = "Saved ${if (isSynced) "synced" else "plain"} lyrics for \"$trackTitle\"."
         )
     }
 

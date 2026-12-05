@@ -475,11 +475,17 @@ interface HistoryAndStatsDao {
     @Query("SELECT * FROM bookmarks WHERE trackId = :trackId ORDER BY positionMs ASC")
     fun observeBookmarks(trackId: Long): Flow<List<BookmarkEntity>>
 
+    @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC, positionMs ASC")
+    fun observeAllBookmarks(): Flow<List<BookmarkEntity>>
+
     @Query("SELECT * FROM bookmarks")
     suspend fun getAllBookmarksOnce(): List<BookmarkEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long
+
+    @Query("UPDATE bookmarks SET label = :label WHERE id = :id")
+    suspend fun renameBookmark(id: Long, label: String)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: Long)

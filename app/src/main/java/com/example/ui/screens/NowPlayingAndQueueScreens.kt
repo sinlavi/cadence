@@ -59,17 +59,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.BottomNavigation
@@ -131,11 +137,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -167,8 +176,6 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.stringResource
 import com.example.R
 import com.example.core.model.DoubleTapCoverAction
-import com.example.core.model.EditableTrackTags
-import com.example.core.model.MetadataCandidate
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.RepeatModeOption
 import com.example.core.model.SortField
@@ -177,8 +184,6 @@ import com.example.core.util.TextNormalizer
 import com.example.data.db.ArtistSummary
 import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
-import com.example.data.lyrics.LyricsLookupResult
-import com.example.data.metadata.MetadataLookupResult
 import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
@@ -186,6 +191,7 @@ import com.example.player.SleepTimerState
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
+import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CodecInfoDialog
 import com.example.ui.components.CollectionBatchActionBar
@@ -218,7 +224,6 @@ import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.components.rememberCoverArtController
-import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.ArtworkPaletteColors
@@ -235,6 +240,17 @@ import com.example.ui.theme.calibrateCoverThemeColor
 import com.example.ui.theme.contrastOnColor
 import com.example.ui.theme.isVocalRemoverSupportedDevice
 import com.example.ui.theme.tabular
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.db.BookmarkEntity
+import com.example.ui.components.ArtworkKind
+import com.example.ui.components.CadenceStringTabStrip
+import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -248,9 +264,11 @@ fun NowPlayingScreen(
     onBack: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenLyrics: (Long) -> Unit,
+    onFetchLyricsOnline: (Long) -> Unit = onOpenLyrics,
     onOpenEqualizer: () -> Unit,
     onOpenKaraokeSettings: () -> Unit = onOpenEqualizer,
     onOpenTagEditor: (Long) -> Unit,
+    onFetchTagsOnline: (Long) -> Unit = onOpenTagEditor,
     onOpenAlbum: (String, String) -> Unit,
     onOpenArtist: (String) -> Unit,
     onAddToPlaylist: (Long) -> Unit,
@@ -304,144 +322,6 @@ fun NowPlayingScreen(
         vocalStemStatus.isUsingSpectralFallback &&
         vocalStemStatus.trackId == track?.id &&
         !isKaraokeBuffering
-    var showOnlineTagMatcherDialog by remember { mutableStateOf(false) }
-    var npMatcherQuery by remember { mutableStateOf("") }
-    var npIsLookingUp by remember { mutableStateOf(false) }
-    var npIsSavingTags by remember { mutableStateOf(false) }
-    var npLookupCandidates by remember { mutableStateOf<List<MetadataCandidate>>(emptyList()) }
-    var npLookupNotices by remember { mutableStateOf<List<String>>(emptyList()) }
-    var npCurrentEditableTags by remember { mutableStateOf(EditableTrackTags()) }
-    val npWritePermissionHelper = rememberStorageWritePermissionHelper { msg ->
-        npIsSavingTags = false
-        viewModel.showMessage(msg)
-    }
-
-    fun runNowPlayingOnlineLookup(targetTrack: TrackEntity, overrideQuery: String? = null) {
-        val effectiveQuery = overrideQuery ?: listOf(targetTrack.artist, targetTrack.title)
-            .filter { it.isNotBlank() && !it.equals("Unknown Artist", true) }
-            .joinToString(" ")
-            .ifBlank { targetTrack.fileName }
-        npMatcherQuery = effectiveQuery
-        showOnlineTagMatcherDialog = true
-        val curSettings = viewModel.settings.value
-        if (!curSettings.networkLookupsEnabled) {
-            npLookupCandidates = emptyList()
-            npLookupNotices = listOf("Online metadata lookups are disabled in Privacy settings.")
-            npIsLookingUp = false
-            return
-        }
-        npIsLookingUp = true
-        scope.launch {
-            npCurrentEditableTags = viewModel.container.tagEditorEngine.readTagsFromTrack(targetTrack)?.tags
-                ?: EditableTrackTags(
-                    title = targetTrack.title,
-                    artist = targetTrack.artist,
-                    album = targetTrack.album,
-                    albumArtist = targetTrack.albumArtist,
-                    genre = targetTrack.genre,
-                    year = targetTrack.year.takeIf { it > 0 }?.toString().orEmpty()
-                )
-            when (val res = viewModel.container.metadataRepository.searchMetadata(targetTrack, curSettings, overrideQuery)) {
-                is MetadataLookupResult.Success -> {
-                    npLookupCandidates = res.candidates
-                    npLookupNotices = res.providerNotices
-                }
-                is MetadataLookupResult.OfflineOrDisabled -> {
-                    npLookupCandidates = emptyList()
-                    npLookupNotices = listOf(res.message)
-                }
-            }
-            npIsLookingUp = false
-        }
-    }
-
-    var npMatcherAlertMessage by remember { mutableStateOf<String?>(null) }
-
-    fun saveNowPlayingMatchedTags(
-        targetTrack: TrackEntity,
-        chosen: MetadataCandidate,
-        downloadArtwork: Boolean
-    ) {
-        if (npIsSavingTags) return
-        npIsSavingTags = true
-        npMatcherAlertMessage = null
-        scope.launch {
-            try {
-                val baseTags = viewModel.container.tagEditorEngine.readTagsFromTrack(targetTrack)?.tags
-                    ?: EditableTrackTags(
-                        title = targetTrack.title,
-                        artist = targetTrack.artist,
-                        album = targetTrack.album,
-                        albumArtist = targetTrack.albumArtist,
-                        genre = targetTrack.genre,
-                        year = targetTrack.year.takeIf { it > 0 }?.toString().orEmpty(),
-                        trackNumber = targetTrack.trackNumber.takeIf { it > 0 }?.toString().orEmpty(),
-                        totalTracks = targetTrack.totalTracks.takeIf { it > 0 }?.toString().orEmpty(),
-                        discNumber = targetTrack.discNumber.takeIf { it > 0 }?.toString().orEmpty(),
-                        recordLabel = targetTrack.recordLabel,
-                        isrc = targetTrack.isrc,
-                        rating = targetTrack.rating
-                    )
-                val mergedTags = baseTags.copy(
-                    title = chosen.title.ifBlank { baseTags.title },
-                    artist = chosen.artist.ifBlank { baseTags.artist },
-                    album = chosen.album ?: baseTags.album,
-                    albumArtist = chosen.albumArtist ?: baseTags.albumArtist,
-                    genre = chosen.genre ?: baseTags.genre,
-                    year = chosen.year?.toString() ?: baseTags.year,
-                    releaseDate = chosen.releaseDate ?: baseTags.releaseDate,
-                    trackNumber = chosen.trackNumber?.toString() ?: baseTags.trackNumber,
-                    totalTracks = chosen.totalTracks?.toString() ?: baseTags.totalTracks,
-                    discNumber = chosen.discNumber?.toString() ?: baseTags.discNumber,
-                    recordLabel = chosen.recordLabel ?: baseTags.recordLabel,
-                    isrc = chosen.isrc ?: baseTags.isrc
-                )
-                val preparedArt = if (downloadArtwork && chosen.artworkUrl != null) {
-                    viewModel.container.metadataRepository.downloadFullResArtworkBytes(chosen.artworkUrl)
-                        ?.let { com.example.ui.components.prepareArtworkBytesForEmbed(it) }
-                } else null
-                val artDownloadFailed = downloadArtwork && chosen.artworkUrl != null && preparedArt == null
-                when (val outcome = viewModel.container.tagEditorEngine.writeSingleTrackTags(
-                    track = targetTrack,
-                    newTags = mergedTags,
-                    newArtworkBytes = preparedArt?.first,
-                    newArtworkMime = preparedArt?.second ?: "image/jpeg",
-                    removeArtwork = false
-                )) {
-                    is TagWriteOutcome.Success -> {
-                        viewModel.container.playerConnection.refreshCurrentTrackFromDb(syncMediaMetadata = true)
-                        showOnlineTagMatcherDialog = false
-                        val msg = if (artDownloadFailed) {
-                            "Saved tags from ${chosen.provider.displayName}, but cover art could not be downloaded."
-                        } else {
-                            "Saved metadata from ${chosen.provider.displayName}."
-                        }
-                        viewModel.showMessage(msg)
-                    }
-                    is TagWriteOutcome.NeedsUserPermission -> {
-                        npWritePermissionHelper.requestPendingIntent(outcome.pendingIntent) {
-                            saveNowPlayingMatchedTags(targetTrack, chosen, downloadArtwork)
-                        }
-                    }
-                    is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
-                        npWritePermissionHelper.requestRuntimeStoragePermission {
-                            saveNowPlayingMatchedTags(targetTrack, chosen, downloadArtwork)
-                        }
-                    }
-                    is TagWriteOutcome.NeedsFolderWriteAccess -> {
-                        npWritePermissionHelper.requestFolderWriteAccess(outcome.folderHint, outcome.reason) {
-                            saveNowPlayingMatchedTags(targetTrack, chosen, downloadArtwork)
-                        }
-                    }
-                    is TagWriteOutcome.Failure -> {
-                        npMatcherAlertMessage = outcome.reason
-                    }
-                }
-            } finally {
-                npIsSavingTags = false
-            }
-        }
-    }
 
     val audioManager = remember(context) {
         context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -585,8 +465,8 @@ fun NowPlayingScreen(
     )
 
     if (showBookmarksDialog && track != null) {
-        BookmarksDialog(
-            trackId = track.id,
+        TrackMarksDialog(
+            track = track,
             viewModel = viewModel,
             onSeek = { viewModel.container.playerConnection.seekTo(it) },
             onDismiss = { showBookmarksDialog = false }
@@ -613,43 +493,6 @@ fun NowPlayingScreen(
             },
             onMessage = { viewModel.showMessage(it) },
             onDismiss = { showDeviceManagerDialog = false }
-        )
-    }
-
-    if (showOnlineTagMatcherDialog && track != null) {
-        OnlineMetadataMatcherDialog(
-            trackTitle = track.title,
-            trackArtist = track.artist,
-            trackAlbum = track.album,
-            currentArtworkUri = track.artworkUri,
-            currentContentUri = track.contentUri,
-            currentTags = npCurrentEditableTags,
-            isBatch = false,
-            query = npMatcherQuery,
-            onQueryChange = { npMatcherQuery = it },
-            candidates = npLookupCandidates,
-            notices = npLookupNotices,
-            isLookingUp = npIsLookingUp,
-            isApplying = npIsSavingTags,
-            networkAllowed = settings.networkLookupsEnabled,
-            defaultSaveDirectly = true,
-            showSaveDirectlyOption = false,
-            alertMessage = npMatcherAlertMessage,
-            onClearAlertMessage = { npMatcherAlertMessage = null },
-            onEnableOnlineLookups = {
-                viewModel.updateSettings { it.copy(networkLookupsEnabled = true) }
-                runNowPlayingOnlineLookup(track, npMatcherQuery)
-            },
-            onSearch = { q -> runNowPlayingOnlineLookup(track, q) },
-            onConfirmMatch = { chosen, downloadArt, _ ->
-                saveNowPlayingMatchedTags(track, chosen, downloadArt)
-            },
-            onDismiss = {
-                if (!npIsSavingTags) {
-                    npMatcherAlertMessage = null
-                    showOnlineTagMatcherDialog = false
-                }
-            }
         )
     }
 
@@ -1099,9 +942,9 @@ fun NowPlayingScreen(
                 }
 
                 val lyricsBoxModifier = if (fullWidthForLyrics) {
-                    Modifier.fillMaxWidth().height(artSize)
+                    Modifier.fillMaxSize()
                 } else {
-                    Modifier.width(artSize).height(artSize)
+                    Modifier.width(maxOf(artSize, 260.dp)).fillMaxHeight()
                 }
                 Box(
                     modifier = lyricsBoxModifier
@@ -1127,14 +970,14 @@ fun NowPlayingScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                horizontal = if (fullWidthForLyrics) CadenceSpacing.lg else CadenceSpacing.xs,
-                                vertical = CadenceSpacing.xs
+                                horizontal = if (fullWidthForLyrics) CadenceSpacing.lg else CadenceSpacing.xs
                             )
                     ) {
                         var inlineLyricsMenuOpen by remember { mutableStateOf(false) }
-                        var fetchingInlineLyrics by remember { mutableStateOf(false) }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -1225,35 +1068,13 @@ fun NowPlayingScreen(
                                     onDismissRequest = { inlineLyricsMenuOpen = false }
                                 ) {
                                     DropdownMenuItem(
-                                        enabled = !fetchingInlineLyrics,
                                         onClick = {
                                             inlineLyricsMenuOpen = false
-                                            fetchingInlineLyrics = true
-                                            scope.launch {
-                                                val res = viewModel.container.lyricsRepository.searchProviders(track, settings, null)
-                                                fetchingInlineLyrics = false
-                                                when (res) {
-                                                    is LyricsLookupResult.Success -> {
-                                                        val best = res.candidates.firstOrNull()
-                                                        if (best != null) {
-                                                            viewModel.container.lyricsSyncEngine.applyCandidateWithOutcome(
-                                                                track,
-                                                                best,
-                                                                settings.lyricsStorageMode,
-                                                                settings
-                                                            )
-                                                            viewModel.showMessage("Loaded lyrics from ${best.provider.displayName}.")
-                                                        } else {
-                                                            viewModel.showMessage("No matching lyrics found online.")
-                                                        }
-                                                    }
-                                                    is LyricsLookupResult.OfflineOrDisabled -> viewModel.showMessage(res.message)
-                                                    is LyricsLookupResult.Error -> viewModel.showMessage(res.message)
-                                                }
-                                            }
-                                        }
+                                            onFetchLyricsOnline(track.id)
+                                        },
+                                        modifier = Modifier.testTag("np_inline_menu_fetch_lyrics")
                                     ) {
-                                        Text(if (fetchingInlineLyrics) "Fetching..." else "Fetch Online Lyrics")
+                                        Text("Fetch Online Lyrics")
                                     }
                                     DropdownMenuItem(onClick = {
                                         inlineLyricsMenuOpen = false
@@ -1695,7 +1516,15 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
 
                 // Isolated high-frequency progress slider
-                NowPlayingSeekSection(viewModel = viewModel, accent = accentColor)
+                NowPlayingSeekSection(
+                    viewModel = viewModel,
+                    accent = accentColor,
+                    hasBookmarks = trackBookmarks.isNotEmpty(),
+                    onOpenBookmarks = { showBookmarksDialog = true },
+                    onQuickAddBookmark = { posMs ->
+                        viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
+                    }
+                )
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
 
@@ -2113,8 +1942,8 @@ fun NowPlayingScreen(
                                         showBookmarksDialog = true
                                     }) {
                                         Text(
-                                            if (trackBookmarks.isNotEmpty()) "Track Bookmarks (${trackBookmarks.size})"
-                                            else "Track Bookmarks"
+                                            if (trackBookmarks.isNotEmpty()) "Track Marks (${trackBookmarks.size})"
+                                            else "Track Marks"
                                         )
                                     }
                                     if (hasTrackArtwork) {
@@ -2142,7 +1971,7 @@ fun NowPlayingScreen(
                                     DropdownMenuItem(
                                         onClick = {
                                             showOverflowMenu = false
-                                            runNowPlayingOnlineLookup(track)
+                                            onFetchTagsOnline(track.id)
                                         },
                                         modifier = Modifier.testTag("np_menu_fetch_tags_online")
                                     ) { Text("Fetch Tags Online") }
@@ -2181,7 +2010,10 @@ fun NowPlayingScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                                .padding(
+                                    horizontal = CadenceSpacing.lg,
+                                    vertical = if (showInlineLyrics) 0.dp else CadenceSpacing.md
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xl)
                         ) {
@@ -2211,8 +2043,8 @@ fun NowPlayingScreen(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = minCoverVerticalPadding),
-                                        contentAlignment = Alignment.Center
+                                            .padding(vertical = if (showInlineLyrics) 0.dp else minCoverVerticalPadding),
+                                        contentAlignment = if (showInlineLyrics) Alignment.TopCenter else Alignment.Center
                                     ) {
                                         SquareCoverBlock(artSize, fullWidthForLyrics = true)
                                     }
@@ -2227,14 +2059,26 @@ fun NowPlayingScreen(
                             ) { measurables, constraints ->
                                 val width = constraints.maxWidth
                                 val viewportHeightPx = availableHeight.roundToPx()
+                                val minLyricsHeightPx = artSize.roundToPx()
                                 val itemConstraints = constraints.copy(
                                     minWidth = width,
                                     maxWidth = width,
                                     minHeight = 0,
                                     maxHeight = Constraints.Infinity
                                 )
-                                val coverPlaceable = measurables[0].measure(itemConstraints)
                                 val controlsPlaceable = measurables[1].measure(itemConstraints)
+                                val remainingHeightPx = (viewportHeightPx - controlsPlaceable.height)
+                                    .coerceAtLeast(minLyricsHeightPx)
+                                val coverPlaceable = if (showInlineLyrics) {
+                                    measurables[0].measure(
+                                        itemConstraints.copy(
+                                            minHeight = remainingHeightPx,
+                                            maxHeight = remainingHeightPx
+                                        )
+                                    )
+                                } else {
+                                    measurables[0].measure(itemConstraints)
+                                }
 
                                 val coverSectionHeight = maxOf(
                                     coverPlaceable.height,
@@ -2243,7 +2087,11 @@ fun NowPlayingScreen(
                                 val totalHeight = coverSectionHeight + controlsPlaceable.height
 
                                 layout(width, totalHeight) {
-                                    val coverY = ((coverSectionHeight - coverPlaceable.height) / 2).coerceAtLeast(0)
+                                    val coverY = if (showInlineLyrics) {
+                                        0
+                                    } else {
+                                        ((coverSectionHeight - coverPlaceable.height) / 2).coerceAtLeast(0)
+                                    }
                                     coverPlaceable.placeRelative(0, coverY)
                                     controlsPlaceable.placeRelative(0, coverSectionHeight)
                                 }
@@ -2351,13 +2199,18 @@ fun NowPlayingScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun NowPlayingSeekSection(
     viewModel: MainViewModel,
-    accent: Color
+    accent: Color,
+    hasBookmarks: Boolean = false,
+    onOpenBookmarks: (() -> Unit)? = null,
+    onQuickAddBookmark: ((Long) -> Unit)? = null
 ) {
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
+    val haptic = LocalHapticFeedback.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -2384,10 +2237,8 @@ internal fun NowPlayingSeekSection(
             modifier = Modifier.testTag("np_seekbar")
         )
         val gesturePrefs = LocalGesturePrefs.current
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
         ) {
             Text(
                 text = TextNormalizer.formatDuration(displayPosMs),
@@ -2395,6 +2246,7 @@ internal fun NowPlayingSeekSection(
                 color = ext.subtleText,
                 maxLines = 1,
                 modifier = Modifier
+                    .align(Alignment.CenterStart)
                     .cadenceQuickDoubleTap(
                         enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
                         hapticEnabled = gesturePrefs.hapticFeedback
@@ -2403,12 +2255,39 @@ internal fun NowPlayingSeekSection(
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
+            if (onOpenBookmarks != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onOpenBookmarks,
+                            onLongClick = {
+                                if (gesturePrefs.hapticFeedback) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                onQuickAddBookmark?.invoke(displayPosMs)
+                            }
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("np_bookmark_btn")
+                ) {
+                    Icon(
+                        imageVector = if (hasBookmarks) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                        contentDescription = if (hasBookmarks) "Manage Track Marks" else "Add or Manage Track Marks",
+                        tint = if (hasBookmarks) accent else ext.subtleText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
             Text(
                 text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
                 style = MaterialTheme.typography.overline.tabular(),
                 color = ext.subtleText,
                 maxLines = 1,
                 modifier = Modifier
+                    .align(Alignment.CenterEnd)
                     .cadenceQuickDoubleTap(
                         enabled = gesturePrefs.playerCoverEdgeDoubleTapSeek,
                         hapticEnabled = gesturePrefs.hapticFeedback
@@ -2459,69 +2338,447 @@ private fun PlayerToolButton(
 }
 
 @Composable
-private fun BookmarksDialog(
-    trackId: Long,
+private fun TrackMarksDialog(
+    track: TrackEntity,
     viewModel: MainViewModel,
     onSeek: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val bookmarks by viewModel.observeBookmarks(trackId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val focusManager = LocalFocusManager.current
+    val trackBookmarks by remember(track.id) {
+        viewModel.observeBookmarks(track.id)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allBookmarks by remember {
+        viewModel.observeAllBookmarks()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
-    var label by remember { mutableStateOf("") }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Track Bookmarks", style = MaterialTheme.typography.h6) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)
-                ) {
-                    OutlinedTextField(
-                        value = label,
-                        onValueChange = { label = it },
-                        label = { Text("Label (e.g. Solo)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            viewModel.addBookmark(trackId, label, progress.positionMs)
-                            label = ""
-                        },
-                        elevation = cadenceButtonElevation(),
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .fillMaxHeight()
-                    ) { SingleLineButtonLabel("Add") }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var newMarkLabel by remember { mutableStateOf("") }
+    var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var editLabelText by remember { mutableStateOf("") }
+
+    val activeMarks = if (selectedTab == 0) trackBookmarks else allBookmarks
+    val normalizedQuery = remember(searchQuery) { TextNormalizer.normalizeForSearch(searchQuery.trim()) }
+    val filteredMarks = remember(activeMarks, normalizedQuery, selectedTab, tracksById, track) {
+        if (normalizedQuery.isBlank()) {
+            activeMarks
+        } else {
+            activeMarks.filter { bm ->
+                val owner = if (bm.trackId == track.id) track else tracksById[bm.trackId]
+                val hay = buildString {
+                    append(bm.label)
+                    append(' ')
+                    append(TextNormalizer.formatDuration(bm.positionMs))
+                    if (owner != null) {
+                        append(' ')
+                        append(owner.title)
+                        append(' ')
+                        append(owner.artist)
+                        append(' ')
+                        append(owner.album)
+                    }
                 }
-                Spacer(Modifier.height(10.dp))
-                if (bookmarks.isEmpty()) {
-                    Text("No bookmarks saved for this track yet.", style = MaterialTheme.typography.caption)
-                } else {
-                    bookmarks.forEach { bm ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSeek(bm.positionMs); onDismiss() }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                TextNormalizer.normalizeForSearch(hay).contains(normalizedQuery)
+            }
+        }
+    }
+
+    fun saveCurrentPositionMark() {
+        val finalLabel = newMarkLabel.trim().ifBlank { "Mark ${trackBookmarks.size + 1}" }
+        viewModel.addBookmark(track.id, finalLabel, progress.positionMs)
+        newMarkLabel = ""
+        focusManager.clearFocus()
+    }
+
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val vPad = ext.config.density.rowVerticalPaddingDp.dp
+    val artSize = if (isCompact) 44.dp else 48.dp
+    val artGap = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+    val indentDp = hPad + artSize + artGap
+    val dividerColor = ext.dividerColor
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        BackHandler(onBack = onDismiss)
+        Surface(
+            color = MaterialTheme.colors.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
+                .testTag("track_marks_dialog")
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Elevated top header + Track-Picker-identical string tab strip
+                Surface(
+                    color = ext.elevatedSurface,
+                    elevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                        CadenceAdaptiveTopBar(
+                            backgroundColor = Color.Transparent,
+                            elevation = 0.dp,
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("marks_close_btn")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Track Marks")
+                                }
+                            },
+                            title = {
+                                Column {
+                                    Text(
+                                        text = "Track Marks",
+                                        style = MaterialTheme.typography.h6,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${cleanUiTag(track.title)} • ${cleanUiTag(track.artist)}",
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { saveCurrentPositionMark() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("marks_top_quick_add_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.BookmarkAdd,
+                                        contentDescription = "Mark Current Position",
+                                        tint = MaterialTheme.colors.primary
+                                    )
+                                }
+                            }
+                        )
+                        CadenceStringTabStrip(
+                            tabs = listOf(
+                                "This Track (${trackBookmarks.size})",
+                                "All Marks (${allBookmarks.size})"
+                            ),
+                            selectedIndex = selectedTab,
+                            onSelectTab = { idx ->
+                                selectedTab = idx
+                                focusManager.clearFocus()
+                            },
+                            tabTags = listOf("marks_tab_current", "marks_tab_all"),
+                            backgroundColor = Color.Transparent
+                        )
+                    }
+                }
+
+                // Inline search bar matching PlaylistTrackPicker
+                CadenceInlineSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = if (selectedTab == 0) {
+                        "Search marks on this track..."
+                    } else {
+                        "Search all marks, songs, or artists..."
+                    },
+                    resultCount = if (searchQuery.isNotBlank()) filteredMarks.size else null,
+                    inputTestTag = "marks_search_input"
+                )
+
+                // Flat inline quick-mark creation bar at current playback position
+                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = ext.primaryContainer
                         ) {
-                            Text(TextNormalizer.formatDuration(bm.positionMs), fontFamily = JetBrainsMonoFamily, color = MaterialTheme.colors.primary)
-                            Spacer(Modifier.width(12.dp))
-                            Text(bm.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            IconButton(onClick = { viewModel.deleteBookmark(bm.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete bookmark")
+                            Text(
+                                text = TextNormalizer.formatDuration(progress.positionMs),
+                                style = MaterialTheme.typography.caption.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = ext.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(CadenceSpacing.sm))
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (newMarkLabel.isEmpty()) {
+                                Text(
+                                    text = "Add mark label (optional)",
+                                    style = MaterialTheme.typography.body2,
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = newMarkLabel,
+                                onValueChange = { newMarkLabel = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.body2.copy(color = MaterialTheme.colors.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colors.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(onDone = { saveCurrentPositionMark() }),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("marks_new_label_input")
+                            )
+                        }
+                        Spacer(Modifier.width(CadenceSpacing.xs))
+                        TextButton(
+                            onClick = { saveCurrentPositionMark() },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("marks_add_btn")
+                        ) {
+                            SingleLineButtonLabel("MARK")
+                        }
+                    }
+                }
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                // Track-picker-style summary strip
+                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (selectedTab == 0) {
+                                "${filteredMarks.size} mark(s) on this track"
+                            } else {
+                                "${filteredMarks.size} saved mark(s) across library"
+                            },
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = ext.subtleText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(CadenceSpacing.sm))
+                        Text(
+                            text = "Tap mark to jump",
+                            style = MaterialTheme.typography.overline,
+                            color = MaterialTheme.colors.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                // Full-width TrackListItem-style list
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (filteredMarks.isEmpty()) {
+                        EmptyStateView(
+                            title = if (searchQuery.isNotBlank()) "No Matching Marks" else "No Saved Marks",
+                            subtitle = if (searchQuery.isNotBlank()) {
+                                "No marks match \"$searchQuery\"."
+                            } else {
+                                "Tap MARK above or hold the player mark icon to save a timestamp."
+                            },
+                            icon = if (searchQuery.isNotBlank()) Icons.Default.Search else AppIcons.BookmarkBorder
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
+                        ) {
+                            itemsIndexed(
+                                items = filteredMarks,
+                                key = { _, bm -> "${selectedTab}_${bm.id}" }
+                            ) { index, bm ->
+                                val isCurrentTrack = bm.trackId == track.id
+                                val ownerTrack = if (isCurrentTrack) track else tracksById[bm.trackId]
+                                val rowBg = if (selectedTab == 1 && isCurrentTrack) {
+                                    ext.primaryContainer.copy(alpha = 0.20f)
+                                } else {
+                                    MaterialTheme.colors.surface
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clipToBounds()
+                                        .background(rowBg)
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            if (isCurrentTrack) {
+                                                onSeek(bm.positionMs)
+                                                onDismiss()
+                                            } else if (ownerTrack != null) {
+                                                viewModel.playTrackAtPosition(ownerTrack, bm.positionMs)
+                                                onDismiss()
+                                            } else {
+                                                viewModel.showMessage("Original track is no longer in library.")
+                                            }
+                                        }
+                                        .drawBehind {
+                                            if (index < filteredMarks.lastIndex) {
+                                                val strokePx = 0.6.dp.toPx()
+                                                val y = size.height - strokePx / 2f
+                                                drawLine(
+                                                    color = dividerColor,
+                                                    start = Offset(indentDp.toPx(), y),
+                                                    end = Offset(size.width, y),
+                                                    strokeWidth = strokePx
+                                                )
+                                            }
+                                        }
+                                        .padding(start = hPad, end = CadenceSpacing.xs, top = vPad, bottom = vPad)
+                                        .testTag("mark_row_${bm.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    TrackArtwork(
+                                        artworkUri = ownerTrack?.artworkUri,
+                                        contentUri = ownerTrack?.contentUri,
+                                        contentDescription = bm.label,
+                                        placeholderKind = ArtworkKind.TRACK,
+                                        modifier = Modifier.size(artSize)
+                                    )
+                                    Spacer(Modifier.width(artGap))
+                                    Column(modifier = Modifier.weight(1f).widthIn(min = 0.dp)) {
+                                        Text(
+                                            text = bm.label,
+                                            style = MaterialTheme.typography.subtitle1,
+                                            fontWeight = if (selectedTab == 1 && isCurrentTrack) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selectedTab == 1 && isCurrentTrack) {
+                                                MaterialTheme.colors.primary
+                                            } else {
+                                                MaterialTheme.colors.onSurface
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        val subText = if (ownerTrack != null) {
+                                            "${cleanUiTag(ownerTrack.title)} • ${cleanUiTag(ownerTrack.artist)}"
+                                        } else {
+                                            "Saved track mark"
+                                        }
+                                        Text(
+                                            text = subText,
+                                            style = MaterialTheme.typography.body2,
+                                            color = ext.subtleText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(CadenceSpacing.sm))
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (isCurrentTrack) ext.primaryContainer else ext.tonalSurface,
+                                        border = BorderStroke(0.5.dp, ext.subtleBorder)
+                                    ) {
+                                        Text(
+                                            text = TextNormalizer.formatDuration(bm.positionMs),
+                                            style = MaterialTheme.typography.overline.tabular(),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isCurrentTrack) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            editingBookmark = bm
+                                            editLabelText = bm.label
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Edit,
+                                            contentDescription = "Rename mark",
+                                            tint = ext.subtleText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.deleteBookmark(bm.id) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Delete mark",
+                                            tint = ext.subtleText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { SingleLineButtonLabel("CLOSE") } }
-    )
+        }
+    }
+
+    val pendingEdit = editingBookmark
+    if (pendingEdit != null) {
+        AlertDialog(
+            onDismissRequest = { editingBookmark = null },
+            title = { Text("Rename Mark", style = MaterialTheme.typography.h6) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Position: ${TextNormalizer.formatDuration(pendingEdit.positionMs)}",
+                        style = MaterialTheme.typography.caption.tabular(),
+                        color = ext.subtleText
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editLabelText,
+                        onValueChange = { editLabelText = it },
+                        label = { Text("Mark Label") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingBookmark = null }) {
+                    SingleLineButtonLabel("CANCEL")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.renameBookmark(pendingEdit.id, editLabelText)
+                        editingBookmark = null
+                    },
+                    enabled = editLabelText.isNotBlank()
+                ) {
+                    SingleLineButtonLabel("SAVE")
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -2862,6 +3119,27 @@ fun QueueScreen(
                 }
             )
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
+
+        val queueHintPad = if (LocalIsCompactWidth.current) CadenceSpacing.md else CadenceSpacing.lg
+        if (duplicateQueueCount > 0 && !settings.hasDismissedQueueDupHint) {
+            CadenceContextualHintBanner(
+                title = "$duplicateQueueCount Duplicate Track(s) in Queue",
+                message = "Remove repeated entries from Up Next without interrupting current playback.",
+                icon = AppIcons.ContentCopy,
+                actionLabel = "CLEAN QUEUE",
+                onAction = {
+                    val removed = viewModel.container.playerConnection.deduplicateQueue()
+                    viewModel.showMessage(if (removed > 0) "Removed $removed duplicate(s)." else "No duplicates in queue.")
+                },
+                onDismiss = {
+                    viewModel.updateSettings { it.copy(hasDismissedQueueDupHint = true) }
+                },
+                horizontalPadding = queueHintPad,
+                bannerTag = "queue_dup_hint_banner",
+                actionTag = "queue_dup_hint_action_btn",
+                dismissTag = "queue_dup_hint_dismiss_btn"
+            )
         }
 
         val instantTabAnim = ext.config.reducedMotion || ext.isLiteSpeed
@@ -3560,10 +3838,11 @@ private fun InlineLyricsLazyList(
 
     LaunchedEffect(activeLineIdx, showInlineLyrics, inlineSelectionMode) {
         if (showInlineLyrics && !inlineSelectionMode && activeLineIdx in lines.indices) {
+            val targetIdx = (activeLineIdx - 2).coerceAtLeast(0)
             if (ext.isLiteSpeed || ext.config.reducedMotion) {
-                lyricsListState.scrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                lyricsListState.scrollToItem(targetIdx)
             } else {
-                lyricsListState.animateScrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                lyricsListState.animateScrollToItem(targetIdx)
             }
         }
     }
@@ -3578,9 +3857,24 @@ private fun InlineLyricsLazyList(
         }
         LazyColumn(
             state = lyricsListState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(vertical = CadenceSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.04f to Color.Black,
+                            0.93f to Color.Black,
+                            1f to Color.Transparent
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                },
+            contentPadding = PaddingValues(top = CadenceSpacing.md, bottom = CadenceSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(
                 items = lines,

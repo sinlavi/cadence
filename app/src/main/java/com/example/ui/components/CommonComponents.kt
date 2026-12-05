@@ -1409,7 +1409,8 @@ fun CadenceInlineSearchBar(
     onSubmit: () -> Unit = {},
     inputTestTag: String = "inline_search_bar",
     externalFocusRequester: FocusRequester? = null,
-    onFocusChanged: ((Boolean) -> Unit)? = null
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val focusManager = LocalFocusManager.current
@@ -1525,6 +1526,10 @@ fun CadenceInlineSearchBar(
                         modifier = Modifier.size(18.dp)
                     )
                 }
+            }
+            if (trailingContent != null) {
+                Spacer(Modifier.width(CadenceSpacing.xs))
+                trailingContent()
             }
         }
         Box(
@@ -8427,3 +8432,92 @@ fun CadenceSwipeDismissSnackbarHost(
         }
     }
 }
+
+@Composable
+fun rememberAvailableStorageBytes(): Long {
+    return remember {
+        runCatching {
+            android.os.StatFs(android.os.Environment.getDataDirectory().path).availableBytes
+        }.getOrDefault(-1L)
+    }
+}
+
+@Composable
+fun CadenceContextualHintBanner(
+    title: String,
+    message: String,
+    icon: ImageVector,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    horizontalPadding: Dp = CadenceSpacing.md,
+    bannerTag: String = "contextual_hint_banner",
+    actionTag: String = "contextual_hint_action_btn",
+    dismissTag: String = "contextual_hint_dismiss_btn",
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        Surface(
+            color = ext.primaryContainer.copy(alpha = 0.35f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(bannerTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = CadenceSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(CadenceSpacing.sm))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.caption,
+                        color = ext.subtleText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!actionLabel.isNullOrBlank() && onAction != null) {
+                    TextButton(
+                        onClick = onAction,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag(actionTag)
+                    ) {
+                        SingleLineButtonLabel(actionLabel)
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag(dismissTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss hint",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+    }
+}
+
