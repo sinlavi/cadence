@@ -306,7 +306,6 @@ fun LyricsScreen(
     var plainDraft by remember(trackId) { mutableStateOf("") }
     var plainDraftSyncedTrackId by remember(trackId) { mutableStateOf<Long?>(null) }
     var selectedLineIdx by remember { mutableIntStateOf(0) }
-    var storageMode by remember(settings.lyricsStorageMode) { mutableStateOf(settings.lyricsStorageMode) }
     var autoScroll by remember(settings.lyricsAutoScroll) { mutableStateOf(settings.lyricsAutoScroll) }
     var fontSizeSp by remember(settings.lyricsFontSizeSp) { mutableFloatStateOf(settings.lyricsFontSizeSp) }
     var showDisplayControls by remember { mutableStateOf(false) }
@@ -446,9 +445,10 @@ fun LyricsScreen(
 
     fun saveCurrentLyrics(returnToViewer: Boolean = false) {
         val t = track ?: return
+        val activeStorageMode = settings.lyricsStorageMode
         scope.launch {
             val linesToSave = if (editorMode == 1) {
-                LrcParser.fromPlainLines(plainDraft)
+                LyricsEditorOps.mergePlainTextPreservingTimestamps(plainDraft, lines)
             } else {
                 lines
             }
@@ -457,13 +457,13 @@ fun LyricsScreen(
                 track = t,
                 linesToSave = linesToSave,
                 plainText = plain,
-                storageMode = storageMode,
+                storageMode = activeStorageMode,
                 userEdited = true,
                 source = "user_editor"
             )) {
                 is TagWriteOutcome.Success -> {
                     plainDraft = plain
-                    viewModel.showMessage("Lyrics saved (${storageMode.label}).")
+                    viewModel.showMessage("Lyrics saved (${activeStorageMode.label}).")
                     if (returnToViewer && !startInEditor) {
                         editorMode = 0
                     }
@@ -597,7 +597,7 @@ fun LyricsScreen(
                     isApplyingCandidate = true
                     scope.launch {
                         try {
-                            val (parsed, saveOutcome) = engine.applyCandidateWithOutcome(t, cand, storageMode, settings)
+                            val (parsed, saveOutcome) = engine.applyCandidateWithOutcome(t, cand, settings.lyricsStorageMode, settings)
                             plainDraft = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
                             when (saveOutcome) {
                                 is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
@@ -907,7 +907,9 @@ fun LyricsScreen(
                     Tab(
                         selected = editorMode == 1,
                         onClick = {
-                            if (plainDraft.isBlank() && lines.isNotEmpty()) {
+                            if (editorMode == 2 && lines.isNotEmpty()) {
+                                plainDraft = lines.joinToString("\n") { it.text }
+                            } else if (plainDraft.isBlank() && lines.isNotEmpty()) {
                                 plainDraft = lines.joinToString("\n") { it.text }
                             }
                             editorMode = 1
@@ -917,8 +919,12 @@ fun LyricsScreen(
                     Tab(
                         selected = editorMode == 2,
                         onClick = {
-                            if (lines.isEmpty() && plainDraft.isNotBlank()) {
-                                engine.updateLines(LrcParser.fromPlainLines(plainDraft), plainDraft)
+                            val currentJoined = lines.joinToString("\n") { it.text }
+                            if (plainDraft != currentJoined && (plainDraft.isNotBlank() || lines.isNotEmpty())) {
+                                engine.updateLines(
+                                    LyricsEditorOps.mergePlainTextPreservingTimestamps(plainDraft, lines),
+                                    plainDraft
+                                )
                             }
                             editorMode = 2
                         },
@@ -936,15 +942,19 @@ fun LyricsScreen(
                         hapticEnabled = gesturePrefs.hapticFeedback,
                         onSwipeNext = {
                             if (editorMode == 1) {
-                                if (lines.isEmpty() && plainDraft.isNotBlank()) {
-                                    engine.updateLines(LrcParser.fromPlainLines(plainDraft), plainDraft)
+                                val currentJoined = lines.joinToString("\n") { it.text }
+                                if (plainDraft != currentJoined && (plainDraft.isNotBlank() || lines.isNotEmpty())) {
+                                    engine.updateLines(
+                                        LyricsEditorOps.mergePlainTextPreservingTimestamps(plainDraft, lines),
+                                        plainDraft
+                                    )
                                 }
                                 editorMode = 2
                             }
                         },
                         onSwipePrevious = {
                             if (editorMode == 2) {
-                                if (plainDraft.isBlank() && lines.isNotEmpty()) {
+                                if (lines.isNotEmpty()) {
                                     plainDraft = lines.joinToString("\n") { it.text }
                                 }
                                 editorMode = 1
@@ -1317,263 +1327,52 @@ fun LyricsScreen(
 
                 // 1: PLAIN LYRICS EDITOR
                 1 -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(if (isCompact) CadenceSpacing.md else CadenceSpacing.lg)
-                    ) {
-                        StorageModeRow(storageMode) { storageMode = it }
-                        Spacer(Modifier.height(CadenceSpacing.sm))
-                        OutlinedTextField(
-                            value = plainDraft,
-                            onValueChange = { plainDraft = it },
-                            label = { Text("Paste or write lyrics (one line per verse)") },
-                            modifier = Modifier.weight(1f).fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(CadenceSpacing.md))
-                        Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
-                            OutlinedButton(
-                                onClick = {
-                                    val converted = LrcParser.fromPlainLines(plainDraft)
-                                    engine.updateLines(converted, plainDraft)
-                                    selectedLineIdx = 0
-                                    editorMode = 2
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                SingleLineButtonLabel("SYNC TIMELINE", style = MaterialTheme.typography.button)
-                            }
-                            Button(
-                                onClick = { saveCurrentLyrics(returnToViewer = !startInEditor) },
-                                shape = MaterialTheme.shapes.small,
-                                elevation = cadenceButtonElevation(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                SingleLineButtonLabel("SAVE LYRICS", style = MaterialTheme.typography.button)
-                            }
-                        }
-                    }
+                    PlainLyricsEditorContent(
+                        trackId = trackId,
+                        plainDraft = plainDraft,
+                        onPlainDraftChange = { plainDraft = it },
+                        onSyncToTimeline = { editedText ->
+                            val converted = LyricsEditorOps.mergePlainTextPreservingTimestamps(editedText, lines)
+                            engine.updateLines(converted, editedText)
+                            selectedLineIdx = converted.indexOfFirst { it.timeMs == null && it.text.isNotBlank() }
+                                .takeIf { it >= 0 } ?: 0
+                            editorMode = 2
+                        },
+                        onSaveLyrics = { saveCurrentLyrics(returnToViewer = !startInEditor) },
+                        onShowMessage = { msg -> viewModel.showMessage(msg) }
+                    )
                 }
 
                 // 2: VISUAL LRC TIMELINE SYNC EDITOR
                 2 -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Surface(color = ext.elevatedSurface, elevation = cadenceSurfaceElevation(2.dp)) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(CadenceSpacing.md)) {
-                                StorageModeRow(storageMode) { storageMode = it }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.xs),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    LyricsSyncTimestampText(progressFlow = viewModel.playbackProgress)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(onClick = { viewModel.container.playerConnection.seekBy(-5000L) }) {
-                                            Icon(AppIcons.Replay5, contentDescription = "Back 5s")
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colors.primary,
-                                            elevation = cadenceSurfaceElevation(2.dp),
-                                            modifier = Modifier
-                                                .padding(horizontal = 4.dp)
-                                                .size(48.dp)
-                                        ) {
-                                            IconButton(
-                                                onClick = {
-                                                    val t = track
-                                                    if (!isCurrentPlayingTrack && t != null) {
-                                                        viewModel.container.playerConnection.playTracks(listOf(t), 0)
-                                                    } else {
-                                                        viewModel.container.playerConnection.togglePlayPause()
-                                                    }
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            ) {
-                                                if (isBufferingForActiveTrack && isCurrentPlayingTrack) {
-                                                    CircularProgressIndicator(
-                                                        color = MaterialTheme.colors.onPrimary,
-                                                        strokeWidth = 2.2.dp,
-                                                        modifier = Modifier
-                                                            .size(20.dp)
-                                                            .testTag("lyrics_play_buffering_spinner")
-                                                    )
-                                                } else {
-                                                    Icon(
-                                                        if (playback.isPlaying && isCurrentPlayingTrack) AppIcons.Pause else Icons.Default.PlayArrow,
-                                                        contentDescription = "Play or Pause",
-                                                        tint = MaterialTheme.colors.onPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        IconButton(onClick = { viewModel.container.playerConnection.seekBy(5000L) }) {
-                                            Icon(AppIcons.Forward5, contentDescription = "Forward 5s")
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
-                                        OutlinedButton(
-                                            onClick = { engine.shiftOffset(-100L) },
-                                            shape = MaterialTheme.shapes.small,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            SingleLineButtonLabel("-0.1s", style = MaterialTheme.typography.caption.tabular())
-                                        }
-                                        OutlinedButton(
-                                            onClick = { engine.shiftOffset(100L) },
-                                            shape = MaterialTheme.shapes.small,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            SingleLineButtonLabel("+0.1s", style = MaterialTheme.typography.caption.tabular())
-                                        }
-                                    }
-                                }
-                                Spacer(Modifier.height(CadenceSpacing.xs))
-                                Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
-                                    Button(
-                                        onClick = {
-                                            if (lines.isNotEmpty()) {
-                                                val idx = selectedLineIdx.coerceIn(0, lines.lastIndex)
-                                                selectedLineIdx = engine.stampLine(idx, viewModel.playbackProgress.value.positionMs)
-                                            }
-                                        },
-                                        shape = MaterialTheme.shapes.small,
-                                        elevation = cadenceButtonElevation(),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
-                                        modifier = Modifier.weight(1f).testTag("stamp_time_button")
-                                    ) {
-                                        Icon(AppIcons.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        SingleLineButtonLabel("STAMP #${selectedLineIdx + 1} & NEXT", style = MaterialTheme.typography.caption)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { selectedLineIdx = engine.addEmptyLine() },
-                                        shape = MaterialTheme.shapes.small,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = "Add Line")
-                                    }
-                                    Button(
-                                        onClick = { saveCurrentLyrics(returnToViewer = false) },
-                                        shape = MaterialTheme.shapes.small,
-                                        elevation = cadenceButtonElevation(),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                                    ) {
-                                        Icon(AppIcons.Save, contentDescription = "Save LRC")
-                                    }
-                                }
+                    TimelineSyncEditorContent(
+                        trackId = trackId,
+                        track = track,
+                        lines = lines,
+                        selectedLineIdx = selectedLineIdx,
+                        onSelectedLineIdxChange = { selectedLineIdx = it },
+                        activeLineIdx = activeLineIdx,
+                        isCurrentPlayingTrack = isCurrentPlayingTrack,
+                        isPlaying = playback.isPlaying,
+                        isBufferingForActiveTrack = isBufferingForActiveTrack,
+                        syncListState = syncListState,
+                        progressFlow = viewModel.playbackProgress,
+                        onTogglePlayPause = {
+                            val t = track
+                            if (!isCurrentPlayingTrack && t != null) {
+                                viewModel.container.playerConnection.playTracks(listOf(t), 0)
+                            } else {
+                                viewModel.container.playerConnection.togglePlayPause()
                             }
-                        }
-
-                        if (lines.isEmpty()) {
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                EmptyStateView(
-                                    title = "Timeline Is Empty",
-                                    subtitle = "Add lines manually or switch to Plain Text to paste lyrics, then tap STAMP while the song plays.",
-                                    actionLabel = "Add First Line",
-                                    onAction = { selectedLineIdx = engine.addEmptyLine() }
-                                )
-                            }
-                        } else {
-                            LazyColumn(
-                                state = syncListState,
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                                contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
-                            ) {
-                                itemsIndexed(lines, key = { idx, l -> "ed_${l.id}_$idx" }, contentType = { _, _ -> "lyric_sync_row" }) { idx, line ->
-                                    val isSelected = idx == selectedLineIdx
-                                    val isLive = idx == activeLineIdx
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                when {
-                                                    isSelected -> ext.primaryContainer.copy(alpha = 0.45f)
-                                                    isLive -> ext.secondaryContainer.copy(alpha = 0.35f)
-                                                    else -> Color.Transparent
-                                                }
-                                            )
-                                            .clickable { selectedLineIdx = idx }
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = line.timeMs?.let { LrcParser.formatTimestamp(it) } ?: "[--:--.--]",
-                                                    fontFamily = JetBrainsMonoFamily,
-                                                    style = MaterialTheme.typography.caption.tabular(),
-                                                    color = if (line.timeMs != null) MaterialTheme.colors.primary else ext.subtleText,
-                                                    modifier = Modifier.clickable { engine.seekToLine(line, track) }
-                                                )
-                                                Spacer(Modifier.width(CadenceSpacing.sm))
-                                                OutlinedTextField(
-                                                    value = line.text,
-                                                    onValueChange = { updatedText ->
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(text = updatedText)
-                                                        engine.updateLines(m)
-                                                    },
-                                                    singleLine = true,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.xs),
-                                                horizontalArrangement = Arrangement.End
-                                            ) {
-                                                TextButton(
-                                                    onClick = {
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = viewModel.playbackProgress.value.positionMs)
-                                                        engine.updateLines(m)
-                                                        selectedLineIdx = idx
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) { SingleLineButtonLabel("Stamp", style = MaterialTheme.typography.caption) }
-                                                TextButton(
-                                                    onClick = {
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = ((line.timeMs ?: viewModel.playbackProgress.value.positionMs) - 100L).coerceAtLeast(0L))
-                                                        engine.updateLines(m)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) { SingleLineButtonLabel("-100ms", style = MaterialTheme.typography.caption.tabular()) }
-                                                TextButton(
-                                                    onClick = {
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = (line.timeMs ?: viewModel.playbackProgress.value.positionMs) + 100L)
-                                                        engine.updateLines(m)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) { SingleLineButtonLabel("+100ms", style = MaterialTheme.typography.caption.tabular()) }
-                                                TextButton(
-                                                    onClick = {
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = null)
-                                                        engine.updateLines(m)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                                                ) { SingleLineButtonLabel("Clear", style = MaterialTheme.typography.caption) }
-                                                IconButton(onClick = {
-                                                    val m = lines.toMutableList()
-                                                    m.removeAt(idx)
-                                                    engine.updateLines(m)
-                                                    if (selectedLineIdx >= m.size) selectedLineIdx = (m.size - 1).coerceAtLeast(0)
-                                                }) { Icon(Icons.Default.Delete, contentDescription = "Delete line", modifier = Modifier.size(18.dp)) }
-                                            }
-                                        }
-                                        Divider(color = ext.dividerColor)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        },
+                        onSeekBy = { delta -> viewModel.container.playerConnection.seekBy(delta) },
+                        onSeekToLine = { line -> engine.seekToLine(line, track) },
+                        onUpdateLines = { updated -> engine.updateLines(updated) },
+                        onStampFocusedLine = { idx, posMs -> engine.stampLine(idx, posMs) },
+                        onShiftAll = { delta -> engine.shiftOffset(delta) },
+                        onSaveLyrics = { saveCurrentLyrics(returnToViewer = false) },
+                        onShowMessage = { msg -> viewModel.showMessage(msg) }
+                    )
                 }
             }
             }
@@ -1767,33 +1566,6 @@ private data class ReaderPalette(
     val subtleColor: Color,
     val accentColor: Color
 )
-
-@Composable
-private fun StorageModeRow(selected: LyricsStorageMode, onSelect: (LyricsStorageMode) -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-    ) {
-        LyricsStorageMode.entries.forEach { mode ->
-            val label = when (mode) {
-                LyricsStorageMode.APP_DATABASE -> "App DB"
-                LyricsStorageMode.EXTERNAL_LRC -> ".LRC File"
-                LyricsStorageMode.EMBEDDED_TAG -> "Embed Tag"
-            }
-            CadenceFilterChip(
-                selected = selected == mode,
-                onClick = { onSelect(mode) },
-                label = label,
-                modifier = Modifier
-                    .wrapContentWidth()
-                    .testTag("lyrics_storage_chip_${mode.name.lowercase()}")
-            )
-        }
-    }
-}
 
 @Composable
 internal fun LyricCardShareDialog(
@@ -2150,7 +1922,7 @@ private fun loadTrackCoverForCard(context: Context, track: TrackEntity): Bitmap?
 }
 
 @Composable
-private fun LyricsSyncTimestampText(progressFlow: StateFlow<PlaybackProgressState>) {
+internal fun LyricsSyncTimestampText(progressFlow: StateFlow<PlaybackProgressState>) {
     val progress by progressFlow.collectAsStateWithLifecycle()
     Text(
         text = TextNormalizer.formatDuration(progress.positionMs),
