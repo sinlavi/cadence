@@ -58,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,22 +98,46 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-enum class LibraryPickerTab(val label: String) {
-    SONGS("Songs"),
-    ALBUMS("Albums"),
-    ARTISTS("Artists"),
-    PLAYLISTS("Playlists"),
-    FOLDERS("Folders"),
-    GENRES("Genres")
+private enum class PickerTabEntryKind {
+    ALL,
+    SELECTED,
+    CUSTOM,
+    SONGS,
+    ALBUMS,
+    ARTISTS,
+    PLAYLISTS,
+    FOLDERS,
+    GENRES
 }
 
-private fun LibraryPickerTab.toSmartField(): SmartField = when (this) {
-    LibraryPickerTab.SONGS -> SmartField.TITLE
-    LibraryPickerTab.ALBUMS -> SmartField.ALBUM
-    LibraryPickerTab.ARTISTS -> SmartField.ARTIST
-    LibraryPickerTab.PLAYLISTS -> SmartField.TITLE
-    LibraryPickerTab.FOLDERS -> SmartField.FOLDER_PATH
-    LibraryPickerTab.GENRES -> SmartField.GENRE
+private data class PickerTabSlot(
+    val kind: PickerTabEntryKind,
+    val label: String,
+    val testTag: String
+)
+
+private fun PickerTabEntryKind.toSmartField(): SmartField = when (this) {
+    PickerTabEntryKind.ALL,
+    PickerTabEntryKind.SELECTED,
+    PickerTabEntryKind.CUSTOM,
+    PickerTabEntryKind.SONGS -> SmartField.TITLE
+    PickerTabEntryKind.ALBUMS -> SmartField.ALBUM
+    PickerTabEntryKind.ARTISTS -> SmartField.ARTIST
+    PickerTabEntryKind.PLAYLISTS -> SmartField.TITLE
+    PickerTabEntryKind.FOLDERS -> SmartField.FOLDER_PATH
+    PickerTabEntryKind.GENRES -> SmartField.GENRE
+}
+
+private fun PickerTabEntryKind.toCollectionLabel(): String = when (this) {
+    PickerTabEntryKind.ALL -> "All"
+    PickerTabEntryKind.SELECTED -> "Selected"
+    PickerTabEntryKind.CUSTOM -> "Filtered"
+    PickerTabEntryKind.SONGS -> "Songs"
+    PickerTabEntryKind.ALBUMS -> "Albums"
+    PickerTabEntryKind.ARTISTS -> "Artists"
+    PickerTabEntryKind.PLAYLISTS -> "Playlists"
+    PickerTabEntryKind.FOLDERS -> "Folders"
+    PickerTabEntryKind.GENRES -> "Genres"
 }
 
 private sealed interface LibraryPickerDrill {
@@ -176,15 +201,10 @@ fun CadenceLibraryPickerScreen(
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    val tabs = LibraryPickerTab.entries
-    var selectedTabIdx by rememberSaveable(title) { mutableIntStateOf(0) }
-    val activeTab = tabs[selectedTabIdx.coerceIn(0, tabs.lastIndex)]
+    var selectedTabKind by rememberSaveable(title) { mutableStateOf(PickerTabEntryKind.SONGS) }
 
     var mainQuery by rememberSaveable(title) { mutableStateOf("") }
     var drillQuery by remember(title) { mutableStateOf("") }
-    var songFilterMode by rememberSaveable(title, defaultCustomFilterActive) {
-        mutableIntStateOf(if (defaultCustomFilterActive && customFilterPredicate != null) 1 else 0) // 0=All, 1=Custom, 2=Selected
-    }
     var activeDrill by remember(title) { mutableStateOf<LibraryPickerDrill?>(null) }
     var showSmartSearchDialog by remember { mutableStateOf(false) }
     var smartFilterDef by remember { mutableStateOf<SmartPlaylistDefinition?>(null) }
@@ -310,37 +330,31 @@ fun CadenceLibraryPickerScreen(
         selectedTrackIds.mapNotNull { tracksById[it] }
     }
 
-    val filteredSongs = remember(scopedTracks, customMatchedSongs, selectedTracks, selectedIdSet, songFilterMode, normalizedQuery, customFilterPredicate) {
-        val base = when {
-            songFilterMode == 1 && customFilterPredicate != null -> customMatchedSongs
-            songFilterMode == 2 && multiSelect -> selectedTracks
-            else -> scopedTracks
-        }
-        val searched = if (normalizedQuery.isBlank()) base else base.filter { matchesTrackQuery(it, normalizedQuery) }
-        if (multiSelect && songFilterMode != 2 && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { it.id in selectedIdSet }
-        } else searched
+    val filteredSongs = remember(scopedTracks, normalizedQuery) {
+        if (normalizedQuery.isBlank()) scopedTracks else scopedTracks.filter { matchesTrackQuery(it, normalizedQuery) }
     }
 
-    val filteredAlbums = remember(allAlbums, normalizedQuery, selectedIdSet, multiSelect) {
-        val searched = if (normalizedQuery.isBlank()) allAlbums else allAlbums.filter { (alb, _) ->
+    val filteredCustomSongs = remember(customMatchedSongs, normalizedQuery) {
+        if (normalizedQuery.isBlank()) customMatchedSongs else customMatchedSongs.filter { matchesTrackQuery(it, normalizedQuery) }
+    }
+
+    val filteredSelectedSongs = remember(selectedTracks, normalizedQuery) {
+        if (normalizedQuery.isBlank()) selectedTracks else selectedTracks.filter { matchesTrackQuery(it, normalizedQuery) }
+    }
+
+    val filteredAlbums = remember(allAlbums, normalizedQuery) {
+        if (normalizedQuery.isBlank()) allAlbums else allAlbums.filter { (alb, _) ->
             TextNormalizer.normalizeForSearch("${alb.album} ${alb.albumArtist}").contains(normalizedQuery)
         }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { (_, trs) -> trs.any { it.id in selectedIdSet } }
-        } else searched
     }
 
-    val filteredArtists = remember(allArtists, normalizedQuery, selectedIdSet, multiSelect) {
-        val searched = if (normalizedQuery.isBlank()) allArtists else allArtists.filter { (art, _) ->
+    val filteredArtists = remember(allArtists, normalizedQuery) {
+        if (normalizedQuery.isBlank()) allArtists else allArtists.filter { (art, _) ->
             TextNormalizer.normalizeForSearch(art.artist).contains(normalizedQuery)
         }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { (_, trs) -> trs.any { it.id in selectedIdSet } }
-        } else searched
     }
 
-    val filteredPlaylists = remember(playlists, normalizedQuery, smartFilterDef, loadedPlaylistTracks, scopedTrackIdSet, selectedIdSet, multiSelect) {
+    val filteredPlaylists = remember(playlists, normalizedQuery, smartFilterDef, loadedPlaylistTracks, scopedTrackIdSet) {
         val base = if (smartFilterDef == null) {
             playlists
         } else {
@@ -349,46 +363,72 @@ fun CadenceLibraryPickerScreen(
                 cached == null || cached.any { it.id in scopedTrackIdSet }
             }
         }
-        val searched = if (normalizedQuery.isBlank()) base else base.filter { pl ->
+        if (normalizedQuery.isBlank()) base else base.filter { pl ->
             TextNormalizer.normalizeForSearch("${pl.name} ${pl.description}").contains(normalizedQuery)
         }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { pl ->
-                loadedPlaylistTracks[pl.id]?.any { it.id in selectedIdSet } == true
-            }
-        } else searched
     }
 
-    val filteredFolders = remember(allFolders, normalizedQuery, selectedIdSet, multiSelect) {
-        val searched = if (normalizedQuery.isBlank()) allFolders else allFolders.filter { (fld, _) ->
+    val filteredFolders = remember(allFolders, normalizedQuery) {
+        if (normalizedQuery.isBlank()) allFolders else allFolders.filter { (fld, _) ->
             TextNormalizer.normalizeForSearch("${fld.folderName} ${fld.folderPath}").contains(normalizedQuery)
         }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { (_, trs) -> trs.any { it.id in selectedIdSet } }
-        } else searched
     }
 
-    val filteredGenres = remember(allGenres, normalizedQuery, selectedIdSet, multiSelect) {
-        val searched = if (normalizedQuery.isBlank()) allGenres else allGenres.filter { (g, _) ->
+    val filteredGenres = remember(allGenres, normalizedQuery) {
+        if (normalizedQuery.isBlank()) allGenres else allGenres.filter { (g, _) ->
             TextNormalizer.normalizeForSearch(g.genre).contains(normalizedQuery)
         }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { (_, trs) -> trs.any { it.id in selectedIdSet } }
-        } else searched
     }
 
-    val drillFilteredTracks = remember(activeDrill, normalizedQuery, smartFilterDef, scopedTrackIdSet, selectedIdSet, multiSelect) {
+    val drillFilteredTracks = remember(activeDrill, normalizedQuery, smartFilterDef, scopedTrackIdSet) {
         val raw = activeDrill?.tracks.orEmpty()
         val scoped = if (smartFilterDef == null) raw else raw.filter { it.id in scopedTrackIdSet }
-        val searched = if (normalizedQuery.isBlank()) scoped else scoped.filter { matchesTrackQuery(it, normalizedQuery) }
-        if (multiSelect && selectedIdSet.isNotEmpty()) {
-            searched.sortedByDescending { it.id in selectedIdSet }
-        } else searched
+        if (normalizedQuery.isBlank()) scoped else scoped.filter { matchesTrackQuery(it, normalizedQuery) }
     }
+
+    val hasCustomFilter = customFilterLabel != null && customFilterPredicate != null
+    val tabSlots = remember(
+        scopedTracks.size,
+        selectedTrackIds.size,
+        customMatchedSongs.size,
+        customFilterLabel,
+        hasCustomFilter,
+        multiSelect
+    ) {
+        buildList {
+            if (multiSelect || hasCustomFilter) {
+                val allTitle = if (scopedTracks.isNotEmpty()) "All (${scopedTracks.size})" else "All"
+                add(PickerTabSlot(PickerTabEntryKind.ALL, allTitle, "library_picker_all_filter_tab"))
+            }
+            if (multiSelect) {
+                val selTitle = if (selectedTrackIds.isNotEmpty()) "Selected (${selectedTrackIds.size})" else "Selected"
+                add(PickerTabSlot(PickerTabEntryKind.SELECTED, selTitle, "library_picker_selected_filter_tab"))
+            }
+            if (hasCustomFilter) {
+                val baseLabel = customFilterLabel.orEmpty()
+                val customTitle = if (customMatchedSongs.isNotEmpty()) "$baseLabel (${customMatchedSongs.size})" else baseLabel
+                add(PickerTabSlot(PickerTabEntryKind.CUSTOM, customTitle, "library_picker_custom_filter_tab"))
+            }
+            add(PickerTabSlot(PickerTabEntryKind.SONGS, "Songs", "library_picker_tab_0"))
+            add(PickerTabSlot(PickerTabEntryKind.ALBUMS, "Albums", "library_picker_tab_1"))
+            add(PickerTabSlot(PickerTabEntryKind.ARTISTS, "Artists", "library_picker_tab_2"))
+            add(PickerTabSlot(PickerTabEntryKind.PLAYLISTS, "Playlists", "library_picker_tab_3"))
+            add(PickerTabSlot(PickerTabEntryKind.FOLDERS, "Folders", "library_picker_tab_4"))
+            add(PickerTabSlot(PickerTabEntryKind.GENRES, "Genres", "library_picker_tab_5"))
+        }
+    }
+    val selectedTabIdx = remember(tabSlots, selectedTabKind) {
+        tabSlots.indexOfFirst { it.kind == selectedTabKind }.let { idx ->
+            if (idx >= 0) idx else tabSlots.indexOfFirst { it.kind == PickerTabEntryKind.SONGS }.coerceAtLeast(0)
+        }
+    }
+    val activeTab = tabSlots.getOrNull(selectedTabIdx)?.kind ?: PickerTabEntryKind.SONGS
 
     val tabCandidateIds by remember(
         activeTab,
         filteredSongs,
+        filteredSelectedSongs,
+        filteredCustomSongs,
         filteredAlbums,
         filteredArtists,
         filteredPlaylists,
@@ -399,16 +439,19 @@ fun CadenceLibraryPickerScreen(
     ) {
         derivedStateOf {
             when (activeTab) {
-                LibraryPickerTab.SONGS -> filteredSongs.map { it.id }
-                LibraryPickerTab.ALBUMS -> filteredAlbums.flatMap { pair -> pair.second.map { it.id } }
-                LibraryPickerTab.ARTISTS -> filteredArtists.flatMap { pair -> pair.second.map { it.id } }
-                LibraryPickerTab.PLAYLISTS -> filteredPlaylists.flatMap { pl ->
+                PickerTabEntryKind.ALL,
+                PickerTabEntryKind.SONGS -> filteredSongs.map { it.id }
+                PickerTabEntryKind.SELECTED -> filteredSelectedSongs.map { it.id }
+                PickerTabEntryKind.CUSTOM -> filteredCustomSongs.map { it.id }
+                PickerTabEntryKind.ALBUMS -> filteredAlbums.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.ARTISTS -> filteredArtists.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.PLAYLISTS -> filteredPlaylists.flatMap { pl ->
                     val plTracks = loadedPlaylistTracks[pl.id].orEmpty()
                     val matching = if (smartFilterDef == null) plTracks else plTracks.filter { it.id in scopedTrackIdSet }
                     matching.map { it.id }
                 }
-                LibraryPickerTab.FOLDERS -> filteredFolders.flatMap { pair -> pair.second.map { it.id } }
-                LibraryPickerTab.GENRES -> filteredGenres.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.FOLDERS -> filteredFolders.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.GENRES -> filteredGenres.flatMap { pair -> pair.second.map { it.id } }
             }.distinct()
         }
     }
@@ -493,111 +536,118 @@ fun CadenceLibraryPickerScreen(
         elevation = 0.dp,
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .testTag(screenTestTag)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            CadenceAdaptiveTopBar(
+            Surface(
+                color = ext.elevatedSurface,
                 elevation = 0.dp,
-                title = {
-                    Column {
-                        Text(
-                            text = activeDrill?.label ?: title,
-                            style = MaterialTheme.typography.h6,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val sub = when {
-                            activeDrill != null && multiSelect ->
-                                "${activeDrill!!.tracks.size} tracks • ${selectedTrackIds.size} selected"
-                            activeDrill != null ->
-                                "${activeDrill!!.tracks.size} tracks • Tap a song to select"
-                            !subtitle.isNullOrBlank() && multiSelect ->
-                                "$subtitle • ${selectedTrackIds.size} selected"
-                            !subtitle.isNullOrBlank() -> subtitle
-                            multiSelect -> "${selectedTrackIds.size} track(s) selected"
-                            else -> "Tap a song to select"
-                        }
-                        Text(
-                            text = sub,
-                            style = MaterialTheme.typography.caption.tabular(),
-                            color = ext.subtleText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (activeDrill != null) {
-                                drillQuery = ""
-                                activeDrill = null
-                            } else {
-                                focusManager.clearFocus()
-                                onDismiss()
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                    CadenceAdaptiveTopBar(
+                        backgroundColor = Color.Transparent,
+                        elevation = 0.dp,
+                        title = {
+                            Column {
+                                Text(
+                                    text = activeDrill?.label ?: title,
+                                    style = MaterialTheme.typography.h6,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val sub = when {
+                                    activeDrill != null && multiSelect ->
+                                        "${activeDrill!!.tracks.size} tracks • ${selectedTrackIds.size} selected"
+                                    activeDrill != null ->
+                                        "${activeDrill!!.tracks.size} tracks • Tap a song to select"
+                                    !subtitle.isNullOrBlank() && multiSelect ->
+                                        "$subtitle • ${selectedTrackIds.size} selected"
+                                    !subtitle.isNullOrBlank() -> subtitle
+                                    multiSelect -> "${selectedTrackIds.size} track(s) selected"
+                                    else -> "Tap a song to select"
+                                }
+                                Text(
+                                    text = sub,
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("library_picker_nav_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (activeDrill != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Close,
-                            contentDescription = if (activeDrill != null) "Back to ${activeTab.label}" else "Close Picker"
-                        )
-                    }
-                },
-                actions = {
-                    if (!topActionLabel.isNullOrBlank() && activeDrill == null) {
-                        TextButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                onDismiss()
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("library_picker_top_skip_btn")
-                        ) {
-                            SingleLineButtonLabel(topActionLabel, color = ext.subtleText)
+                        navigationIcon = {
+                            IconButton(
+                                onClick = {
+                                    if (activeDrill != null) {
+                                        drillQuery = ""
+                                        activeDrill = null
+                                    } else {
+                                        focusManager.clearFocus()
+                                        onDismiss()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("library_picker_nav_btn")
+                            ) {
+                                Icon(
+                                    imageVector = if (activeDrill != null) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Close,
+                                    contentDescription = if (activeDrill != null) "Back to ${activeTab.toCollectionLabel()}" else "Close Picker"
+                                )
+                            }
+                        },
+                        actions = {
+                            if (!topActionLabel.isNullOrBlank() && activeDrill == null) {
+                                TextButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("library_picker_top_skip_btn")
+                                ) {
+                                    SingleLineButtonLabel(topActionLabel, color = ext.subtleText)
+                                }
+                            }
                         }
-                    }
-                }
-            )
+                    )
 
-            if (activeDrill == null) {
-                // Same Library tab strip adapted for picking
-                CadenceStringTabStrip(
-                    tabs = tabs.map { it.label },
-                    selectedIndex = selectedTabIdx,
-                    onSelectTab = { idx ->
-                        selectedTabIdx = idx
-                        focusManager.clearFocus()
-                    },
-                    tagPrefix = "library_picker_tab_"
-                )
-            } else {
-                // Drill-down collection header bar
-                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${activeTab.label} / ${cleanUiTag(activeDrill!!.label)}",
-                            style = MaterialTheme.typography.caption,
-                            color = MaterialTheme.colors.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                    if (activeDrill == null) {
+                        // Unified picker tab strip (All / Selected / Missing + Songs / Albums / Artists / Playlists / Folders / Genres)
+                        CadenceStringTabStrip(
+                            tabs = tabSlots.map { it.label },
+                            selectedIndex = selectedTabIdx,
+                            onSelectTab = { idx ->
+                                selectedTabKind = tabSlots.getOrNull(idx)?.kind ?: PickerTabEntryKind.SONGS
+                                focusManager.clearFocus()
+                            },
+                            tabTags = tabSlots.map { it.testTag },
+                            backgroundColor = Color.Transparent
                         )
+                    } else {
+                        // Drill-down collection header bar
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${activeTab.toCollectionLabel()} / ${cleanUiTag(activeDrill!!.label)}",
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
                     }
                 }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
 
             // Same inline search bar used in Search & Library
@@ -605,22 +655,27 @@ fun CadenceLibraryPickerScreen(
                 activeDrill != null -> drillFilteredTracks.size
                 activeQuery.isBlank() -> null
                 else -> when (activeTab) {
-                    LibraryPickerTab.SONGS -> filteredSongs.size
-                    LibraryPickerTab.ALBUMS -> filteredAlbums.size
-                    LibraryPickerTab.ARTISTS -> filteredArtists.size
-                    LibraryPickerTab.PLAYLISTS -> filteredPlaylists.size
-                    LibraryPickerTab.FOLDERS -> filteredFolders.size
-                    LibraryPickerTab.GENRES -> filteredGenres.size
+                    PickerTabEntryKind.ALL,
+                    PickerTabEntryKind.SONGS -> filteredSongs.size
+                    PickerTabEntryKind.SELECTED -> filteredSelectedSongs.size
+                    PickerTabEntryKind.CUSTOM -> filteredCustomSongs.size
+                    PickerTabEntryKind.ALBUMS -> filteredAlbums.size
+                    PickerTabEntryKind.ARTISTS -> filteredArtists.size
+                    PickerTabEntryKind.PLAYLISTS -> filteredPlaylists.size
+                    PickerTabEntryKind.FOLDERS -> filteredFolders.size
+                    PickerTabEntryKind.GENRES -> filteredGenres.size
                 }
             }
             val searchPlaceholder = when {
                 activeDrill != null -> "Search inside ${activeDrill!!.label}..."
-                activeTab == LibraryPickerTab.SONGS -> "Search songs, artists, albums..."
-                activeTab == LibraryPickerTab.ALBUMS -> "Search albums or album artists..."
-                activeTab == LibraryPickerTab.ARTISTS -> "Search artists..."
-                activeTab == LibraryPickerTab.PLAYLISTS -> "Search playlists..."
-                activeTab == LibraryPickerTab.FOLDERS -> "Search folders..."
-                LibraryPickerTab.GENRES == activeTab -> "Search genres..."
+                activeTab == PickerTabEntryKind.ALL || activeTab == PickerTabEntryKind.SONGS -> "Search songs, artists, albums..."
+                activeTab == PickerTabEntryKind.SELECTED -> "Search selected tracks..."
+                activeTab == PickerTabEntryKind.CUSTOM -> "Search ${(customFilterLabel ?: "matching tracks").lowercase()}..."
+                activeTab == PickerTabEntryKind.ALBUMS -> "Search albums or album artists..."
+                activeTab == PickerTabEntryKind.ARTISTS -> "Search artists..."
+                activeTab == PickerTabEntryKind.PLAYLISTS -> "Search playlists..."
+                activeTab == PickerTabEntryKind.FOLDERS -> "Search folders..."
+                activeTab == PickerTabEntryKind.GENRES -> "Search genres..."
                 else -> "Search library..."
             }
             CadenceInlineSearchBar(
@@ -671,43 +726,7 @@ fun CadenceLibraryPickerScreen(
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
 
-            val songFilterTabs = remember(customFilterLabel, customFilterPredicate, multiSelect) {
-                buildList {
-                    add(0 to "All")
-                    if (customFilterLabel != null && customFilterPredicate != null) {
-                        add(1 to customFilterLabel)
-                    }
-                    if (multiSelect) {
-                        add(2 to "Selected")
-                    }
-                }
-            }
-            if (activeDrill == null && activeTab == LibraryPickerTab.SONGS && songFilterTabs.size > 1) {
-                val filterTabTitles = songFilterTabs.map { (mode, baseLabel) ->
-                    when (mode) {
-                        1 -> if (customMatchedSongs.isNotEmpty()) "$baseLabel (${customMatchedSongs.size})" else baseLabel
-                        2 -> if (selectedTrackIds.isNotEmpty()) "$baseLabel (${selectedTrackIds.size})" else baseLabel
-                        else -> if (scopedTracks.isNotEmpty()) "$baseLabel (${scopedTracks.size})" else baseLabel
-                    }
-                }
-                val filterTabTags = songFilterTabs.map { (mode, _) ->
-                    when (mode) {
-                        1 -> "library_picker_custom_filter_tab"
-                        2 -> "library_picker_selected_filter_tab"
-                        else -> "library_picker_all_filter_tab"
-                    }
-                }
-                val selectedFilterPos = songFilterTabs.indexOfFirst { it.first == songFilterMode }.coerceAtLeast(0)
-                CadenceStringTabStrip(
-                    tabs = filterTabTitles,
-                    selectedIndex = selectedFilterPos,
-                    onSelectTab = { idx ->
-                        songFilterMode = songFilterTabs.getOrNull(idx)?.first ?: 0
-                    },
-                    tabTags = filterTabTags,
-                    fullWidth = true
-                )
-            } else if (activeDrill == null && multiSelect && tabCandidateIds.isNotEmpty()) {
+            if (activeDrill == null && multiSelect && tabCandidateIds.isNotEmpty()) {
                 val selectedInTabCount = tabCandidateIds.count { it in selectedIdSet }
                 Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -720,7 +739,7 @@ fun CadenceLibraryPickerScreen(
                             text = if (selectedInTabCount > 0) {
                                 "$selectedInTabCount of ${tabCandidateIds.size} tracks selected"
                             } else {
-                                "${tabCandidateIds.size} tracks in ${activeTab.label.lowercase()}"
+                                "${tabCandidateIds.size} tracks in ${activeTab.toCollectionLabel().lowercase()}"
                             },
                             style = MaterialTheme.typography.caption.tabular(),
                             color = ext.subtleText,
@@ -798,19 +817,27 @@ fun CadenceLibraryPickerScreen(
                     }
                 } else {
                     when (activeTab) {
-                        LibraryPickerTab.SONGS -> {
-                            if (filteredSongs.isEmpty()) {
+                        PickerTabEntryKind.ALL,
+                        PickerTabEntryKind.SELECTED,
+                        PickerTabEntryKind.CUSTOM,
+                        PickerTabEntryKind.SONGS -> {
+                            val displayedSongs = when (activeTab) {
+                                PickerTabEntryKind.SELECTED -> filteredSelectedSongs
+                                PickerTabEntryKind.CUSTOM -> filteredCustomSongs
+                                else -> filteredSongs
+                            }
+                            if (displayedSongs.isEmpty()) {
                                 EmptyStateView(
                                     title = when {
                                         normalizedQuery.isNotBlank() -> "No Songs Found"
-                                        songFilterMode == 2 -> "No Tracks Selected"
-                                        songFilterMode == 1 -> "No Matching Tracks"
+                                        activeTab == PickerTabEntryKind.SELECTED -> "No Tracks Selected"
+                                        activeTab == PickerTabEntryKind.CUSTOM -> "No Matching Tracks"
                                         else -> "Library Is Empty"
                                     },
                                     subtitle = when {
                                         normalizedQuery.isNotBlank() -> "No songs match \"$activeQuery\"."
-                                        songFilterMode == 2 -> "Tap songs or browse Albums, Artists, or Playlists to add tracks."
-                                        songFilterMode == 1 -> "No tracks matched this filter."
+                                        activeTab == PickerTabEntryKind.SELECTED -> "Tap songs or browse Albums, Artists, or Playlists to add tracks."
+                                        activeTab == PickerTabEntryKind.CUSTOM -> "No tracks matched this filter."
                                         else -> "Scan your audio library first."
                                     },
                                     icon = Icons.Default.Search
@@ -821,7 +848,7 @@ fun CadenceLibraryPickerScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
-                                    items(filteredSongs, key = { "lp_song_${it.id}" }, contentType = { "track" }) { track ->
+                                    items(displayedSongs, key = { "lp_song_${activeTab.name}_${it.id}" }, contentType = { "track" }) { track ->
                                         val isChecked = track.id in selectedIdSet
                                         TrackListItem(
                                             track = track,
@@ -843,15 +870,15 @@ fun CadenceLibraryPickerScreen(
                                 }
                                 FastScrollLazyListOverlay(
                                     listState = songsListState,
-                                    itemCount = filteredSongs.size,
+                                    itemCount = displayedSongs.size,
                                     labelForIndex = { idx ->
-                                        filteredSongs.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                                        displayedSongs.getOrNull(idx)?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
                                     }
                                 )
                             }
                         }
 
-                        LibraryPickerTab.ALBUMS -> {
+                        PickerTabEntryKind.ALBUMS -> {
                             if (filteredAlbums.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Albums Found",
@@ -896,7 +923,7 @@ fun CadenceLibraryPickerScreen(
                             }
                         }
 
-                        LibraryPickerTab.ARTISTS -> {
+                        PickerTabEntryKind.ARTISTS -> {
                             if (filteredArtists.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Artists Found",
@@ -931,7 +958,7 @@ fun CadenceLibraryPickerScreen(
                             }
                         }
 
-                        LibraryPickerTab.PLAYLISTS -> {
+                        PickerTabEntryKind.PLAYLISTS -> {
                             if (filteredPlaylists.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Playlists Found",
@@ -996,7 +1023,7 @@ fun CadenceLibraryPickerScreen(
                             }
                         }
 
-                        LibraryPickerTab.FOLDERS -> {
+                        PickerTabEntryKind.FOLDERS -> {
                             if (filteredFolders.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Folders Found",
@@ -1034,7 +1061,7 @@ fun CadenceLibraryPickerScreen(
                             }
                         }
 
-                        LibraryPickerTab.GENRES -> {
+                        PickerTabEntryKind.GENRES -> {
                             if (filteredGenres.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Genres Found",
@@ -1286,7 +1313,7 @@ private fun PickerSmartSearchDialog(
         )
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (systemTop, systemBottom) = rememberFullScreenDialogSystemInsets()
+        val insets = rememberFullScreenDialogInsetsData()
 
         BackHandler(onBack = onDismiss)
 
@@ -1294,13 +1321,12 @@ private fun PickerSmartSearchDialog(
             color = MaterialTheme.colors.background,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = systemTop)
                 .testTag("picker_smart_search_screen")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .imePadding()
+                    .padding(top = insets.statusTop, bottom = insets.imeAboveNav)
             ) {
                 CadenceAdaptiveTopBar(
                     elevation = 0.dp,
@@ -1538,7 +1564,7 @@ private fun PickerSmartSearchDialog(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
                                 top = CadenceSpacing.md,
-                                bottom = if (systemBottom > 0.dp) systemBottom + CadenceSpacing.sm else CadenceSpacing.md
+                                bottom = if (insets.navBottom > 0.dp) insets.navBottom + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {

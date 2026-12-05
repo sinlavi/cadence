@@ -305,7 +305,8 @@ fun FirstTimeSetupScreen(
         "Welcome to Cadence",
         "Music Locations & Storage",
         "Battery Optimization",
-        "Navigation & Home Layout",
+        "Home Layout",
+        "Navigation Bar Layout",
         "Theme & Colors",
         "Display & Performance",
         "Playback & Defaults"
@@ -870,7 +871,7 @@ fun FirstTimeSetupScreen(
                     }
 
                     3 -> {
-                        item(key = "setup_layout_navigation_page") {
+                        item(key = "setup_home_layout_page") {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -892,8 +893,19 @@ fun FirstTimeSetupScreen(
                                         .fillMaxWidth()
                                         .testTag("setup_home_layout_visual_selector")
                                 )
+                            }
+                            Divider(color = ext.dividerColor)
+                        }
+                    }
 
-                                Spacer(Modifier.height(CadenceSpacing.sm))
+                    4 -> {
+                        item(key = "setup_nav_layout_page") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
                                 Text("Navigation Bar Layout", style = MaterialTheme.typography.subtitle2, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = "Pick which tabs sit on your main bottom bar. You can reorder or add more anytime.",
@@ -918,7 +930,7 @@ fun FirstTimeSetupScreen(
                         }
                     }
 
-                    4 -> {
+                    5 -> {
                         item(key = "setup_theme_preview_strip") {
                             Surface(
                                 color = ext.elevatedSurface,
@@ -1045,7 +1057,7 @@ fun FirstTimeSetupScreen(
                         }
                     }
 
-                    5 -> {
+                    6 -> {
                         item(key = "setup_display_and_performance") {
                             Column(
                                 modifier = Modifier
@@ -1098,7 +1110,7 @@ fun FirstTimeSetupScreen(
                         }
                     }
 
-                    6 -> {
+                    7 -> {
                         item {
                             Column(
                                 modifier = Modifier

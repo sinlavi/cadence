@@ -193,7 +193,6 @@ fun PlaybackSpeedScreen(
                     }
                 }
             )
-            Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
             CadenceStringTabStrip(
                 tabs = listOf(
@@ -698,7 +697,6 @@ fun SleepTimerScreen(
                     }
                 }
             )
-            Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
             CadenceStringTabStrip(
                 tabs = listOf("Duration (min)", "Track Count"),

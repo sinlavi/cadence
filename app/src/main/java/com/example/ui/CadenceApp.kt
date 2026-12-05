@@ -630,11 +630,91 @@ fun CadenceApp(
                 navController.navigate(CadenceRoute.Playlists) { launchSingleTop = true }
                 onWidgetDestinationHandled()
             }
+            "equalizer" -> {
+                navController.navigate(CadenceRoute.Equalizer()) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
+            "vocal_remover_live" -> {
+                navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true)) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
+            "gesture_settings" -> {
+                navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
+            "playback_speed" -> {
+                navController.navigate(CadenceRoute.PlaybackSpeed) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
+            "sleep_timer" -> {
+                navController.navigate(CadenceRoute.SleepTimer) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
+            "settings_fabs" -> {
+                navController.navigate(CadenceRoute.Settings(initialCategory = "FABS")) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
             else -> {
-                if (dest.startsWith("playlist:")) {
-                    val plId = dest.removePrefix("playlist:").toLongOrNull()
-                    if (plId != null && plId > 0L) {
-                        navController.navigate(CadenceRoute.PlaylistDetail(plId)) { launchSingleTop = true }
+                when {
+                    dest.startsWith("playlist:") -> {
+                        val plId = dest.removePrefix("playlist:").toLongOrNull()
+                        if (plId != null && plId > 0L) {
+                            navController.navigate(CadenceRoute.PlaylistDetail(plId)) { launchSingleTop = true }
+                        }
+                    }
+                    dest.startsWith("lyrics:") -> {
+                        val trId = dest.removePrefix("lyrics:").toLongOrNull()
+                            ?: playback.currentTrack?.id
+                            ?: settings.lastPlayedTrackId
+                        if (trId > 0L) {
+                            navController.navigate(CadenceRoute.Lyrics(trId, false)) { launchSingleTop = true }
+                        }
+                    }
+                    dest.startsWith("tag_editor:") -> {
+                        val trId = dest.removePrefix("tag_editor:").toLongOrNull()
+                        if (trId != null && trId > 0L) {
+                            navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true)) {
+                                launchSingleTop = true
+                            }
+                        }
+                    }
+                    dest.startsWith("album:") -> {
+                        val payload = dest.removePrefix("album:")
+                        val parts = payload.split("|", limit = 2)
+                        val albName = Uri.decode(parts.getOrElse(0) { "" })
+                        val albArtist = Uri.decode(parts.getOrElse(1) { "" })
+                        if (albName.isNotBlank()) {
+                            navController.navigate(CadenceRoute.AlbumDetail(albName, albArtist)) { launchSingleTop = true }
+                        }
+                    }
+                    dest.startsWith("artist:") -> {
+                        val artistName = Uri.decode(dest.removePrefix("artist:"))
+                        if (artistName.isNotBlank()) {
+                            val single = TextNormalizer.splitArtistNames(artistName).firstOrNull() ?: artistName
+                            navController.navigate(CadenceRoute.ArtistDetail(single, false)) { launchSingleTop = true }
+                        }
+                    }
+                    dest.startsWith("trimmer:") -> {
+                        val trId = dest.removePrefix("trimmer:").toLongOrNull() ?: -1L
+                        navController.navigate(CadenceRoute.ToolTrimmer(trackId = trId)) { launchSingleTop = true }
+                    }
+                    dest.startsWith("trimmer_uri:") -> {
+                        val rawUri = Uri.decode(dest.removePrefix("trimmer_uri:"))
+                        navController.navigate(CadenceRoute.ToolTrimmer(trackId = -1L, externalUri = rawUri)) {
+                            launchSingleTop = true
+                        }
+                    }
+                    dest.startsWith("merger:") -> {
+                        val trId = dest.removePrefix("merger:").toLongOrNull()
+                        navController.navigate(
+                            CadenceRoute.ToolMerger(trackIdsCsv = trId?.toString().orEmpty())
+                        ) { launchSingleTop = true }
+                    }
+                    dest.startsWith("merger_uri:") -> {
+                        val encoded = dest.removePrefix("merger_uri:")
+                        navController.navigate(CadenceRoute.ToolMerger(externalUrisCsv = encoded)) {
+                            launchSingleTop = true
+                        }
                     }
                 }
                 onWidgetDestinationHandled()
@@ -2174,7 +2254,7 @@ fun CadenceApp(
                                                         }
                                                     }
                                                 )
-                                                if (!isLibraryDest) {
+                                                if (!isLibraryDest && !isNavSelected(NavDestinationKey.HOME) && !isNavSelected(NavDestinationKey.SEARCH)) {
                                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                                 }
                                             }

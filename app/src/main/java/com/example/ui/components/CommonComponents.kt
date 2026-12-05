@@ -1554,10 +1554,19 @@ data class HostSystemBarInsets(
 
 val LocalHostSystemBarInsets = staticCompositionLocalOf<HostSystemBarInsets?> { null }
 
+internal data class FullScreenDialogInsets(
+    val statusTop: Dp,
+    val navBottom: Dp,
+    val imeBottom: Dp,
+    val bottomWithIme: Dp
+) {
+    val imeAboveNav: Dp get() = (imeBottom - navBottom).coerceAtLeast(0.dp)
+}
+
 @Composable
 internal fun ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme: Boolean) {
     val dialogView = LocalView.current
-    SideEffect {
+    DisposableEffect(dialogView, isDarkTheme) {
         val win = (dialogView.parent as? DialogWindowProvider)?.window
         if (win != null) {
             runCatching {
@@ -1590,11 +1599,12 @@ internal fun ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme: Boolean) {
                 ViewCompat.requestApplyInsets(win.decorView)
             }
         }
+        onDispose {}
     }
 }
 
 @Composable
-internal fun rememberFullScreenDialogSystemInsets(): Pair<Dp, Dp> {
+internal fun rememberFullScreenDialogInsetsData(): FullScreenDialogInsets {
     val density = LocalDensity.current
     val hostInsets = LocalHostSystemBarInsets.current
     val dialogView = LocalView.current
@@ -1634,14 +1644,39 @@ internal fun rememberFullScreenDialogSystemInsets(): Pair<Dp, Dp> {
     } else {
         maxOf(localStatusTopPx, hostInsets?.statusBarTopPx ?: 0)
     }
-    val bottomPaddingPx = if (hostInsets != null && bounds != null && hostInsets.windowBottomPx > hostInsets.windowTopPx) {
-        val occlusionPx = maxOf(hostInsets.navBarBottomPx, hostInsets.imeBottomPx, localImeBottomPx)
-        val safeHostBottomPx = hostInsets.windowBottomPx - occlusionPx
-        maxOf(localNavBottomPx, localImeBottomPx, (bounds.second - safeHostBottomPx).coerceAtLeast(0))
+
+    val navBottomPx = if (hostInsets != null && bounds != null && hostInsets.windowBottomPx > hostInsets.windowTopPx) {
+        val navOcclusionPx = maxOf(hostInsets.navBarBottomPx, localNavBottomPx)
+        val safeHostNavBottomPx = hostInsets.windowBottomPx - navOcclusionPx
+        maxOf(localNavBottomPx, (bounds.second - safeHostNavBottomPx).coerceAtLeast(0))
     } else {
-        maxOf(localNavBottomPx, localImeBottomPx)
+        maxOf(localNavBottomPx, hostInsets?.navBarBottomPx ?: 0)
     }
-    return with(density) { statusTopPx.toDp() to bottomPaddingPx.toDp() }
+
+    val imeBottomPx = when {
+        localImeBottomPx > 0 -> localImeBottomPx
+        hostInsets != null && bounds != null && hostInsets.windowBottomPx > hostInsets.windowTopPx && hostInsets.imeBottomPx > 0 -> {
+            val safeHostImeBottomPx = hostInsets.windowBottomPx - hostInsets.imeBottomPx
+            (bounds.second - safeHostImeBottomPx).coerceAtLeast(0)
+        }
+        else -> 0
+    }
+
+    val bottomWithImePx = maxOf(navBottomPx, imeBottomPx)
+    return with(density) {
+        FullScreenDialogInsets(
+            statusTop = statusTopPx.toDp(),
+            navBottom = navBottomPx.toDp(),
+            imeBottom = imeBottomPx.toDp(),
+            bottomWithIme = bottomWithImePx.toDp()
+        )
+    }
+}
+
+@Composable
+internal fun rememberFullScreenDialogSystemInsets(): Pair<Dp, Dp> {
+    val insets = rememberFullScreenDialogInsetsData()
+    return insets.statusTop to insets.bottomWithIme
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -3500,7 +3535,7 @@ fun CreatePlaylistDialog(
         )
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
+        val insets = rememberFullScreenDialogInsetsData()
         BackHandler(onBack = onDismiss)
         Surface(
             color = MaterialTheme.colors.background,
@@ -3512,8 +3547,7 @@ fun CreatePlaylistDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = statusTopInset)
-                    .imePadding()
+                    .padding(top = insets.statusTop, bottom = insets.imeAboveNav)
             ) {
                 CadenceAdaptiveTopBar(
                     elevation = 0.dp,
@@ -3561,49 +3595,55 @@ fun CreatePlaylistDialog(
                 )
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-                Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
-                    ) {
-                        PlaylistCollageArtwork(
-                            items = emptyList(),
-                            playlistName = cleanName.ifBlank { defaultPlaylistName },
-                            cornerRadius = CadenceRadius.sm,
-                            modifier = Modifier.size(60.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = cleanName.ifBlank { defaultPlaylistName },
-                                style = MaterialTheme.typography.subtitle1,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (cleanName.isBlank()) ext.subtleText else MaterialTheme.colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = description.trim().ifBlank { "Cover updates automatically once songs are added" },
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
                 Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                        .padding(bottom = CadenceSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
                 ) {
+                    Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
+                        ) {
+                            PlaylistCollageArtwork(
+                                items = emptyList(),
+                                playlistName = cleanName.ifBlank { defaultPlaylistName },
+                                cornerRadius = CadenceRadius.sm,
+                                modifier = Modifier.size(60.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cleanName.ifBlank { defaultPlaylistName },
+                                    style = MaterialTheme.typography.subtitle1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (cleanName.isBlank()) ext.subtleText else MaterialTheme.colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = description.trim().ifBlank { "Cover updates automatically once songs are added" },
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = CadenceSpacing.lg),
+                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
+                    ) {
                     Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)) {
                         OutlinedTextField(
                             value = name,
@@ -3696,6 +3736,7 @@ fun CreatePlaylistDialog(
                             )
                         }
                     }
+                    }
                 }
 
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
@@ -3707,7 +3748,7 @@ fun CreatePlaylistDialog(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
                                 top = CadenceSpacing.sm,
-                                bottom = if (bottomInset > 0.dp) bottomInset + CadenceSpacing.sm else CadenceSpacing.md
+                                bottom = if (insets.navBottom > 0.dp) insets.navBottom + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
@@ -3771,7 +3812,7 @@ fun AddToPlaylistDialog(
         )
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
+        val insets = rememberFullScreenDialogInsetsData()
         BackHandler(onBack = onDismiss)
         Surface(
             color = MaterialTheme.colors.background,
@@ -3783,8 +3824,7 @@ fun AddToPlaylistDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = statusTopInset, bottom = bottomInset)
-                    .imePadding()
+                    .padding(top = insets.statusTop, bottom = insets.bottomWithIme)
             ) {
                 CadenceAdaptiveTopBar(
                     elevation = 0.dp,
@@ -5458,6 +5498,7 @@ fun CadenceStringTabStrip(
     tabTags: List<String>? = null,
     tagPrefix: String = "tab_",
     fullWidth: Boolean = false,
+    backgroundColor: Color = LocalCadenceTheme.current.elevatedSurface,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -5472,7 +5513,7 @@ fun CadenceStringTabStrip(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .background(ext.elevatedSurface)
+                .background(backgroundColor)
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val count = tabs.size.coerceAtLeast(1)
@@ -5587,7 +5628,7 @@ fun CadenceStringTabStrip(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(ext.elevatedSurface)
+            .background(backgroundColor)
     ) {
         Box(
             modifier = Modifier

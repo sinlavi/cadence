@@ -37,6 +37,7 @@ import com.example.ui.screens.SmartSearchScreen
 import com.example.ui.screens.TagFixerScreen
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
@@ -178,7 +179,7 @@ class UxAndPerformanceTransformTest {
     }
 
     @Test
-    fun `first time setup enforces required battery step and shows layout settings at top of appearance step`() {
+    fun `first time setup enforces required battery step and separates home and nav layout steps`() {
         val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
         val vm = MainViewModel(app)
         var finished = false
@@ -194,18 +195,18 @@ class UxAndPerformanceTransformTest {
 
         // Step 1: Welcome — no "BATTERY STEP" button on the top setup bar
         composeRule.onNodeWithTag("first_time_setup_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 1 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 8", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_skip_button").assertDoesNotExist()
 
         // Advance through Step 1 -> Step 2 -> Step 3 (Battery Optimization)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 2 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 8", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_primary_button").performClick()
         assertFalse(finished)
         composeRule.onNodeWithTag("setup_battery_step_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 3 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 8", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("REQUIRED").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_primary_button")
             .assertIsDisplayed()
@@ -230,27 +231,26 @@ class UxAndPerformanceTransformTest {
             .assertIsEnabled()
             .performClick()
 
-        // Step 4: Navigation & Home Layout
-        composeRule.onNodeWithText("Step 4 of 7", substring = true).assertIsDisplayed()
-        val navSelectorBounds = composeRule.onNodeWithTag("setup_nav_layout_visual_selector")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .getUnclippedBoundsInRoot()
-        val homeSelectorBounds = composeRule.onNodeWithTag("setup_home_layout_visual_selector")
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Expected Home Page Layout selector (${homeSelectorBounds.top}) above Navigation Bar Layout selector (${navSelectorBounds.top})",
-            homeSelectorBounds.top < navSelectorBounds.top
-        )
+        // Step 4: Home Layout only
+        composeRule.onNodeWithText("Step 4 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_home_layout_visual_selector").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_nav_layout_visual_selector").assertDoesNotExist()
         assertFalse(finished)
 
-        // Advance through Theme & Colors (Step 5), Display & Performance (Step 6), to Playback & Defaults (Step 7)
+        // Step 5: Navigation Bar Layout only
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 5 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 5 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_nav_layout_visual_selector").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_home_layout_visual_selector").assertDoesNotExist()
+        assertFalse(finished)
+
+        // Advance through Theme & Colors (Step 6), Display & Performance (Step 7), to Playback & Defaults (Step 8)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 6 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 6 of 8", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 7 of 7", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 7 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_primary_button").performClick()
+        composeRule.onNodeWithText("Step 8 of 8", substring = true).assertIsDisplayed()
         assertEquals(38.dp, com.example.ui.components.CadenceButtonDefaults.MinVisualHeight)
     }
 
@@ -1065,5 +1065,135 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithText("GENERATED MIX").assertIsDisplayed()
         composeRule.onNodeWithTag("collection_play_all").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("collection_shuffle").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `library picker places filter tabs before songs, defaults focus to songs, and keeps natural order`() {
+        val tracks = listOf(
+            com.example.data.db.TrackEntity(id = 10L, contentUri = "content://audio/10", title = "Alpha Song", artist = "Artist A", album = "Alb", durationMs = 200_000L),
+            com.example.data.db.TrackEntity(id = 20L, contentUri = "content://audio/20", title = "Zeta Song", artist = "Artist Z", album = "Alb", durationMs = 210_000L)
+        )
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.components.CadenceLibraryPickerScreen(
+                    title = "Pick Ordered",
+                    allTracks = tracks,
+                    multiSelect = true,
+                    initialSelectedTrackIds = listOf(20L),
+                    customFilterLabel = "Missing",
+                    customFilterPredicate = { it.genre.isBlank() },
+                    onConfirmMulti = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val selectedBounds = composeRule.onNodeWithTag("library_picker_selected_filter_tab").getUnclippedBoundsInRoot()
+        val missingBounds = composeRule.onNodeWithTag("library_picker_custom_filter_tab").getUnclippedBoundsInRoot()
+        val songsBounds = composeRule.onNodeWithTag("library_picker_tab_0").getUnclippedBoundsInRoot()
+        assertTrue("Selected tab must precede Songs tab", selectedBounds.left < songsBounds.left)
+        assertTrue("Missing tab must precede Songs tab", missingBounds.left < songsBounds.left)
+
+        // Default focus is Songs (which shows all tracks in natural order, NOT Selected-only or Zeta moved to top)
+        val alphaBounds = composeRule.onNodeWithText("Alpha Song").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val zetaBounds = composeRule.onNodeWithText("Zeta Song").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("Selected track Zeta Song should NOT jump above Alpha Song", alphaBounds.top < zetaBounds.top)
+
+        // Switching to Selected tab shows only preselected Zeta Song
+        composeRule.onNodeWithTag("library_picker_selected_filter_tab").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Alpha Song").assertDoesNotExist()
+        composeRule.onNodeWithText("Zeta Song").assertIsDisplayed()
+    }
+
+    @Test
+    fun `smart search condition autocomplete shows at most one matching suggestion`() {
+        var condition = com.example.core.model.SmartCondition(
+            id = "cond_auto",
+            field = com.example.core.model.SmartField.ARTIST,
+            operator = com.example.core.model.SmartOperator.CONTAINS,
+            value = ""
+        )
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.ConditionRowEditor(
+                    condition = condition,
+                    suggestions = listOf("Muse", "Musicians Guild", "Mushroomhead"),
+                    onUpdate = { condition = it },
+                    onDelete = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("smart_condition_value_cond_auto").performClick()
+        composeRule.onNodeWithTag("smart_condition_value_cond_auto").performTextInput("Mus")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Muse").assertIsDisplayed()
+        composeRule.onNodeWithText("Musicians Guild").assertDoesNotExist()
+        composeRule.onNodeWithText("Mushroomhead").assertDoesNotExist()
+    }
+
+    @Test
+    fun `create playlist dialog keeps header, both inputs, and create button laid out cleanly when focused`() {
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.components.CreatePlaylistDialog(
+                    existingPlaylistNames = emptySet(),
+                    onCreate = { _, _ -> },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("new_playlist_name_input").performClick()
+        composeRule.onNodeWithTag("new_playlist_name_input").performTextReplacement("Road Trip Mix")
+        composeRule.onNodeWithTag("new_playlist_desc_input").performClick()
+        composeRule.onNodeWithTag("new_playlist_desc_input").performTextInput("Late night drive")
+        composeRule.waitForIdle()
+
+        val nameBounds = composeRule.onNodeWithTag("new_playlist_name_input").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val descBounds = composeRule.onNodeWithTag("new_playlist_desc_input").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val createBounds = composeRule.onNodeWithTag("confirm_create_playlist_btn").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        assertTrue("Description field must remain below name field", descBounds.top >= nameBounds.bottom)
+        assertTrue("Create button must remain below description field", createBounds.top >= descBounds.bottom)
+    }
+
+    @Test
+    fun `smart search auto-focuses default condition and lays out inline results below rule card`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                SmartSearchScreen(
+                    viewModel = vm,
+                    currentTrackId = null,
+                    autoFocusEmptyField = true,
+                    onBack = {},
+                    onTrackMore = {},
+                    onOpenArtist = {},
+                    onOpenAlbum = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val inputBounds = composeRule.onNodeWithTag("smart_condition_value_smart_search_default_title")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("smart_condition_value_smart_search_default_title").performTextInput("Sunset")
+        composeRule.waitForIdle()
+
+        val saveBtnBounds = composeRule.onNodeWithTag("smart_search_save_playlist")
+            .assertIsDisplayed()
+            .getUnclippedBoundsInRoot()
+        assertTrue("Top action must stay above rule input when focused", saveBtnBounds.bottom <= inputBounds.top)
     }
 }

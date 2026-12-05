@@ -112,7 +112,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.core.model.EditableTrackTags
@@ -2096,23 +2095,28 @@ private fun TagFieldRow(
         else {
             val q = value.trim()
             if (q.isBlank()) {
-                suggestions.take(12)
+                suggestions.take(1)
             } else {
                 val nq = TextNormalizer.normalizeForSearch(q)
-                suggestions.filter { cand ->
+                val matches = suggestions.filter { cand ->
                     !cand.equals(q, ignoreCase = true) &&
                         TextNormalizer.normalizeForSearch(cand).contains(nq)
-                }.take(12)
+                }
+                val best = matches.firstOrNull { cand ->
+                    TextNormalizer.normalizeForSearch(cand).startsWith(nq)
+                } ?: matches.firstOrNull()
+                listOfNotNull(best)
             }
         }
     }
     val showMenu = focused && filteredSuggestions.isNotEmpty() && dismissedForValue != value
 
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        if (showCheckbox) {
-            Checkbox(checked = checked, onCheckedChange = onCheck)
-        }
-        Box(modifier = Modifier.weight(1f)) {
+    val ext = LocalCadenceTheme.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (showCheckbox) {
+                Checkbox(checked = checked, onCheckedChange = onCheck)
+            }
             OutlinedTextField(
                 value = value,
                 onValueChange = {
@@ -2123,28 +2127,58 @@ private fun TagFieldRow(
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                 singleLine = true,
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
                     .onFocusChanged { fs ->
                         focused = fs.isFocused
                         if (!fs.isFocused) dismissedForValue = null
                     }
             )
-            DropdownMenu(
-                expanded = showMenu,
-                onDismissRequest = { dismissedForValue = value },
-                properties = PopupProperties(focusable = false)
+        }
+        if (showMenu) {
+            val suggestion = filteredSuggestions.first()
+            Surface(
+                shape = RoundedCornerShape(CadenceRadius.xs),
+                color = ext.tonalSurface,
+                border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.45f)),
+                elevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (showCheckbox) 40.dp else 0.dp, top = 6.dp)
             ) {
-                filteredSuggestions.forEach { suggestion ->
-                    DropdownMenuItem(
-                        onClick = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
                             dismissedForValue = suggestion
                             onValueChange(suggestion)
                         }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colors.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = suggestion,
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { dismissedForValue = value },
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Text(
-                            text = suggestion,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss suggestion",
+                            tint = ext.subtleText,
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }

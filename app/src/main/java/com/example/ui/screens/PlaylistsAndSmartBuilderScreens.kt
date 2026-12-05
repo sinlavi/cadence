@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.minimumInteractiveComponentSize
 import com.example.ui.icons.AppIcons
@@ -79,7 +80,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,6 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.yield
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.SmartCombinator
@@ -123,7 +124,7 @@ import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalGesturePrefs
-import com.example.ui.components.rememberFullScreenDialogSystemInsets
+import com.example.ui.components.rememberFullScreenDialogInsetsData
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.RowSwipeAction
@@ -837,7 +838,7 @@ fun SmartRuleEditorScreen(
         )
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (statusTopInset, bottomInset) = rememberFullScreenDialogSystemInsets()
+        val insets = rememberFullScreenDialogInsetsData()
         BackHandler { attemptDismiss() }
 
         if (showDiscardDialog) {
@@ -861,10 +862,10 @@ fun SmartRuleEditorScreen(
             color = MaterialTheme.colors.background,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = statusTopInset)
                 .testTag("smart_rule_editor_screen")
         ) {
             SmartRuleEditorContent(
+                modifier = Modifier.padding(top = insets.statusTop, bottom = insets.imeAboveNav),
                 title = if (initial == null) "New Smart Playlist" else "Edit Smart Rules",
                 navigationIconVector = Icons.Default.Close,
                 navigationContentDescription = "Close Smart Rule Editor",
@@ -918,7 +919,7 @@ fun SmartRuleEditorScreen(
                                 start = hPad,
                                 end = hPad,
                                 top = CadenceSpacing.sm,
-                                bottom = if (bottomInset > 0.dp) bottomInset + CadenceSpacing.sm else CadenceSpacing.md
+                                bottom = if (insets.navBottom > 0.dp) insets.navBottom + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
@@ -1422,6 +1423,7 @@ internal fun ConditionRowEditor(
     val valueFocusRequester = remember { FocusRequester() }
     var valueFocused by remember { mutableStateOf(false) }
     var dismissedSuggestionForValue by remember { mutableStateOf<String?>(null) }
+    var didAutoFocus by remember(condition.id) { mutableStateOf(false) }
 
     val allowedOps = remember(condition.field) {
         when (condition.field.kind) {
@@ -1446,8 +1448,10 @@ internal fun ConditionRowEditor(
     val needsValue = condition.field.kind in setOf(SmartFieldKind.TEXT, SmartFieldKind.NUMBER) &&
         condition.operator !in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY)
 
-    LaunchedEffect(autoFocusOnMount, condition.id, needsValue) {
-        if (autoFocusOnMount && needsValue && condition.value.isBlank() && condition.field != SmartField.RATING) {
+    LaunchedEffect(autoFocusOnMount, condition.id) {
+        if (autoFocusOnMount && !didAutoFocus && needsValue && condition.value.isBlank() && condition.field != SmartField.RATING) {
+            didAutoFocus = true
+            yield()
             runCatching { valueFocusRequester.requestFocus() }
         }
     }
@@ -1457,13 +1461,17 @@ internal fun ConditionRowEditor(
         else {
             val q = condition.value.trim()
             if (q.isBlank()) {
-                suggestions.take(12)
+                suggestions.take(1)
             } else {
                 val nq = TextNormalizer.normalizeForSearch(q)
-                suggestions.filter { cand ->
+                val matches = suggestions.filter { cand ->
                     !cand.equals(q, ignoreCase = true) &&
                         TextNormalizer.normalizeForSearch(cand).contains(nq)
-                }.take(12)
+                }
+                val best = matches.firstOrNull { cand ->
+                    TextNormalizer.normalizeForSearch(cand).startsWith(nq)
+                } ?: matches.firstOrNull()
+                listOfNotNull(best)
             }
         }
     }
@@ -1600,47 +1608,25 @@ internal fun ConditionRowEditor(
                         else -> null
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            OutlinedTextField(
-                                value = condition.value,
-                                onValueChange = {
-                                    dismissedSuggestionForValue = null
-                                    onUpdate(condition.copy(value = it))
-                                },
-                                label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
-                                placeholder = hintText?.let { { Text(it) } },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = kb),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(valueFocusRequester)
-                                    .onFocusChanged { fs ->
-                                        valueFocused = fs.isFocused
-                                        if (!fs.isFocused) dismissedSuggestionForValue = null
-                                    }
-                                    .testTag("smart_condition_value_${condition.id}")
-                            )
-                            DropdownMenu(
-                                expanded = showSuggestionsMenu,
-                                onDismissRequest = { dismissedSuggestionForValue = condition.value },
-                                properties = PopupProperties(focusable = false)
-                            ) {
-                                filteredSuggestions.forEach { suggestion ->
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            dismissedSuggestionForValue = suggestion
-                                            onUpdate(condition.copy(value = suggestion))
-                                        }
-                                    ) {
-                                        Text(
-                                            text = suggestion,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                        OutlinedTextField(
+                            value = condition.value,
+                            onValueChange = {
+                                dismissedSuggestionForValue = null
+                                onUpdate(condition.copy(value = it))
+                            },
+                            label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
+                            placeholder = hintText?.let { { Text(it) } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = kb),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(valueFocusRequester)
+                                .onFocusChanged { fs ->
+                                    valueFocused = fs.isFocused
+                                    if (!fs.isFocused) dismissedSuggestionForValue = null
                                 }
-                            }
-                        }
+                                .testTag("smart_condition_value_${condition.id}")
+                        )
                         if (condition.operator == SmartOperator.BETWEEN) {
                             OutlinedTextField(
                                 value = condition.secondValue,
@@ -1650,6 +1636,56 @@ internal fun ConditionRowEditor(
                                 keyboardOptions = KeyboardOptions(keyboardType = kb),
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                    }
+                    if (showSuggestionsMenu) {
+                        val suggestion = filteredSuggestions.first()
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ext.tonalSurface,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.45f)),
+                            elevation = 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        dismissedSuggestionForValue = suggestion
+                                        onUpdate(condition.copy(value = suggestion))
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colors.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { dismissedSuggestionForValue = condition.value },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Dismiss suggestion",
+                                        tint = ext.subtleText,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

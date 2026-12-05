@@ -102,7 +102,7 @@ import com.example.ui.components.cleanDisplayTag
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
-import com.example.ui.components.rememberFullScreenDialogSystemInsets
+import com.example.ui.components.rememberFullScreenDialogInsetsData
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
@@ -1399,68 +1399,77 @@ private fun ShortcutPickerDialog(
         )
     ) {
         ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
-        val (systemTop, systemBottom) = rememberFullScreenDialogSystemInsets()
+        val insets = rememberFullScreenDialogInsetsData()
         BackHandler(onBack = onDismiss)
 
         Surface(
             color = MaterialTheme.colors.background,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = systemTop)
                 .testTag("shortcut_picker_screen")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .imePadding()
+                    .padding(bottom = insets.imeAboveNav)
             ) {
-                CadenceAdaptiveTopBar(
+                Surface(
+                    color = ext.elevatedSurface,
                     elevation = 0.dp,
-                    title = {
-                        Column {
-                            Text(
-                                text = "Add Home Shortcuts",
-                                style = MaterialTheme.typography.h6,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (pendingSelections.isNotEmpty()) {
-                                    "${pendingSelections.size} shortcut(s) selected"
-                                } else {
-                                    "Pick playlists, albums, artists, mixes & tools"
-                                },
-                                style = MaterialTheme.typography.caption.tabular(),
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    },
-                    navigationIcon = {
-                        IconButton(
-                            onClick = {
-                                focusManager.clearFocus()
-                                onDismiss()
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = insets.statusTop)) {
+                        CadenceAdaptiveTopBar(
+                            backgroundColor = Color.Transparent,
+                            elevation = 0.dp,
+                            title = {
+                                Column {
+                                    Text(
+                                        text = "Add Home Shortcuts",
+                                        style = MaterialTheme.typography.h6,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (pendingSelections.isNotEmpty()) {
+                                            "${pendingSelections.size} shortcut(s) selected"
+                                        } else {
+                                            "Pick playlists, albums, artists, mixes & tools"
+                                        },
+                                        style = MaterialTheme.typography.caption.tabular(),
+                                        color = ext.subtleText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("shortcut_picker_close_btn")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close Shortcut Picker")
-                        }
-                    }
-                )
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("shortcut_picker_close_btn")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Shortcut Picker")
+                                }
+                            }
+                        )
 
-                CadenceStringTabStrip(
-                    tabs = tabs.map { it.label },
-                    selectedIndex = selectedTabIdx,
-                    onSelectTab = { idx ->
-                        selectedTabIdx = idx
-                        focusManager.clearFocus()
-                    },
-                    tagPrefix = "shortcut_picker_tab_"
-                )
+                        CadenceStringTabStrip(
+                            tabs = tabs.map { it.label },
+                            selectedIndex = selectedTabIdx,
+                            onSelectTab = { idx ->
+                                selectedTabIdx = idx
+                                focusManager.clearFocus()
+                            },
+                            tagPrefix = "shortcut_picker_tab_",
+                            backgroundColor = Color.Transparent
+                        )
+                    }
+                }
 
                 CadenceInlineSearchBar(
                     query = query,
@@ -1602,7 +1611,7 @@ private fun ShortcutPickerDialog(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
                                 top = CadenceSpacing.md,
-                                bottom = if (systemBottom > 0.dp) systemBottom + CadenceSpacing.sm else CadenceSpacing.md
+                                bottom = if (insets.navBottom > 0.dp) insets.navBottom + CadenceSpacing.sm else CadenceSpacing.md
                             ),
                         horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
