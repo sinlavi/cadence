@@ -778,15 +778,18 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithText("CLEAR").assertDoesNotExist()
         composeRule.onNodeWithTag("library_picker_select_all_fab").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").assertIsDisplayed()
 
-        // Clear all on Albums tab via main FAB, then toggle an album checkbox directly
+        // Clear all on Albums tab via mini FAB, then toggle an album checkbox directly
         composeRule.onNodeWithTag("library_picker_tab_1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Clear Selection").assertIsDisplayed()
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").assertIsDisplayed()
         composeRule.onNodeWithTag("library_picker_select_all_fab").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_picker_toggle_album_101").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("library_picker_smart_search_fab").assertIsDisplayed()
 
         // Check Artists tab has checkbox selection and main FAB Select All selects remaining tracks
         composeRule.onNodeWithTag("library_picker_tab_2").performClick()

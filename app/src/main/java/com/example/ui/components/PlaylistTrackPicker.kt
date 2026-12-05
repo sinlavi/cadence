@@ -759,7 +759,7 @@ fun CadenceLibraryPickerScreen(
             }
             val showPickerSelectAllFab = multiSelect &&
                 (activeCandidateIds.isNotEmpty() || selectedTrackIds.isNotEmpty())
-            val showPickerSmartSearchFab = !multiSelect || selectedTrackIds.isEmpty()
+            val showPickerSmartSearchFab = true
             val allActiveSelected = activeCandidateIds.isNotEmpty() &&
                 activeCandidateIds.all { it in selectedIdSet }
             val isMainFabClearMode = allActiveSelected || (activeCandidateIds.isEmpty() && selectedTrackIds.isNotEmpty())
@@ -1118,13 +1118,7 @@ fun CadenceLibraryPickerScreen(
                             else -> (selectedTrackIds + activeCandidateIds).distinct()
                         }
                     }
-                    if (showPickerSelectAllFab && !showPickerSmartSearchFab) {
-                        SelectAllMainFab(
-                            isClearMode = isMainFabClearMode,
-                            onToggleSelectAllOrClear = toggleSelectAllOrClear,
-                            testTag = "library_picker_select_all_fab"
-                        )
-                    } else if (showPickerSelectAllFab) {
+                    if (showPickerSelectAllFab) {
                         SelectAllMiniFab(
                             allSelected = allActiveSelected,
                             contentDescription = if (isMainFabClearMode) "Clear Selection" else "Select All",
