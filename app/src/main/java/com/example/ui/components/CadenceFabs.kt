@@ -77,7 +77,7 @@ fun CadenceEditableFab(
             shape = CircleShape,
             color = containerColor,
             contentColor = contentColor,
-            elevation = if (ext.isLiteSpeed) 0.dp else 6.dp,
+            elevation = if (ext.isLiteSpeed) 0.dp else if (size < 52.dp) 4.dp else 6.dp,
             modifier = Modifier
                 .size(size)
                 .minimumInteractiveComponentSize()
@@ -351,7 +351,9 @@ fun SearchFilterEditableFab(
     onShuffleAction: () -> Unit,
     onClearQuery: () -> Unit,
     onChangeDefaultAction: (SearchFabAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    size: Dp = 56.dp,
+    useSecondaryStyle: Boolean = false
 ) {
     if (action == SearchFabAction.HIDDEN) return
 
@@ -363,6 +365,8 @@ fun SearchFilterEditableFab(
         SearchFabAction.CLEAR_SEARCH -> Icons.Default.Close
         SearchFabAction.HIDDEN -> Icons.Default.Search
     }
+    val containerColor = if (useSecondaryStyle) ext.primaryContainer else MaterialTheme.colors.primary
+    val contentColor = if (useSecondaryStyle) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary
 
     CadenceEditableFab(
         icon = icon,
@@ -376,7 +380,11 @@ fun SearchFilterEditableFab(
                 SearchFabAction.HIDDEN -> Unit
             }
         },
-        modifier = modifier
+        modifier = modifier,
+        size = size,
+        iconSize = if (size < 52.dp) 20.dp else 24.dp,
+        containerColor = containerColor,
+        contentColor = contentColor
     ) { dismiss ->
         FabContextMenuHeader("Search Actions")
         DropdownMenuItem(onClick = { dismiss(); onOpenSmartSearch() }) {

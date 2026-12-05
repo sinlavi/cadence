@@ -1196,4 +1196,44 @@ class UxAndPerformanceTransformTest {
             .getUnclippedBoundsInRoot()
         assertTrue("Top action must stay above rule input when focused", saveBtnBounds.bottom <= inputBounds.top)
     }
+
+    @Test
+    fun `library playlists tab renders smart search fab as compact mini fab above create playlist fab`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                com.example.ui.screens.LibraryScreen(
+                    viewModel = vm,
+                    selectedTab = com.example.core.model.LibraryTabKey.PLAYLISTS,
+                    onTabSelected = {},
+                    onOpenAlbum = {},
+                    onOpenArtist = { _, _ -> },
+                    onOpenGenre = {},
+                    onOpenFolder = {},
+                    onOpenPlaylist = {},
+                    onOpenSmartPlaylist = {},
+                    onOpenSmartView = {},
+                    onOpenYear = {},
+                    onOpenBatchTagEditor = {},
+                    onAddTracksToPlaylist = {},
+                    onTrackMore = {},
+                    onCollectionMore = {},
+                    onPlaylistMore = {},
+                    onSmartPlaylistMore = {},
+                    onOpenSmartSearch = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val createBounds = composeRule.onNodeWithTag("create_playlist_fab").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val smartSearchBounds = composeRule.onNodeWithTag("search_smart_filter_fab").assertIsDisplayed().getUnclippedBoundsInRoot()
+
+        val createWidth = createBounds.right - createBounds.left
+        val smartSearchWidth = smartSearchBounds.right - smartSearchBounds.left
+        assertTrue("Smart Search FAB ($smartSearchWidth) must be smaller than Create Playlist FAB ($createWidth)", smartSearchWidth < createWidth)
+        assertTrue("Smart Search FAB must sit cleanly above Create Playlist FAB", smartSearchBounds.bottom <= createBounds.top)
+    }
 }

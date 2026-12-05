@@ -1676,7 +1676,8 @@ fun LibraryScreen(
             }
         }
         if (showLibrarySearchFab || showLibrarySelectAllFab) {
-            val stackAbovePlaylistsFab = selectedTab == LibraryTabKey.PLAYLISTS && playlistsTabFabVisible
+            val isPlaylistsTab = selectedTab == LibraryTabKey.PLAYLISTS
+            val stackAbovePlaylistsFab = isPlaylistsTab && (playlistsTabFabVisible || !playlistsSelectionActive)
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
@@ -1713,6 +1714,8 @@ fun LibraryScreen(
                     SearchFilterEditableFab(
                         action = settings.searchSmartFabAction,
                         hasQuery = filterQuery.isNotBlank(),
+                        size = if (isPlaylistsTab) 44.dp else 56.dp,
+                        useSecondaryStyle = isPlaylistsTab,
                         onOpenSmartSearch = { onOpenSmartSearch(scopeField) },
                         onShuffleAction = {
                             val pool = when {
