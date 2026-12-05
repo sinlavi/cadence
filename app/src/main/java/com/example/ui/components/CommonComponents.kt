@@ -53,6 +53,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
@@ -191,6 +192,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -237,10 +239,12 @@ import com.example.core.model.NavDestinationKey
 import com.example.core.model.RatingSystemMode
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
+import com.example.core.model.ThemeBaseMode
 import com.example.core.model.ThemeConfig
 import com.example.core.util.TextNormalizer
 import com.example.ui.theme.CuratedThemePreset
 import com.example.ui.theme.CuratedThemePresets
+import com.example.ui.theme.resolvePresetPreviewPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import com.example.data.db.AlbumSummary
@@ -6303,18 +6307,37 @@ fun CuratedThemePresetCard(
     onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val ext = LocalCadenceTheme.current
+    val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
     val haptic = LocalHapticFeedback.current
+    val presetPalette = remember(preset, systemDark) {
+        resolvePresetPreviewPalette(
+            context = context,
+            preset = preset,
+            systemDarkOverride = systemDark
+        )
+    }
+    val cardBg = if (selected) presetPalette.primaryContainer else presetPalette.tonalSurface
+    val cardIsDark = cardBg.luminance() < 0.42f
+    val cardOnSurface = if (cardIsDark) Color(0xFFF5F7FA) else Color(0xFF1A1F26)
+    val cardSubtleText = if (cardIsDark) Color(0xFFB5BDCF) else Color(0xFF555E70)
+    val modeLabel = when (preset.baseMode) {
+        ThemeBaseMode.SYSTEM -> "Auto"
+        ThemeBaseMode.LIGHT -> "Light"
+        ThemeBaseMode.DARK -> "Dark"
+        ThemeBaseMode.AMOLED_BLACK -> "AMOLED"
+    }
+
     Surface(
         shape = RoundedCornerShape(CadenceRadius.sm),
-        color = if (selected) ext.primaryContainer else ext.elevatedSurface,
+        color = cardBg,
         border = BorderStroke(
-            if (selected) 1.5.dp else 0.7.dp,
-            if (selected) MaterialTheme.colors.primary else ext.subtleBorder
+            if (selected) 1.5.dp else 0.8.dp,
+            if (selected) presetPalette.primary else presetPalette.dividerColor
         ),
         elevation = 0.dp,
         modifier = modifier
-            .width(152.dp)
+            .width(156.dp)
             .clip(RoundedCornerShape(CadenceRadius.sm))
             .combinedClickable(
                 onClick = onClick,
@@ -6325,15 +6348,35 @@ fun CuratedThemePresetCard(
                     }
                 } else null
             )
+            .testTag("curated_theme_card_${preset.id}")
     ) {
         Column(modifier = Modifier.padding(start = CadenceSpacing.md, end = 6.dp, top = CadenceSpacing.sm, bottom = CadenceSpacing.md)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(Modifier.size(18.dp).clip(CircleShape).background(Color(preset.primaryHex)).border(0.6.dp, ext.subtleBorder, CircleShape))
-                Box(Modifier.size(18.dp).clip(CircleShape).background(Color(preset.secondaryHex)).border(0.6.dp, ext.subtleBorder, CircleShape))
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(presetPalette.primary)
+                        .border(0.6.dp, presetPalette.dividerColor, CircleShape)
+                )
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(presetPalette.secondary)
+                        .border(0.6.dp, presetPalette.dividerColor, CircleShape)
+                )
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(presetPalette.tertiary)
+                        .border(0.6.dp, presetPalette.dividerColor, CircleShape)
+                )
                 Spacer(Modifier.weight(1f))
                 if (onMoreClick != null) {
                     IconButton(
@@ -6343,7 +6386,7 @@ fun CuratedThemePresetCard(
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "Theme actions for ${preset.name}",
-                            tint = ext.subtleText,
+                            tint = cardSubtleText,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -6353,6 +6396,7 @@ fun CuratedThemePresetCard(
             Text(
                 text = preset.name,
                 style = MaterialTheme.typography.subtitle2,
+                color = cardOnSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(end = 6.dp)
@@ -6360,11 +6404,27 @@ fun CuratedThemePresetCard(
             Text(
                 text = preset.subtitle,
                 style = MaterialTheme.typography.caption,
-                color = ext.subtleText,
+                color = cardSubtleText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(end = 6.dp)
             )
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(CadenceRadius.pill),
+                color = if (selected) presetPalette.primary.copy(alpha = 0.22f) else presetPalette.surfaceHigh,
+                elevation = 0.dp,
+                modifier = Modifier.padding(end = 6.dp)
+            ) {
+                Text(
+                    text = "${preset.tonalStyle.label} • $modeLabel",
+                    style = MaterialTheme.typography.overline,
+                    color = if (selected) cardOnSurface else presetPalette.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

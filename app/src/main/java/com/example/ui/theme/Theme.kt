@@ -659,23 +659,86 @@ private fun readSystemDynamicSeeds(context: Context, effectiveDark: Boolean): Pa
     }.getOrNull()
 }
 
+data class ResolvedThemeMode(
+    val effectiveDark: Boolean,
+    val isAmoled: Boolean
+)
+
+fun isLikelyAmoledDevice(context: Context): Boolean {
+    val resConfig = context.resources.configuration
+    val wideColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        resConfig.isScreenWideColorGamut
+    } else false
+    val configHdr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        resConfig.isScreenHdr
+    } else false
+    val displayHdr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        runCatching {
+            val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            val display = dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+            @Suppress("DEPRECATION")
+            val hdrTypes = display?.hdrCapabilities?.supportedHdrTypes
+            (hdrTypes != null && hdrTypes.isNotEmpty()) ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && display?.isHdr == true)
+        }.getOrDefault(false)
+    } else false
+    return configHdr || displayHdr || wideColor
+}
+
+fun resolveThemeModeForDevice(
+    context: Context,
+    baseMode: ThemeBaseMode,
+    systemDarkOverride: Boolean? = null
+): ResolvedThemeMode {
+    val systemDark = systemDarkOverride ?: run {
+        val nightMask = context.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    return when (baseMode) {
+        ThemeBaseMode.SYSTEM -> ResolvedThemeMode(
+            effectiveDark = systemDark,
+            isAmoled = systemDark && isLikelyAmoledDevice(context)
+        )
+        ThemeBaseMode.LIGHT -> ResolvedThemeMode(effectiveDark = false, isAmoled = false)
+        ThemeBaseMode.DARK -> ResolvedThemeMode(effectiveDark = true, isAmoled = false)
+        ThemeBaseMode.AMOLED_BLACK -> ResolvedThemeMode(effectiveDark = true, isAmoled = true)
+    }
+}
+
+fun generateRandomStartupThemeConfig(
+    random: kotlin.random.Random = kotlin.random.Random.Default
+): ThemeConfig {
+    val hue = random.nextFloat() * 360f
+    val sat = 0.70f + random.nextFloat() * 0.22f
+    val lightness = 0.46f + random.nextFloat() * 0.10f
+    val primaryInt = ColorUtils.HSLToColor(floatArrayOf(hue, sat, lightness))
+    val secHue = (hue + 40f + random.nextFloat() * 90f) % 360f
+    val secSat = (sat * 0.90f).coerceIn(0.55f, 0.88f)
+    val secLight = 0.46f + random.nextFloat() * 0.10f
+    val secondaryInt = ColorUtils.HSLToColor(floatArrayOf(secHue, secSat, secLight))
+    return ThemeConfig(
+        presetId = "adaptive",
+        baseMode = ThemeBaseMode.SYSTEM,
+        primaryHex = primaryInt.toLong() and 0xFFFFFFFFL,
+        secondaryHex = secondaryInt.toLong() and 0xFFFFFFFFL,
+        tonalStyle = ThemeTonalStyle.TONAL_SPOT
+    )
+}
+
 fun resolveCadenceTonalPalette(
     context: Context,
     themeConfig: ThemeConfig,
     artworkPalette: ArtworkPaletteColors? = null,
     systemDarkOverride: Boolean? = null
 ): MaterialYouTonalPalette {
-    val systemDark = systemDarkOverride ?: run {
-        val nightMask = context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK
-        nightMask == android.content.res.Configuration.UI_MODE_NIGHT_YES
-    }
-    val effectiveDark = when (themeConfig.baseMode) {
-        ThemeBaseMode.SYSTEM -> systemDark
-        ThemeBaseMode.LIGHT -> false
-        ThemeBaseMode.DARK, ThemeBaseMode.AMOLED_BLACK -> true
-    }
-    val isAmoled = themeConfig.baseMode == ThemeBaseMode.AMOLED_BLACK
+    val resolvedMode = resolveThemeModeForDevice(
+        context = context,
+        baseMode = themeConfig.baseMode,
+        systemDarkOverride = systemDarkOverride
+    )
+    val effectiveDark = resolvedMode.effectiveDark
+    val isAmoled = resolvedMode.isAmoled
     val useArt = themeConfig.useArtworkColors && themeConfig.artworkThemeAppWide && artworkPalette != null
     val isCoverTheme = useArt || themeConfig.presetId == "cover_theme"
     val systemSeeds = if (themeConfig.useDynamicSystemColors) {
@@ -693,6 +756,8 @@ fun resolveCadenceTonalPalette(
         else -> Color(themeConfig.secondaryHex)
     }
 
+    val isCuratedPreset = themeConfig.presetId in CuratedThemePresetIds
+
     return buildMaterialYouPalette(
         seedPrimary = rawPrimary,
         seedSecondary = rawSecondary,
@@ -702,8 +767,31 @@ fun resolveCadenceTonalPalette(
         customBackgroundHex = themeConfig.customBackgroundHex,
         customSurfaceHex = themeConfig.customSurfaceHex,
         artworkIntensity = if (isCoverTheme) themeConfig.artworkThemeIntensity else ArtworkThemeIntensity.BALANCED,
-        calibrateContrast = isCoverTheme,
+        calibrateContrast = isCoverTheme || themeConfig.presetId == "adaptive" || isCuratedPreset,
         isCoverArtTheme = isCoverTheme
+    )
+}
+
+fun resolvePresetPreviewPalette(
+    context: Context,
+    preset: CuratedThemePreset,
+    systemDarkOverride: Boolean? = null
+): MaterialYouTonalPalette {
+    val resolvedMode = resolveThemeModeForDevice(
+        context = context,
+        baseMode = preset.baseMode,
+        systemDarkOverride = systemDarkOverride
+    )
+    return buildMaterialYouPalette(
+        seedPrimary = Color(preset.primaryHex),
+        seedSecondary = Color(preset.secondaryHex),
+        tonalStyle = preset.tonalStyle,
+        effectiveDark = resolvedMode.effectiveDark,
+        isAmoled = resolvedMode.isAmoled,
+        customBackgroundHex = preset.backgroundHex,
+        customSurfaceHex = preset.surfaceHex,
+        calibrateContrast = true,
+        isCoverArtTheme = false
     )
 }
 
@@ -723,12 +811,13 @@ fun CadenceTheme(
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val effectiveDark = when (themeConfig.baseMode) {
-        ThemeBaseMode.SYSTEM -> systemDark
-        ThemeBaseMode.LIGHT -> false
-        ThemeBaseMode.DARK, ThemeBaseMode.AMOLED_BLACK -> true
-    }
-    val isAmoled = themeConfig.baseMode == ThemeBaseMode.AMOLED_BLACK
+    val resolvedMode = resolveThemeModeForDevice(
+        context = context,
+        baseMode = themeConfig.baseMode,
+        systemDarkOverride = systemDark
+    )
+    val effectiveDark = resolvedMode.effectiveDark
+    val isAmoled = resolvedMode.isAmoled
     val isRuntimeThrottled by AdaptivePerformanceMonitor.isRuntimeThrottled.collectAsStateWithLifecycle()
     val isPowerSave by AdaptivePerformanceMonitor.isPowerSaveMode.collectAsStateWithLifecycle()
     val overridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()

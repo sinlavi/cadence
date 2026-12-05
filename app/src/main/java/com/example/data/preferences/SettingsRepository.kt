@@ -38,6 +38,7 @@ import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeConfig
 import com.example.ui.theme.AdaptivePerformanceMonitor
+import com.example.ui.theme.generateRandomStartupThemeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -331,6 +332,9 @@ class SettingsRepository(private val context: Context) {
         private set
 
     @Volatile
+    private var startupThemeConfig: ThemeConfig = generateRandomStartupThemeConfig()
+
+    @Volatile
     private var lastRawSettingsJson: String? = null
     @Volatile
     private var lastParsedSettingsBase: AppSettingsSnapshot = AppSettingsSnapshot()
@@ -342,6 +346,9 @@ class SettingsRepository(private val context: Context) {
     private var lastSavedPosTrackId: Long = -1L
     @Volatile
     private var lastSavedPosMs: Long = Long.MIN_VALUE
+
+    fun initialFallbackSnapshot(): AppSettingsSnapshot =
+        cachedSnapshot ?: AppSettingsSnapshot(themeConfig = startupThemeConfig)
 
     private fun sanitizeLegacyJson(raw: String): String {
         if (!raw.contains("\"STREAM\"")) return raw
@@ -373,8 +380,10 @@ class SettingsRepository(private val context: Context) {
 
     private fun snapshotFromPreferences(prefs: Preferences): AppSettingsSnapshot {
         val raw = prefs[Keys.SETTINGS_JSON]
+        val hasSavedSettings = !raw.isNullOrBlank()
         val base = decodeSettingsCached(raw)
-        val theme = decodeThemeCached(prefs[Keys.THEME_JSON]) ?: base.themeConfig
+        val theme = decodeThemeCached(prefs[Keys.THEME_JSON])
+            ?: if (hasSavedSettings) base.themeConfig else startupThemeConfig
 
         val hasNewNavKeys = NavDestinationKey.ARTISTS in base.navOrder &&
             NavDestinationKey.ALBUMS in base.navOrder &&
@@ -460,14 +469,37 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun warmUp(): AppSettingsSnapshot {
+        ensureStartupThemePersisted()
         return settingsFlow.first().also { cachedSnapshot = it }
+    }
+
+    private suspend fun ensureStartupThemePersisted() {
+        context.dataStore.edit { prefs ->
+            if (!prefs.contains(Keys.THEME_JSON) && !prefs.contains(Keys.SETTINGS_JSON)) {
+                val initialTheme = startupThemeConfig
+                val encodedTheme = json.encodeToString(initialTheme)
+                prefs[Keys.THEME_JSON] = encodedTheme
+                lastRawThemeJson = encodedTheme
+                lastParsedTheme = initialTheme
+            }
+        }
     }
 
     suspend fun updateSettings(transform: (AppSettingsSnapshot) -> AppSettingsSnapshot) {
         context.dataStore.edit { prefs ->
-            val current = decodeSettingsCached(prefs[Keys.SETTINGS_JSON])
-            val updated = transform(current)
             val hasSettingsJson = prefs.contains(Keys.SETTINGS_JSON)
+            val hasThemeJson = prefs.contains(Keys.THEME_JSON)
+            val decodedBase = decodeSettingsCached(prefs[Keys.SETTINGS_JSON])
+            val current = when {
+                hasSettingsJson -> decodedBase.copy(
+                    themeConfig = decodeThemeCached(prefs[Keys.THEME_JSON]) ?: decodedBase.themeConfig
+                )
+                hasThemeJson -> decodedBase.copy(
+                    themeConfig = decodeThemeCached(prefs[Keys.THEME_JSON]) ?: startupThemeConfig
+                )
+                else -> decodedBase.copy(themeConfig = startupThemeConfig)
+            }
+            val updated = transform(current)
             if (updated == current && hasSettingsJson) return@edit
             val encodedSettings = json.encodeToString(updated)
             prefs[Keys.SETTINGS_JSON] = encodedSettings
@@ -574,7 +606,15 @@ class SettingsRepository(private val context: Context) {
         lastParsedTheme = null
         lastSavedPosTrackId = -1L
         lastSavedPosMs = Long.MIN_VALUE
-        context.dataStore.edit { it.clear() }
+        val freshTheme = generateRandomStartupThemeConfig()
+        startupThemeConfig = freshTheme
+        context.dataStore.edit { prefs ->
+            prefs.clear()
+            val encodedTheme = json.encodeToString(freshTheme)
+            prefs[Keys.THEME_JSON] = encodedTheme
+            lastRawThemeJson = encodedTheme
+            lastParsedTheme = freshTheme
+        }
         context.playbackStateDataStore.edit { it.clear() }
         AdaptivePerformanceMonitor.syncDeveloperOverrides(
             unlockAll = false,

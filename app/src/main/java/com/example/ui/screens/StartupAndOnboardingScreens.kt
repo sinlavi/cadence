@@ -1013,7 +1013,8 @@ fun FirstTimeSetupScreen(
                                                 secondaryHex = preset.secondaryHex,
                                                 tonalStyle = preset.tonalStyle,
                                                 customBackgroundHex = preset.backgroundHex,
-                                                customSurfaceHex = preset.surfaceHex
+                                                customSurfaceHex = preset.surfaceHex,
+                                                useDynamicSystemColors = false
                                             )
                                         }
                                     },

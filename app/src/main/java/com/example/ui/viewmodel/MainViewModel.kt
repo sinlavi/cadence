@@ -314,7 +314,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            initialCachedSettings ?: AppSettingsSnapshot()
+            initialCachedSettings ?: container.settingsRepository.initialFallbackSnapshot()
         )
 
     val settingsLoaded: StateFlow<Boolean> = container.settingsRepository.settingsFlow

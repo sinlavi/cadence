@@ -53,6 +53,7 @@ import com.example.ui.theme.calibrateAccentColor
 import com.example.ui.theme.contrastOnColor
 import com.example.ui.theme.extractArtworkPalette
 import com.example.ui.theme.resolveCadenceTonalPalette
+import com.example.ui.theme.resolveThemeModeForDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -751,13 +752,15 @@ class LyricsOverlayService : Service() {
         val alpha = (settings.lyricsOverlayOpacity.coerceIn(0.45f, 1.0f) * 255).roundToInt()
         val nightMask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val systemDark = nightMask == Configuration.UI_MODE_NIGHT_YES
-        val effectiveDark = when (cfg.baseMode) {
-            ThemeBaseMode.SYSTEM -> systemDark
-            ThemeBaseMode.LIGHT -> false
-            ThemeBaseMode.DARK, ThemeBaseMode.AMOLED_BLACK -> true
-        }
+        val resolvedMode = resolveThemeModeForDevice(
+            context = this,
+            baseMode = cfg.baseMode,
+            systemDarkOverride = systemDark
+        )
+        val effectiveDark = resolvedMode.effectiveDark
+        val isAmoled = resolvedMode.isAmoled
         val artPalKey = activeArtPalette?.let { "${it.vibrant.value}:${it.muted.value}" }.orEmpty()
-        val themeKey = "${alpha}:${cfg.presetId}:${cfg.baseMode}:${cfg.tonalStyle}:${cfg.primaryHex}:${cfg.secondaryHex}:${cfg.customBackgroundHex}:${cfg.customSurfaceHex}:${cfg.useArtworkColors}:${cfg.artworkThemeAppWide}:${cfg.artworkThemeIntensity}:${cfg.useDynamicSystemColors}:$effectiveDark:$artPalKey"
+        val themeKey = "${alpha}:${cfg.presetId}:${cfg.baseMode}:${cfg.tonalStyle}:${cfg.primaryHex}:${cfg.secondaryHex}:${cfg.customBackgroundHex}:${cfg.customSurfaceHex}:${cfg.useArtworkColors}:${cfg.artworkThemeAppWide}:${cfg.artworkThemeIntensity}:${cfg.useDynamicSystemColors}:$effectiveDark:$isAmoled:$artPalKey"
         var themeChanged = false
         if (lastAppliedThemeKey != themeKey) {
             lastAppliedThemeKey = themeKey

@@ -1287,7 +1287,8 @@ fun ThemeGeneratorScreen(
                                         secondaryHex = preset.secondaryHex,
                                         tonalStyle = preset.tonalStyle,
                                         customBackgroundHex = preset.backgroundHex,
-                                        customSurfaceHex = preset.surfaceHex
+                                        customSurfaceHex = preset.surfaceHex,
+                                        useDynamicSystemColors = false
                                     )
                                 }
                             },
@@ -2744,7 +2745,7 @@ fun SettingsScreen(
                                             ThemeBaseMode.AMOLED_BLACK -> "AMOLED Black"
                                         },
                                         options = listOf(
-                                            SettingsOptionItem(ThemeBaseMode.SYSTEM, "System", "Matches Android dark mode"),
+                                            SettingsOptionItem(ThemeBaseMode.SYSTEM, "System", "Matches device Light, Dark, or AMOLED"),
                                             SettingsOptionItem(ThemeBaseMode.LIGHT, "Light", "Clean bright Material surfaces"),
                                             SettingsOptionItem(ThemeBaseMode.DARK, "Dark", "Deep slate dark palette"),
                                             SettingsOptionItem(ThemeBaseMode.AMOLED_BLACK, "AMOLED Black", "Pure #000000 OLED savings")

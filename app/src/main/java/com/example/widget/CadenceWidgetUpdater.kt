@@ -40,6 +40,7 @@ import com.example.ui.theme.ArtworkPaletteColors
 import com.example.ui.theme.contrastOnColor
 import com.example.ui.theme.extractArtworkPalette
 import com.example.ui.theme.resolveCadenceTonalPalette
+import com.example.ui.theme.resolveThemeModeForDevice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -202,11 +203,11 @@ object CadenceWidgetUpdater {
     ): WidgetThemePalette {
         val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val systemDark = nightMask == Configuration.UI_MODE_NIGHT_YES
-        val effectiveDark = when (config.baseMode) {
-            ThemeBaseMode.SYSTEM -> systemDark
-            ThemeBaseMode.LIGHT -> false
-            ThemeBaseMode.DARK, ThemeBaseMode.AMOLED_BLACK -> true
-        }
+        val effectiveDark = resolveThemeModeForDevice(
+            context = context,
+            baseMode = config.baseMode,
+            systemDarkOverride = systemDark
+        ).effectiveDark
         val tonal = resolveCadenceTonalPalette(
             context = context,
             themeConfig = config,
@@ -233,7 +234,7 @@ object CadenceWidgetUpdater {
     private fun resolvePalette(context: Context): WidgetThemePalette {
         widgetThemePalette?.let { return it }
         val app = context.applicationContext as? CadenceApplication
-        val cachedConfig = app?.container?.settingsRepository?.cachedSnapshot?.themeConfig ?: ThemeConfig()
+        val cachedConfig = app?.container?.settingsRepository?.initialFallbackSnapshot()?.themeConfig ?: ThemeConfig()
         return computeThemePalette(context, cachedConfig, cachedArtPalette).also { widgetThemePalette = it }
     }
 

@@ -20,20 +20,20 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "slate_night",
         name = "Slate Night",
-        subtitle = "Deep slate canvas & crisp sky-blue",
+        subtitle = "Material You slate & sky-blue tones",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFF4EA4F6,
         secondaryHex = 0xFF38B2AC,
-        tonalStyle = ThemeTonalStyle.CLASSIC_SLATE
+        tonalStyle = ThemeTonalStyle.TONAL_SPOT
     ),
     CuratedThemePreset(
         id = "slate_day",
         name = "Slate Day",
-        subtitle = "Crisp white panels & light gutters",
+        subtitle = "Material You daylight mist & teal tones",
         baseMode = ThemeBaseMode.LIGHT,
         primaryHex = 0xFF3390EC,
         secondaryHex = 0xFF00A884,
-        tonalStyle = ThemeTonalStyle.CLASSIC_SLATE
+        tonalStyle = ThemeTonalStyle.TONAL_SPOT
     ),
     CuratedThemePreset(
         id = "material_you_lavender",
@@ -74,7 +74,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "material_indigo",
         name = "Studio Sapphire",
-        subtitle = "Obsidian & luminous sapphire accent",
+        subtitle = "Material You obsidian & sapphire tones",
         baseMode = ThemeBaseMode.SYSTEM,
         primaryHex = 0xFF4F7CFF,
         secondaryHex = 0xFF14B8A6,
@@ -83,7 +83,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "amber_vinyl",
         name = "Amber Vinyl",
-        subtitle = "Warm analog mastering dark",
+        subtitle = "Expressive warm amber & cyan tones",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFFF59E0B,
         secondaryHex = 0xFF38BDF8,
@@ -92,7 +92,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "amoled_neon",
         name = "AMOLED Cyan",
-        subtitle = "True #000000 OLED contrast",
+        subtitle = "Vibrant #000000 OLED Material You",
         baseMode = ThemeBaseMode.AMOLED_BLACK,
         primaryHex = 0xFF00E5FF,
         secondaryHex = 0xFFFF4081,
@@ -101,7 +101,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "monochrome_ink",
         name = "Monochrome Editorial",
-        subtitle = "Zero-distraction grayscale & sharp ink",
+        subtitle = "Material You monochrome & crisp ink",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFFE2E8F0,
         secondaryHex = 0xFF94A3B8,
@@ -110,7 +110,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "studio_indigo",
         name = "Nocturne Violet",
-        subtitle = "Deep slate & rose coral",
+        subtitle = "Expressive violet & rose coral tones",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFF818CF8,
         secondaryHex = 0xFFF43F5E,
@@ -119,7 +119,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "jade_hi_fi",
         name = "Jade Hi-Fi",
-        subtitle = "Balanced emerald & champagne",
+        subtitle = "Material You emerald & champagne tones",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFF10B981,
         secondaryHex = 0xFFFBBF24,
@@ -128,7 +128,7 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "paper_light",
         name = "Porcelain Editorial",
-        subtitle = "Crisp daylight studio look",
+        subtitle = "Material You daylight amber & sky tones",
         baseMode = ThemeBaseMode.LIGHT,
         primaryHex = 0xFFD97706,
         secondaryHex = 0xFF0284C7,
@@ -137,13 +137,15 @@ val CuratedThemePresets = listOf(
     CuratedThemePreset(
         id = "crimson_tape",
         name = "Crimson Tape",
-        subtitle = "Analog red & warm gold",
+        subtitle = "Vibrant analog red & warm gold tones",
         baseMode = ThemeBaseMode.DARK,
         primaryHex = 0xFFEF4444,
         secondaryHex = 0xFFF59E0B,
         tonalStyle = ThemeTonalStyle.VIBRANT
     )
 )
+
+val CuratedThemePresetIds: Set<String> = CuratedThemePresets.mapTo(HashSet()) { it.id }
 
 val ThemeSwatchColors = listOf(
     Color(0xFF4EA4F6), // Slate Sky Blue
