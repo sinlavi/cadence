@@ -2419,33 +2419,6 @@ fun PersistentMiniPlayer(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        if (isWhiteNoiseLoop) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = ext.primaryContainer,
-                                                modifier = Modifier.testTag("mini_player_loop_badge")
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = AppIcons.RepeatOne,
-                                                        contentDescription = "Loop mode",
-                                                        tint = ext.onPrimaryContainer,
-                                                        modifier = Modifier.size(11.dp)
-                                                    )
-                                                    Spacer(Modifier.width(3.dp))
-                                                    Text(
-                                                        text = "Loop",
-                                                        style = MaterialTheme.typography.overline,
-                                                        color = ext.onPrimaryContainer,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-                                        }
                                         if (sleepTimerState != null && sleepTimerState.mode != SleepTimerMode.OFF) {
                                             Spacer(Modifier.width(6.dp))
                                             Surface(

@@ -247,7 +247,6 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
-    val allBookmarks by remember { viewModel.observeAllBookmarks() }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -986,25 +985,6 @@ fun HomeScreen(
                                 },
                                 hPad = hPad
                             )
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
-                            HomeQuickTile(
-                                title = "Bookmarks",
-                                subtitle = "${allBookmarks.size} saved marks",
-                                icon = AppIcons.Bookmark,
-                                enabled = true,
-                                onClick = onOpenBookmarks,
-                                hPad = hPad
-                            )
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
-                            HomeQuickTile(
-                                title = "Audio Tools & White Noise",
-                                subtitle = "Trimmer, Merger, White Noise, AI & EQ",
-                                icon = AppIcons.Build,
-                                enabled = true,
-                                onClick = onOpenToolsHub,
-                                onLongClick = onOpenWhiteNoise,
-                                hPad = hPad
-                            )
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)
                         }
                         Spacer(Modifier.height(CadenceSpacing.sm))
@@ -1084,28 +1064,6 @@ fun HomeScreen(
                                             viewModel.showMessage("No most played tracks yet.")
                                         }
                                     },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                HomeDashboardCard(
-                                    title = "Bookmarks",
-                                    subtitle = "${allBookmarks.size} saved marks",
-                                    icon = AppIcons.Bookmark,
-                                    enabled = true,
-                                    onClick = onOpenBookmarks,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                HomeDashboardCard(
-                                    title = "Audio Tools",
-                                    subtitle = "White Noise, Trim & AI",
-                                    icon = AppIcons.Build,
-                                    enabled = true,
-                                    onClick = onOpenToolsHub,
-                                    onLongClick = onOpenWhiteNoise,
                                     modifier = Modifier.weight(1f)
                                 )
                             }

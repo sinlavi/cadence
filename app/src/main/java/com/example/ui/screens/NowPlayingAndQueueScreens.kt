@@ -1520,23 +1520,21 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
 
-                // Isolated high-frequency progress slider (hidden during white noise loop)
-                if (!isWhiteNoiseLoop) {
-                    NowPlayingSeekSection(
-                        viewModel = viewModel,
-                        accent = accentColor,
-                        isWhiteNoiseLoop = false,
-                        isPlaying = playback.isPlaying,
-                        hasBookmarks = trackBookmarks.isNotEmpty(),
-                        bookmarks = trackBookmarks,
-                        onOpenBookmarks = { showBookmarksDialog = true },
-                        onQuickAddBookmark = { posMs ->
-                            viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
-                        }
-                    )
+                // Isolated high-frequency progress slider
+                NowPlayingSeekSection(
+                    viewModel = viewModel,
+                    accent = accentColor,
+                    isWhiteNoiseLoop = isWhiteNoiseLoop,
+                    isPlaying = playback.isPlaying,
+                    hasBookmarks = trackBookmarks.isNotEmpty(),
+                    bookmarks = trackBookmarks,
+                    onOpenBookmarks = { showBookmarksDialog = true },
+                    onQuickAddBookmark = { posMs ->
+                        viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
+                    }
+                )
 
-                    Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
-                }
+                Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
 
                 // Transport buttons
                 Row(
@@ -2260,9 +2258,6 @@ internal fun NowPlayingSeekSection(
     onQuickAddBookmark: ((Long) -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
-    if (isWhiteNoiseLoop) {
-        return
-    }
 
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
