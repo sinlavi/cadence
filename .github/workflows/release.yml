@@ -7,9 +7,19 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing semantic-version tag to build (for example v1.2.0)
-        required: true
+        description: Semantic-version tag to release or re-send (leave empty to use the latest release)
+        required: false
         type: string
+      force_rebuild:
+        description: Rebuild and re-publish even if the release already has all APKs
+        required: false
+        type: boolean
+        default: false
+      resend_telegram:
+        description: Send to Telegram again even if it was already sent
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,28 +29,81 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build signed APK and publish release
+  plan:
+    name: Decide what to do
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      build: ${{ steps.plan.outputs.build }}
     steps:
-      - name: Validate release tag
-        id: release
+      - name: Resolve release tag and check for an existing release
+        id: plan
         env:
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+
+          tag="${INPUT_TAG:-}"
+          if [[ -z "$tag" && "$EVENT_NAME" == "push" ]]; then
+            tag="$REF_NAME"
+          fi
+          if [[ -z "$tag" ]]; then
+            if ! tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName'); then
+              echo "::error::No release exists yet. Enter a release_tag to build one."
+              exit 1
+            fi
+            echo "No tag given; using the latest release: $tag"
+          fi
+
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Release tag must use semantic version format, such as v1.2.0."
             exit 1
           fi
-          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
+          # A tag push always builds. A manual run skips the build when the
+          # release already carries every APK and checksum (nothing changed).
+          build=true
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$FORCE_REBUILD" != "true" ]]; then
+            if existing=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null); then
+              missing=()
+              for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+                for name in "Cadence-$abi.apk" "Cadence-$abi.apk.sha256"; do
+                  grep -qxF "$name" <<<"$existing" || missing+=("$name")
+                done
+              done
+              if (( ${#missing[@]} == 0 )); then
+                build=false
+                echo "Release $tag already has every APK and checksum; skipping the build."
+              else
+                echo "Release $tag is missing: ${missing[*]}; rebuilding."
+              fi
+            else
+              echo "No release for $tag yet; building."
+            fi
+          fi
+
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Build signed APK and publish release
+    needs: plan
+    if: ${{ needs.plan.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Check out release tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.release.outputs.tag }}
+          ref: ${{ needs.plan.outputs.tag }}
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
@@ -78,7 +141,7 @@ jobs:
 
       - name: Build signed release APK
         env:
-          VERSION_NAME: ${{ steps.release.outputs.version }}
+          VERSION_NAME: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p release-assets
@@ -144,8 +207,8 @@ jobs:
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.release.outputs.tag }}
-          name: Cadence ${{ steps.release.outputs.version }}
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: Cadence ${{ needs.plan.outputs.version }}
           generate_release_notes: true
           files: |
             release-assets/Cadence-*.apk
@@ -153,14 +216,24 @@ jobs:
           fail_on_unmatched_files: true
           make_latest: true
 
-      - name: Send release to Telegram
+  notify:
+    name: Send unsent releases to Telegram
+    needs: [plan, release]
+    # Runs after a fresh build, or when the build was skipped because the release already exists.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send every release that has not been sent yet (oldest first)
         env:
+          GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          RELEASE_VERSION: ${{ steps.release.outputs.version }}
-          VERSION_CODE: ${{ github.run_number }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          # A release built in this run, or one the person asked to resend, is sent even if it is marked as sent.
+          FORCE_TAG: ${{ (needs.release.result == 'success' || inputs.resend_telegram) && needs.plan.outputs.tag || '' }}
+          # Only known for a release built in this run.
+          VERSION_CODE: ${{ needs.release.result == 'success' && github.run_number || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -170,40 +243,83 @@ jobs:
             exit 0
           fi
 
-          export COMMIT="$(git rev-parse --short HEAD)"
-          export NOTES_FILE="$RUNNER_TEMP/release-notes.md"
-          export MESSAGE_FILE="$RUNNER_TEMP/telegram-message.html"
+          PYTHON=python3
+          if [[ -n "$TELEGRAM_API_ID" && -n "$TELEGRAM_API_HASH" ]]; then
+            python3 -m venv "$RUNNER_TEMP/tg-venv"
+            "$RUNNER_TEMP/tg-venv/bin/pip" install --quiet "telethon>=1.36,<2" cryptg \
+              || "$RUNNER_TEMP/tg-venv/bin/pip" install --quiet "telethon>=1.36,<2"
+            PYTHON="$RUNNER_TEMP/tg-venv/bin/python"
+          else
+            echo "::warning::TELEGRAM_API_ID or TELEGRAM_API_HASH is not configured; only messages (with download links) will be sent, not the APK files."
+          fi
 
-          # Changelog = the notes GitHub just generated for this release.
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > "$NOTES_FILE"
-
-          # Build the Telegram message (HTML parse mode, max 4096 chars).
-          python3 - <<'PY'
+          cat > "$RUNNER_TEMP/send_telegram.py" <<'PY'
+          """Send every GitHub release that was not sent to Telegram yet, oldest first."""
+          import asyncio
+          import hashlib
           import html
+          import json
           import os
           import re
+          import subprocess
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from datetime import datetime, timezone
           from pathlib import Path
 
-          tag = os.environ["RELEASE_TAG"]
-          version = os.environ["RELEASE_VERSION"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          server = os.environ["GITHUB_SERVER_URL"]
-          release_url = f"{server}/{repo}/releases/tag/{tag}"
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          SERVER = os.environ["GITHUB_SERVER_URL"]
+          RUN_ID = os.environ["GITHUB_RUN_ID"]
+          TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
+          CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
+          API_ID = os.environ.get("TELEGRAM_API_ID", "").strip()
+          API_HASH = os.environ.get("TELEGRAM_API_HASH", "").strip()
+          FORCE_TAG = os.environ.get("FORCE_TAG", "").strip()  # sent even if already marked as sent
+          VERSION_CODE = os.environ.get("VERSION_CODE", "").strip()  # only known for a release built in this run
+          API_BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
+          MARKER = "telegram-sent.txt"
+          WORK = Path(os.environ["RUNNER_TEMP"]) / "telegram-releases"
+          ORDER = ["arm64-v8a", "universal", "armeabi-v7a", "x86_64", "x86"]
+          UPLOAD = bool(API_ID and API_HASH)
+
+          if UPLOAD and not API_ID.isdigit():
+              sys.exit("::error::TELEGRAM_API_ID must be the numeric api_id from my.telegram.org.")
+
+
+          # ---------------------------------------------------------------- helpers
+          def gh(*args):
+              result = subprocess.run(["gh", *args], capture_output=True, text=True)
+              if result.returncode != 0:
+                  raise RuntimeError(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
+              return result.stdout
 
 
           def esc(text):
               return html.escape(text, quote=False)
 
 
+          def label(apk_name):
+              base = apk_name[: -len(".apk")]
+              return base[len("Cadence-"):] if base.startswith("Cadence-") else base
+
+
+          def sort_key(apk_name):
+              name = label(apk_name)
+              return (ORDER.index(name) if name in ORDER else len(ORDER), apk_name)
+
+
           def link(match):
               url = match.group(0)
               if pr := re.search(r"/pull/(\d+)$", url):
-                  label = f"#{pr.group(1)}"
+                  text = f"#{pr.group(1)}"
               elif cmp := re.search(r"/compare/(.+)$", url):
-                  label = cmp.group(1)
+                  text = cmp.group(1)
               else:
-                  label = url
-              return f'<a href="{url}">{label}</a>'
+                  text = url
+              return f'<a href="{url}">{text}</a>'
 
 
           def convert(line):
@@ -220,100 +336,246 @@ jobs:
               return re.sub(r"https?://[^\s<>]+", link, line)
 
 
-          lines = []
-          for raw in Path(os.environ["NOTES_FILE"]).read_text(encoding="utf-8").splitlines():
-              converted = convert(raw)
-              if converted or (lines and lines[-1]):
-                  lines.append(converted)
-          while lines and not lines[-1]:
-              lines.pop()
+          def build_message(tag, body, apks, sums, commit):
+              version = tag[1:] if re.match(r"^v\d", tag) else tag
+              release_url = f"{SERVER}/{REPO}/releases/tag/{urllib.parse.quote(tag)}"
+              download_base = f"{SERVER}/{REPO}/releases/download/{urllib.parse.quote(tag)}"
 
-          header = "\n".join(
-              [
-                  f"📦 <b>Cadence {esc(version)}</b>",
-                  "",
-                  f"Tag: <code>{esc(tag)}</code>",
-                  f"Commit: <code>{esc(os.environ['COMMIT'])}</code>",
-                  f"Version code: <code>{esc(os.environ['VERSION_CODE'])}</code>",
-                  f'<a href="{release_url}">Open GitHub release</a>',
-                  "",
-                  "Most modern phones: <b>arm64-v8a</b>. Not sure? Use <b>universal</b>.",
-              ]
-          )
+              lines = []
+              for raw in (body or "").splitlines():
+                  converted = convert(raw)
+                  if converted or (lines and lines[-1]):
+                      lines.append(converted)
+              while lines and not lines[-1]:
+                  lines.pop()
 
-          checksums = []
-          for sha_file in sorted(Path("release-assets").glob("Cadence-*.apk.sha256")):
-              digest, name = sha_file.read_text().split(maxsplit=1)
-              checksums.append(f"{esc(name.strip())}\n{digest}")
-          checksum_block = "<b>SHA-256</b>\n<pre>" + "\n\n".join(checksums) + "</pre>"
+              header = [f"📦 <b>Cadence {esc(version)}</b>", "", f"Tag: <code>{esc(tag)}</code>", f"Commit: <code>{esc(commit)}</code>"]
+              if tag == FORCE_TAG and VERSION_CODE:
+                  header.append(f"Version code: <code>{esc(VERSION_CODE)}</code>")
+              header.append(f'<a href="{release_url}">Open GitHub release</a>')
 
-          # Fit the changelog into whatever room is left (Telegram limit: 4096 chars).
-          budget = 4096 - len(header) - len(checksum_block) - 150
-          kept, used, truncated = [], 0, False
-          for line in lines:
-              if used + len(line) + 1 > budget:
-                  truncated = True
-                  break
-              kept.append(line)
-              used += len(line) + 1
-          if truncated:
-              kept.append(f'… <a href="{release_url}">full changelog on GitHub</a>')
-          changelog = "\n".join(kept) or "No changelog available."
+              labels = [label(name) for name in apks]
+              if "arm64-v8a" in labels:
+                  hint = "Most modern phones: <b>arm64-v8a</b>."
+                  if "universal" in labels:
+                      hint += " Not sure? Use <b>universal</b>."
+                  header += ["", hint]
+              if apks:
+                  links = " · ".join(
+                      f'<a href="{download_base}/{urllib.parse.quote(name)}">{esc(label(name))}</a>' for name in apks
+                  )
+                  header += ["", "<b>Download</b>", links]
+              header = "\n".join(header)
 
-          message = f"{header}\n\n{changelog}\n\n{checksum_block}"
-          Path(os.environ["MESSAGE_FILE"]).write_text(message, encoding="utf-8")
+              checksum_block = ""
+              if sums:
+                  checksum_block = "<b>SHA-256</b>\n\n" + "\n\n".join(f"{esc(name)}\n{digest}" for name, digest in sums)
+
+              # Fit the changelog into whatever room is left (Telegram limit: 4096 chars).
+              budget = 4096 - len(header) - len(checksum_block) - 150
+              kept, used, truncated = [], 0, False
+              for line in lines:
+                  if used + len(line) + 1 > budget:
+                      truncated = True
+                      break
+                  kept.append(line)
+                  used += len(line) + 1
+              if truncated:
+                  kept.append(f'… <a href="{release_url}">full changelog on GitHub</a>')
+              changelog = "\n".join(kept) or "No changelog available."
+
+              return "\n\n".join(part for part in (header, changelog, checksum_block) if part)
+
+
+          def send_message(text):
+              url = f"{API_BASE}/bot{TOKEN}/sendMessage"
+              data = urllib.parse.urlencode(
+                  {"chat_id": CHAT, "text": text, "parse_mode": "HTML", "disable_web_page_preview": "true"}
+              ).encode()
+              for attempt in range(1, 5):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=60) as response:
+                          return json.load(response)
+                  except urllib.error.HTTPError as error:
+                      body = error.read().decode("utf-8", "replace")
+                      retry_after = 0
+                      try:
+                          retry_after = int(json.loads(body).get("parameters", {}).get("retry_after", 0))
+                      except (ValueError, AttributeError):
+                          pass
+                      if attempt < 4 and (error.code == 429 or error.code >= 500):
+                          wait = retry_after + 1 if retry_after else 5 * attempt
+                          print(f"::warning::sendMessage returned HTTP {error.code}; retrying in {wait}s", flush=True)
+                          time.sleep(wait)
+                          continue
+                      raise RuntimeError(f"sendMessage failed: HTTP {error.code} {body}") from None
+                  except urllib.error.URLError as error:
+                      if attempt == 4:
+                          raise RuntimeError(f"sendMessage failed: {error.reason}") from None
+                      time.sleep(5 * attempt)
+
+
+          # ---------------------------------------------------------------- MTProto upload (Telethon)
+          class Uploader:
+              async def start(self):
+                  from telethon import TelegramClient, functions, types, utils
+                  from telethon.sessions import StringSession
+
+                  self.functions, self.types, self.utils = functions, types, utils
+                  self.client = TelegramClient(StringSession(), int(API_ID), API_HASH)
+                  await self.client.start(bot_token=TOKEN)
+                  self.peer = await self.resolve_chat()
+                  self.last_pct = -1
+
+              async def resolve_chat(self):
+                  """Bots may look up a channel they belong to with access_hash=0."""
+                  if re.fullmatch(r"-?\d+", CHAT):
+                      if CHAT.startswith("-100"):
+                          result = await self.client(
+                              self.functions.channels.GetChannelsRequest([self.types.InputChannel(int(CHAT[4:]), 0)])
+                          )
+                          if not result.chats:
+                              raise RuntimeError(
+                                  "Bot cannot see this channel. Add the bot as an admin and check TELEGRAM_CHAT_ID."
+                              )
+                          return self.utils.get_input_peer(result.chats[0])
+                      return await self.client.get_input_entity(int(CHAT))
+                  return await self.client.get_input_entity(CHAT)  # @channelusername
+
+              def progress(self, sent, total):
+                  pct = int(sent * 100 / total) // 25 * 25
+                  if pct != self.last_pct:
+                      self.last_pct = pct
+                      print(f"  uploading... {pct}%", flush=True)
+
+              async def send(self, files, caption):
+                  for start in range(0, len(files), 10):  # an album holds at most 10 files
+                      chunk = [str(path) for path in files[start : start + 10]]
+                      file_arg = chunk if len(chunk) > 1 else chunk[0]
+                      caption_arg = [""] * (len(chunk) - 1) + [caption] if len(chunk) > 1 else caption
+                      for attempt in range(1, 4):
+                          try:
+                              began = time.time()
+                              await self.client.send_file(
+                                  self.peer,
+                                  file_arg,
+                                  caption=caption_arg,
+                                  force_document=True,
+                                  parse_mode=None,
+                                  progress_callback=self.progress,
+                              )
+                              print(f"  uploaded {len(chunk)} file(s) in {time.time() - began:.0f}s", flush=True)
+                              break
+                          except Exception as error:
+                              print(f"::warning::Upload attempt {attempt} failed: {error!r}", flush=True)
+                              if attempt == 3:
+                                  raise
+                              await asyncio.sleep(10 * attempt)
+
+              async def close(self):
+                  await self.client.disconnect()
+
+
+          # ---------------------------------------------------------------- one release
+          def sha256_of(path):
+              hasher = hashlib.sha256()
+              with path.open("rb") as handle:
+                  for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                      hasher.update(chunk)
+              return hasher.hexdigest()
+
+
+          def mark_sent(tag):
+              marker = WORK / MARKER
+              stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              marker.write_text(f"Sent to Telegram by {SERVER}/{REPO}/actions/runs/{RUN_ID} at {stamp}\n")
+              gh("release", "upload", tag, str(marker), "--repo", REPO, "--clobber")
+
+
+          async def send_release(tag, info, uploader):
+              names = [asset["name"] for asset in info["assets"]]
+              apks = sorted((n for n in names if n.endswith(".apk")), key=sort_key)
+
+              dest = WORK / re.sub(r"[^A-Za-z0-9._-]", "_", tag)
+              dest.mkdir(parents=True, exist_ok=True)
+
+              sums = []
+              if apks:
+                  patterns = []
+                  for name in apks:
+                      patterns += ["--pattern", name]
+                      if f"{name}.sha256" in names:
+                          patterns += ["--pattern", f"{name}.sha256"]
+                  gh("release", "download", tag, "--repo", REPO, "--dir", str(dest), "--clobber", *patterns)
+                  for name in apks:
+                      digest = sha256_of(dest / name)
+                      sha_file = dest / f"{name}.sha256"
+                      if sha_file.is_file() and sha_file.read_text().split()[0].lower() != digest:
+                          raise RuntimeError(f"Checksum mismatch for {tag}/{name}")
+                      sums.append((name, digest))
+              else:
+                  print(f"::warning::{tag} has no APK assets; sending the message only.")
+
+              try:
+                  commit = gh("api", f"repos/{REPO}/commits/{tag}", "--jq", ".sha[0:7]").strip()
+              except RuntimeError:
+                  commit = ""
+              if not re.fullmatch(r"[0-9a-f]{7}", commit):
+                  commit = "unknown"
+
+              send_message(build_message(tag, info.get("body"), apks, sums, commit))
+              print("  message sent", flush=True)
+
+              version = tag[1:] if re.match(r"^v\d", tag) else tag
+              if apks and uploader:
+                  await uploader.send([dest / name for name in apks], f"Cadence {version}")
+              elif apks:
+                  print("::warning::TELEGRAM_API_ID/TELEGRAM_API_HASH not set; APK files were not uploaded (links are in the message).")
+
+              mark_sent(tag)
+              print("  marked as sent", flush=True)
+
+
+          # ---------------------------------------------------------------- main
+          async def main():
+              WORK.mkdir(parents=True, exist_ok=True)
+              releases = json.loads(
+                  gh("release", "list", "--repo", REPO, "--exclude-drafts", "--limit", "1000", "--json", "tagName,publishedAt,createdAt")
+              )
+              releases.sort(key=lambda release: release.get("publishedAt") or release.get("createdAt") or "")
+
+              queue = []
+              for release in releases:
+                  tag = release["tagName"]
+                  info = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "assets,body"))
+                  already_sent = any(asset["name"] == MARKER for asset in info["assets"])
+                  if tag == FORCE_TAG or not already_sent:
+                      queue.append((tag, info))
+
+              if not queue:
+                  print("Every release was already sent to Telegram; nothing to do.")
+                  return
+              print(f"{len(queue)} release(s) to send, oldest first: {', '.join(tag for tag, _ in queue)}", flush=True)
+
+              uploader = None
+              if UPLOAD:
+                  uploader = Uploader()
+                  await uploader.start()
+              try:
+                  for index, (tag, info) in enumerate(queue, start=1):
+                      print(f"[{index}/{len(queue)}] {tag}", flush=True)
+                      await send_release(tag, info, uploader)
+                      if index < len(queue):
+                          await asyncio.sleep(3)  # be gentle with Telegram's rate limits
+              finally:
+                  if uploader:
+                      await uploader.close()
+
+
+          try:
+              asyncio.run(main())
+          except Exception as error:
+              sys.exit(f"::error::{error}")
           PY
 
-          api="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
-
-          # 1) Details + changelog + checksums
-          curl -sS --fail-with-body --retry 3 -X POST "$api/sendMessage" \
-            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-            --data-urlencode "parse_mode=HTML" \
-            --data-urlencode "disable_web_page_preview=true" \
-            --data-urlencode "text@${MESSAGE_FILE}"
-          echo
-
-          # 2) APK files (Telegram bots can upload at most 50 MB per file)
-          limit=$((50 * 1000 * 1000))
-          files=()
-          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
-            apk="release-assets/Cadence-$abi.apk"
-            size=$(stat -c %s "$apk")
-            if (( size > limit )); then
-              echo "::warning::$apk is $size bytes, over Telegram's 50 MB bot upload limit; skipping upload."
-            else
-              files+=("$apk")
-            fi
-          done
-
-          caption="Cadence ${RELEASE_VERSION}"
-
-          if (( ${#files[@]} == 0 )); then
-            echo "::warning::No APK is small enough to upload to Telegram."
-          elif (( ${#files[@]} == 1 )); then
-            curl -sS --fail-with-body --retry 3 --max-time 900 -X POST "$api/sendDocument" \
-              --form-string "chat_id=${TELEGRAM_CHAT_ID}" \
-              --form-string "caption=${caption}" \
-              -F "document=@${files[0]}"
-            echo
-          else
-            media='[]'
-            form_args=()
-            last=$(( ${#files[@]} - 1 ))
-            for i in "${!files[@]}"; do
-              form_args+=(-F "file$i=@${files[$i]}")
-              if (( i == last )); then
-                media=$(jq -c --arg m "attach://file$i" --arg c "$caption" \
-                  '. + [{type: "document", media: $m, caption: $c}]' <<<"$media")
-              else
-                media=$(jq -c --arg m "attach://file$i" \
-                  '. + [{type: "document", media: $m}]' <<<"$media")
-              fi
-            done
-            curl -sS --fail-with-body --retry 3 --max-time 900 -X POST "$api/sendMediaGroup" \
-              --form-string "chat_id=${TELEGRAM_CHAT_ID}" \
-              --form-string "media=${media}" \
-              "${form_args[@]}"
-            echo
-          fi
+          "$PYTHON" "$RUNNER_TEMP/send_telegram.py"
