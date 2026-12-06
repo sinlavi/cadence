@@ -3,6 +3,7 @@ package com.example.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
@@ -161,6 +162,8 @@ import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.AppUpdateStatusDialog
 import com.example.ui.components.ArtistArtworkPrefs
 import com.example.ui.components.ArtistArtworkSearchDialog
+import com.example.ui.components.BatchActionBarOverlayConfig
+import com.example.ui.components.BatchActionToolsHandler
 import com.example.ui.components.CadenceBottomTabItem
 import com.example.ui.components.CodecInfoDialog
 import com.example.ui.components.CollectionActionsSheet
@@ -173,16 +176,16 @@ import com.example.ui.components.GesturePrefsState
 import com.example.ui.components.GestureSettingsScreen
 import com.example.ui.components.HostSystemBarInsets
 import com.example.ui.components.LocalArtistArtworkPrefs
+import com.example.ui.components.LocalBatchActionBarSetter
+import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.LocalHostSystemBarInsets
 import com.example.ui.components.LocalOpenFabSettings
-import com.example.ui.components.LocalSelectionBottomBarController
 import com.example.ui.components.MiniPlayerSettingsScreen
 import com.example.ui.components.PersistentMiniPlayer
 import com.example.ui.components.PlaylistTrackPickerScreen
 import com.example.ui.components.RenameTrackFileDialog
-import com.example.ui.components.SelectionBottomBarController
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackActionsSheet
 import com.example.ui.components.cleanUiTag
@@ -194,6 +197,7 @@ import com.example.ui.screens.AllMixesScreen
 import com.example.ui.screens.ArtistDetailScreen
 import com.example.ui.screens.AudioMergerScreen
 import com.example.ui.screens.AudioTrimmerScreen
+import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.CadenceStartupLandingScreen
 import com.example.ui.screens.DeduplicatorScreen
 import com.example.ui.screens.EqualizerScreen
@@ -273,8 +277,6 @@ private fun LibraryTabKey.toNavDestination(): NavDestinationKey = when (this) {
     LibraryTabKey.GENRES -> NavDestinationKey.GENRES
     LibraryTabKey.YEARS -> NavDestinationKey.YEARS
     LibraryTabKey.COMPOSERS -> NavDestinationKey.COMPOSERS
-    LibraryTabKey.BOOKMARKS -> NavDestinationKey.LIBRARY
-    LibraryTabKey.TOOLS -> NavDestinationKey.TOOLS
     LibraryTabKey.COLLECTIONS -> NavDestinationKey.SMART_VIEWS
 }
 
@@ -297,6 +299,7 @@ private fun isTopLevelNavDestination(dest: NavDestination?): Boolean {
     return dest.hasRoute<CadenceRoute.Home>() ||
         dest.hasRoute<CadenceRoute.Search>() ||
         dest.hasRoute<CadenceRoute.Settings>() ||
+        dest.hasRoute<CadenceRoute.Bookmarks>() ||
         dest.hasRoute<CadenceRoute.ToolsHub>() ||
         isLibraryLikeDestination(dest)
 }
@@ -608,6 +611,10 @@ fun CadenceApp(
                 navController.navigate(CadenceRoute.ToolsHub) { launchSingleTop = true }
                 onWidgetDestinationHandled()
             }
+            "bookmarks" -> {
+                navController.navigate(CadenceRoute.Bookmarks) { launchSingleTop = true }
+                onWidgetDestinationHandled()
+            }
             "search" -> {
                 navController.navigate(CadenceRoute.Search) { launchSingleTop = true }
                 onWidgetDestinationHandled()
@@ -758,6 +765,19 @@ fun CadenceApp(
     var pendingMergeTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var pendingMergeLabel by remember { mutableStateOf("Merged Album") }
     var showQuickCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var activeBatchBar by remember { mutableStateOf<BatchActionBarOverlayConfig?>(null) }
+    var pendingBatchDeleteTracks by remember { mutableStateOf<Pair<List<TrackEntity>, () -> Unit>?>(null) }
+    var pendingBatchM3uExport by remember { mutableStateOf<List<TrackEntity>?>(null) }
+
+    val batchM3uExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        val tracks = pendingBatchM3uExport
+        pendingBatchM3uExport = null
+        if (uri != null && !tracks.isNullOrEmpty()) {
+            viewModel.exportTracksAsM3u8(tracks, uri)
+        }
+    }
 
     val albumMergeMp3Launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/mpeg")
@@ -966,6 +986,9 @@ fun CadenceApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
+    LaunchedEffect(currentDest) {
+        activeBatchBar = null
+    }
     LaunchedEffect(isPlayerOverlayOpen) {
         viewModel.container.isInFullPagePlayer.value = isPlayerOverlayOpen
     }
@@ -977,17 +1000,18 @@ fun CadenceApp(
     val isLibraryDest = isLibraryLikeDestination(currentDest)
     val settingsPinnedInBar = remember(phoneNavItems) { NavDestinationKey.SETTINGS in phoneNavItems.take(5) }
     val toolsPinnedInBar = remember(phoneNavItems) { NavDestinationKey.TOOLS in phoneNavItems.take(5) }
+    val bookmarksPinnedInBar = remember(phoneNavItems) { NavDestinationKey.BOOKMARKS in phoneNavItems.take(5) }
     val isPrimaryTopLevel = currentDest?.let { dest ->
         dest.hasRoute<CadenceRoute.Home>() ||
             isLibraryLikeDestination(dest) ||
             dest.hasRoute<CadenceRoute.Search>() ||
+            (bookmarksPinnedInBar && dest.hasRoute<CadenceRoute.Bookmarks>()) ||
             (toolsPinnedInBar && dest.hasRoute<CadenceRoute.ToolsHub>()) ||
             (settingsPinnedInBar && dest.hasRoute<CadenceRoute.Settings>())
     } ?: true
 
     val hideMiniPlayer = currentDest?.let { dest ->
-        dest.hasRoute<CadenceRoute.Lyrics>() ||
-            dest.hasRoute<CadenceRoute.OnboardingSetup>() ||
+        dest.hasRoute<CadenceRoute.OnboardingSetup>() ||
             dest.hasRoute<CadenceRoute.ListeningReview>()
     } ?: false
 
@@ -1038,6 +1062,7 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.SleepTimer>() -> "sleep_timer::sleep_timer" to "Sleep Timer"
             dest.hasRoute<CadenceRoute.ThemeGenerator>() -> "theme::themes" to "Theme Studio"
             dest.hasRoute<CadenceRoute.Insights>() -> "insights::insights" to "Insights"
+            dest.hasRoute<CadenceRoute.Bookmarks>() -> "bookmarks::bookmarks" to "Bookmarks"
             dest.hasRoute<CadenceRoute.ToolsHub>() -> "tools::hub" to "Tools"
             dest.hasRoute<CadenceRoute.ToolVocalRemover>() -> {
                 val r = entry.toRoute<CadenceRoute.ToolVocalRemover>()
@@ -1048,11 +1073,11 @@ fun CadenceApp(
                 }
             }
             dest.hasRoute<CadenceRoute.ToolDeduplicator>() -> "tools::dedup" to "Deduplicator"
-            dest.hasRoute<CadenceRoute.ToolWhiteNoise>() -> "tools::white_noise" to "White Noise"
             dest.hasRoute<CadenceRoute.ToolTagFixer>() -> "tools::tag_fixer" to "Tag Fixer"
             dest.hasRoute<CadenceRoute.ToolLyricFetcher>() -> "tools::lyric_fetcher" to "Lyric Fetcher"
             dest.hasRoute<CadenceRoute.ToolTrimmer>() -> "tools::trimmer" to "Audio Trimmer"
             dest.hasRoute<CadenceRoute.ToolMerger>() -> "tools::merger" to "Audio Merger"
+            dest.hasRoute<CadenceRoute.ToolWhiteNoise>() -> "tools::white_noise" to "White Noise"
             dest.hasRoute<CadenceRoute.Search>() -> "search::search" to "Search"
             dest.hasRoute<CadenceRoute.Settings>() -> "settings::settings" to "Settings"
             dest.hasRoute<CadenceRoute.Queue>() -> "queue::queue" to "Queue"
@@ -1141,12 +1166,10 @@ fun CadenceApp(
             hostLoc[0] = 0
             hostLoc[1] = 0
         }
-        val selectionBottomBarController = remember { SelectionBottomBarController() }
         CompositionLocalProvider(
             LocalDisplayTextPrefs provides displayTextPrefs,
             LocalArtistArtworkPrefs provides artistArtworkPrefs,
             LocalGesturePrefs provides gesturePrefsState,
-            LocalSelectionBottomBarController provides selectionBottomBarController,
             LocalHostSystemBarInsets provides HostSystemBarInsets(
                 statusBarTop = hostStatusBarTop,
                 navBarBottom = hostNavBarBottom,
@@ -1161,7 +1184,42 @@ fun CadenceApp(
                 navController.navigate(CadenceRoute.Settings(initialCategory = "FABS")) {
                     launchSingleTop = true
                 }
-            }
+            },
+            LocalBatchActionBarSetter provides { ownerKey, cfg ->
+                if (cfg != null) {
+                    activeBatchBar = cfg
+                } else if (activeBatchBar?.key == ownerKey) {
+                    activeBatchBar = null
+                }
+            },
+            LocalBatchActionTools provides BatchActionToolsHandler(
+                onOpenTrimmer = { trackId ->
+                    navController.navigate(CadenceRoute.ToolTrimmer(trackId = trackId))
+                },
+                onOpenMerger = { ids ->
+                    navController.navigate(CadenceRoute.ToolMerger(trackIdsCsv = ids.joinToString(",")))
+                },
+                onToggleFavoriteBatch = { tracks ->
+                    viewModel.toggleFavoriteBatch(tracks)
+                },
+                onExportM3u8 = { defaultName, tracks ->
+                    pendingBatchM3uExport = tracks
+                    batchM3uExportLauncher.launch(defaultName)
+                },
+                onShareTracklistText = { tracks ->
+                    val body = tracks.mapIndexed { idx, t ->
+                        "${idx + 1}. ${t.title} — ${t.artist}"
+                    }.joinToString("\n")
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, body)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share Tracklist"))
+                },
+                onRequestDeleteTracks = { tracks, onAfterDelete ->
+                    pendingBatchDeleteTracks = tracks to onAfterDelete
+                }
+            )
         ) {
         val ext = LocalCadenceTheme.current
 
@@ -1367,6 +1425,37 @@ fun CadenceApp(
                     },
                     dismissButton = {
                         TextButton(onClick = { deleteConfirmTrack = null }) { SingleLineButtonLabel("CANCEL") }
+                    }
+                )
+            }
+
+            pendingBatchDeleteTracks?.let { (tracks, onAfterDelete) ->
+                AlertDialog(
+                    onDismissRequest = { pendingBatchDeleteTracks = null },
+                    title = { Text("Delete ${tracks.size} Track(s)?") },
+                    text = {
+                        Text(
+                            "Permanently delete ${tracks.size} selected audio file(s) from device storage? This cannot be undone."
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            elevation = cadenceButtonElevation(),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = MaterialTheme.colors.error,
+                                contentColor = MaterialTheme.colors.onError
+                            ),
+                            onClick = {
+                                viewModel.deleteTracks(tracks)
+                                onAfterDelete()
+                                pendingBatchDeleteTracks = null
+                            }
+                        ) { SingleLineButtonLabel("DELETE ALL") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingBatchDeleteTracks = null }) {
+                            SingleLineButtonLabel("CANCEL")
+                        }
                     }
                 )
             }
@@ -1794,6 +1883,7 @@ fun CadenceApp(
                             NavDestinationKey.YEARS -> CadenceRoute.Years
                             NavDestinationKey.COMPOSERS -> CadenceRoute.Composers
                             NavDestinationKey.SMART_VIEWS -> CadenceRoute.SmartViews
+                            NavDestinationKey.BOOKMARKS -> CadenceRoute.Bookmarks
                             NavDestinationKey.TOOLS -> CadenceRoute.ToolsHub
                             NavDestinationKey.LIBRARY -> CadenceRoute.Library(activeLibraryTab.name)
                             NavDestinationKey.SEARCH -> CadenceRoute.Search
@@ -1822,16 +1912,16 @@ fun CadenceApp(
                                     (dest.hasRoute<CadenceRoute.Library>() && activeLibraryTab == LibraryTabKey.COMPOSERS)
                                 NavDestinationKey.SMART_VIEWS -> dest.hasRoute<CadenceRoute.SmartViews>() ||
                                     (dest.hasRoute<CadenceRoute.Library>() && activeLibraryTab == LibraryTabKey.COLLECTIONS)
+                                NavDestinationKey.BOOKMARKS -> dest.hasRoute<CadenceRoute.Bookmarks>()
                                 NavDestinationKey.TOOLS -> dest.hasRoute<CadenceRoute.ToolsHub>() ||
                                     dest.hasRoute<CadenceRoute.Tools>() ||
                                     dest.hasRoute<CadenceRoute.ToolVocalRemover>() ||
-                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>() ||
                                     dest.hasRoute<CadenceRoute.ToolDeduplicator>() ||
                                     dest.hasRoute<CadenceRoute.ToolTagFixer>() ||
                                     dest.hasRoute<CadenceRoute.ToolLyricFetcher>() ||
                                     dest.hasRoute<CadenceRoute.ToolTrimmer>() ||
                                     dest.hasRoute<CadenceRoute.ToolMerger>() ||
-                                    (dest.hasRoute<CadenceRoute.Library>() && activeLibraryTab == LibraryTabKey.TOOLS)
+                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>()
                                 NavDestinationKey.LIBRARY -> isLibraryLikeDestination(dest) &&
                                     (activeLibraryTab.toNavDestination() !in visibleTopItems)
                                 NavDestinationKey.SEARCH -> dest.hasRoute<CadenceRoute.Search>()
@@ -1929,15 +2019,16 @@ fun CadenceApp(
                                 "sleep_timer" -> navController.navigate(CadenceRoute.SleepTimer)
                                 "theme" -> navController.navigate(CadenceRoute.ThemeGenerator)
                                 "insights" -> navController.navigate(CadenceRoute.Insights)
+                                "bookmarks" -> navController.navigate(CadenceRoute.Bookmarks)
                                 "tools" -> when (payload) {
                                     "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
                                     "vocal_remover_live" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = true))
-                                    "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
                                     "dedup" -> navController.navigate(CadenceRoute.ToolDeduplicator)
-                                    "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer())
-                                    "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher())
+                                    "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer)
+                                    "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher)
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
+                                    "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
                                 "search" -> navController.navigate(CadenceRoute.Search)
@@ -1998,14 +2089,14 @@ fun CadenceApp(
                                 }
                                 HomeShortcutKind.TOOL -> when (item.targetKey) {
                                     "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
-                                    "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     "eq" -> navController.navigate(CadenceRoute.Equalizer())
                                     "insights" -> navController.navigate(CadenceRoute.Insights)
-                                    "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer())
-                                    "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher())
+                                    "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer)
+                                    "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher)
                                     "dedup" -> navController.navigate(CadenceRoute.ToolDeduplicator)
+                                    "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
                                 HomeShortcutKind.ARTIST -> openArtistOrChooser(item.targetKey, false)
@@ -2118,6 +2209,7 @@ fun CadenceApp(
                                         val titleText = when {
                                             isNavSelected(NavDestinationKey.HOME) -> "Home"
                                             isLibraryDest -> activeLibraryTab.label
+                                            isNavSelected(NavDestinationKey.BOOKMARKS) -> "Bookmarks"
                                             isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
                                             isNavSelected(NavDestinationKey.SEARCH) -> "Search"
                                             else -> "Cadence"
@@ -2279,19 +2371,14 @@ fun CadenceApp(
                                     val showMini = activeTrack != null && !hideMiniPlayer
                                     val showPhoneBottomNav = isPrimaryTopLevel && !isWideScreen
                                     val showBackgroundMergeBar = mergeState.isMerging && mergeState.isInBackground
-                                    val activeSelectionSpec = selectionBottomBarController.activeSpec
-                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav || activeSelectionSpec != null) {
+                                    val batchBarNow = activeBatchBar
+                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav || batchBarNow != null) {
                                         Surface(
                                             color = MaterialTheme.colors.surface,
                                             elevation = if (ext.isLiteSpeed) 0.dp else 2.dp,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .navigationBarsPadding()
-                                                    .let { if (activeSelectionSpec != null) it.imePadding() else it }
-                                            ) {
+                                            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                                                 if (showBackgroundMergeBar) {
                                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                                     Column(
@@ -2440,32 +2527,11 @@ fun CadenceApp(
                                                         }
                                                     )
                                                 }
-                                                if (activeSelectionSpec != null) {
-                                                    if (showMini || showBackgroundMergeBar) {
+                                                if (batchBarNow != null) {
+                                                    if (ext.isLiteSpeed || showMini || showBackgroundMergeBar) {
                                                         Divider(color = ext.dividerColor, thickness = 0.7.dp)
                                                     }
-                                                    CollectionBatchActionBar(
-                                                        selectedCount = activeSelectionSpec.selectedCount,
-                                                        onCancel = activeSelectionSpec.onCancel,
-                                                        onSelectAll = activeSelectionSpec.onSelectAll,
-                                                        onPlayNow = activeSelectionSpec.onPlayNow,
-                                                        onShufflePlay = activeSelectionSpec.onShufflePlay,
-                                                        onPlayNext = activeSelectionSpec.onPlayNext,
-                                                        onAddToQueue = activeSelectionSpec.onAddToQueue,
-                                                        onAddToPlaylist = activeSelectionSpec.onAddToPlaylist,
-                                                        onToggleFavoriteSelected = activeSelectionSpec.onToggleFavoriteSelected,
-                                                        onInvertSelection = activeSelectionSpec.onInvertSelection,
-                                                        onBatchTagEdit = activeSelectionSpec.onBatchTagEdit,
-                                                        onAutoTagFixSelected = activeSelectionSpec.onAutoTagFixSelected,
-                                                        onFetchLyricsSelected = activeSelectionSpec.onFetchLyricsSelected,
-                                                        onMergeSelected = activeSelectionSpec.onMergeSelected,
-                                                        onShare = activeSelectionSpec.onShare,
-                                                        onShareTracklist = activeSelectionSpec.onShareTracklist,
-                                                        onRemove = activeSelectionSpec.onRemove,
-                                                        removeLabel = activeSelectionSpec.removeLabel,
-                                                        onDelete = activeSelectionSpec.onDelete,
-                                                        showSelectAll = activeSelectionSpec.showSelectAll
-                                                    )
+                                                    CollectionBatchActionBar(batchBarNow)
                                                 } else if (showPhoneBottomNav) {
                                                     val visibleBottomItems = phoneNavItems.take(5)
                                                     val canHideAnyTab = phoneNavItems.size > 2
@@ -2580,34 +2646,10 @@ fun CadenceApp(
                                                 navController.navigate(CadenceRoute.ToolDeduplicator)
                                             },
                                             onOpenTagFixer = {
-                                                navController.navigate(CadenceRoute.ToolTagFixer())
+                                                navController.navigate(CadenceRoute.ToolTagFixer)
                                             },
                                             onOpenLyricFetcher = {
-                                                navController.navigate(CadenceRoute.ToolLyricFetcher())
-                                            },
-                                            onOpenTagFixerWithIds = { ids ->
-                                                navController.navigate(CadenceRoute.ToolTagFixer(ids.joinToString(",")))
-                                            },
-                                            onOpenLyricFetcherWithIds = { ids ->
-                                                navController.navigate(CadenceRoute.ToolLyricFetcher(ids.joinToString(",")))
-                                            },
-                                            onOpenMergerWithIds = { ids ->
-                                                navController.navigate(CadenceRoute.ToolMerger(trackIdsCsv = ids.joinToString(",")))
-                                            },
-                                            onOpenVocalRemover = {
-                                                navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
-                                            },
-                                            onOpenWhiteNoise = {
-                                                navController.navigate(CadenceRoute.ToolWhiteNoise)
-                                            },
-                                            onOpenTrimmer = {
-                                                navController.navigate(CadenceRoute.ToolTrimmer(-1L))
-                                            },
-                                            onOpenMerger = {
-                                                navController.navigate(CadenceRoute.ToolMerger(""))
-                                            },
-                                            onOpenSettings = {
-                                                navController.navigate(CadenceRoute.Settings()) { launchSingleTop = true }
+                                                navController.navigate(CadenceRoute.ToolLyricFetcher)
                                             }
                                         )
                                     }
@@ -2681,21 +2723,34 @@ fun CadenceApp(
                                                 onOpenTools = { tabIdx ->
                                                     when (tabIdx) {
                                                         0 -> navController.navigate(CadenceRoute.ToolDeduplicator)
-                                                        1 -> navController.navigate(CadenceRoute.ToolTagFixer())
-                                                        2 -> navController.navigate(CadenceRoute.ToolLyricFetcher())
+                                                        1 -> navController.navigate(CadenceRoute.ToolTagFixer)
+                                                        2 -> navController.navigate(CadenceRoute.ToolLyricFetcher)
                                                         3 -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                                         4 -> navController.navigate(CadenceRoute.ToolMerger(""))
                                                         else -> navController.navigate(CadenceRoute.ToolsHub)
                                                     }
                                                 },
-                                                onOpenToolsHub = { navController.navigate(CadenceRoute.ToolsHub) },
+                                                onOpenToolsHub = {
+                                                    if (toolsPinnedInBar) {
+                                                        navigateToTopLevel(NavDestinationKey.TOOLS)
+                                                    } else {
+                                                        navController.navigate(CadenceRoute.ToolsHub) { launchSingleTop = true }
+                                                    }
+                                                },
+                                                onOpenBookmarks = {
+                                                    if (bookmarksPinnedInBar) {
+                                                        navigateToTopLevel(NavDestinationKey.BOOKMARKS)
+                                                    } else {
+                                                        navController.navigate(CadenceRoute.Bookmarks) { launchSingleTop = true }
+                                                    }
+                                                },
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
-                                                onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer()) },
-                                                onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher()) },
+                                                onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
+                                                onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer) },
+                                                onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher) },
                                                 onOpenDeduplicator = { navController.navigate(CadenceRoute.ToolDeduplicator) },
                                                 onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false)) },
-                                                onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
                                                 onOpenGenre = { genre -> navController.navigate(CadenceRoute.GenreDetail(genre)) },
                                                 onOpenYear = { year -> navController.navigate(CadenceRoute.YearDetail(year)) },
                                                 onOpenSmartPlaylist = { spId -> navController.navigate(CadenceRoute.SmartPlaylistDetail(spId)) },
@@ -2779,15 +2834,6 @@ fun CadenceApp(
                                                 onOpenBatchTagEditor = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
                                                 },
-                                                onOpenTagFixer = { ids ->
-                                                    navController.navigate(CadenceRoute.ToolTagFixer(ids.joinToString(",")))
-                                                },
-                                                onOpenLyricFetcher = { ids ->
-                                                    navController.navigate(CadenceRoute.ToolLyricFetcher(ids.joinToString(",")))
-                                                },
-                                                onOpenMerger = { ids ->
-                                                    navController.navigate(CadenceRoute.ToolMerger(trackIdsCsv = ids.joinToString(",")))
-                                                },
                                                 onAddTracksToPlaylist = { ids ->
                                                     playlistTargetIds = ids
                                                 },
@@ -2809,8 +2855,8 @@ fun CadenceApp(
                                                 onOpenTools = { tabIdx ->
                                                     when (tabIdx) {
                                                         0 -> navController.navigate(CadenceRoute.ToolDeduplicator)
-                                                        1 -> navController.navigate(CadenceRoute.ToolTagFixer())
-                                                        2 -> navController.navigate(CadenceRoute.ToolLyricFetcher())
+                                                        1 -> navController.navigate(CadenceRoute.ToolTagFixer)
+                                                        2 -> navController.navigate(CadenceRoute.ToolLyricFetcher)
                                                         3 -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                                         4 -> navController.navigate(CadenceRoute.ToolMerger(""))
                                                         else -> navController.navigate(CadenceRoute.ToolsHub)
@@ -3074,18 +3120,26 @@ fun CadenceApp(
                                             )
                                         }
 
+                                        composable<CadenceRoute.Bookmarks> {
+                                            BookmarksScreen(
+                                                viewModel = viewModel,
+                                                showBackButton = !isPrimaryTopLevel,
+                                                onBack = { navController.popBackStack() }
+                                            )
+                                        }
+
                                         composable<CadenceRoute.ToolsHub> {
                                             ToolsHubScreen(
                                                 viewModel = viewModel,
                                                 onBack = { navController.popBackStack() },
                                                 showBackButton = !isPrimaryTopLevel,
                                                 onOpenDeduplicator = { navController.navigate(CadenceRoute.ToolDeduplicator) },
-                                                onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer()) },
-                                                onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher()) },
+                                                onOpenTagFixer = { navController.navigate(CadenceRoute.ToolTagFixer) },
+                                                onOpenLyricFetcher = { navController.navigate(CadenceRoute.ToolLyricFetcher) },
                                                 onOpenVocalRemover = { navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false)) },
-                                                onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
+                                                onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
                                                 onOpenSmartSearch = {
                                                     navController.navigate(
                                                         CadenceRoute.SmartSearch(
@@ -3094,7 +3148,16 @@ fun CadenceApp(
                                                         )
                                                     )
                                                 },
+                                                onOpenEqualizer = { navController.navigate(CadenceRoute.Equalizer()) },
+                                                onOpenSettings = { navController.navigate(CadenceRoute.Settings()) },
                                                 onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } }
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.ToolWhiteNoise> {
+                                            WhiteNoiseScreen(
+                                                viewModel = viewModel,
+                                                onBack = { navController.popBackStack() }
                                             )
                                         }
 
@@ -3115,13 +3178,6 @@ fun CadenceApp(
                                             )
                                         }
 
-                                        composable<CadenceRoute.ToolWhiteNoise> {
-                                            WhiteNoiseScreen(
-                                                viewModel = viewModel,
-                                                onBack = { navController.popBackStack() }
-                                            )
-                                        }
-
                                         composable<CadenceRoute.ToolDeduplicator> {
                                             DeduplicatorScreen(
                                                 viewModel = viewModel,
@@ -3129,27 +3185,17 @@ fun CadenceApp(
                                             )
                                         }
 
-                                        composable<CadenceRoute.ToolTagFixer> { entry ->
-                                            val route = entry.toRoute<CadenceRoute.ToolTagFixer>()
-                                            val seedIds = remember(route.trackIdsCsv) {
-                                                route.trackIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }
-                                            }
+                                        composable<CadenceRoute.ToolTagFixer> {
                                             TagFixerScreen(
                                                 viewModel = viewModel,
-                                                initialTrackIds = seedIds,
                                                 onBack = { navController.popBackStack() },
                                                 onOpenSettings = { cat -> navController.navigate(CadenceRoute.Settings(cat)) }
                                             )
                                         }
 
-                                        composable<CadenceRoute.ToolLyricFetcher> { entry ->
-                                            val route = entry.toRoute<CadenceRoute.ToolLyricFetcher>()
-                                            val seedIds = remember(route.trackIdsCsv) {
-                                                route.trackIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }
-                                            }
+                                        composable<CadenceRoute.ToolLyricFetcher> {
                                             LyricFetcherScreen(
                                                 viewModel = viewModel,
-                                                initialTrackIds = seedIds,
                                                 onBack = { navController.popBackStack() },
                                                 onOpenSettings = { cat -> navController.navigate(CadenceRoute.Settings(cat)) }
                                             )

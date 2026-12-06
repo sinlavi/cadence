@@ -219,6 +219,13 @@ fun AudioTrimmerScreen(
         return
     }
 
+    LaunchedEffect(selectedTrack?.contentUri, startMs, endMs, playback.abLoopStartMs) {
+        val tr = selectedTrack ?: return@LaunchedEffect
+        if (playback.currentTrack?.contentUri == tr.contentUri && playback.abLoopStartMs != null) {
+            viewModel.container.playerConnection.updateAbLoopRange(startMs.toLong(), endMs.toLong())
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -244,6 +251,33 @@ fun AudioTrimmerScreen(
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+            },
+            actions = {
+                if (selectedTrack != null) {
+                    val isPlayingThisTrack = playback.currentTrack?.contentUri == selectedTrack.contentUri
+                    val isAuditionLoopActive = isPlayingThisTrack && playback.isPlaying && playback.abLoopStartMs != null
+                    IconButton(
+                        onClick = {
+                            val pc = viewModel.container.playerConnection
+                            if (isAuditionLoopActive) {
+                                pc.togglePlayPause()
+                            } else {
+                                pc.auditionTrackRange(
+                                    track = selectedTrack,
+                                    startMs = startMs.toLong(),
+                                    endMs = endMs.toLong()
+                                )
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("trimmer_top_play_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isAuditionLoopActive) AppIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isAuditionLoopActive) "Pause Preview" else "Play Selection Preview",
+                            tint = MaterialTheme.colors.primary
+                        )
+                    }
                 }
             }
         )
@@ -483,30 +517,12 @@ fun AudioTrimmerScreen(
                             Text(TextNormalizer.formatDuration(totalMs), style = MaterialTheme.typography.overline.tabular(), color = ext.subtleText)
                         }
 
-                        // Built-in Clip Preview Transport Bar
+                        // Quick Clip Check Actions (main playback lives in TopBar + MiniPlayer)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Button(
-                                onClick = { toggleSelectionPreview() },
-                                shape = MaterialTheme.shapes.small,
-                                elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    backgroundColor = if (isAuditionLoopActive) ext.primaryContainer else MaterialTheme.colors.primary,
-                                    contentColor = if (isAuditionLoopActive) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary
-                                ),
-                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
-                            ) {
-                                Icon(
-                                    imageVector = if (isAuditionLoopActive) AppIcons.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                SingleLineButtonLabel(if (isAuditionLoopActive) "PAUSE PREVIEW" else "PLAY SELECTION")
-                            }
                             OutlinedButton(
                                 onClick = {
                                     val endPreviewStart = (endMs.toLong() - 3_000L).coerceAtLeast(startMs.toLong())
@@ -517,22 +533,26 @@ fun AudioTrimmerScreen(
                                     )
                                 },
                                 shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                             ) {
-                                SingleLineButtonLabel("TEST END")
+                                SingleLineButtonLabel("TEST END (-3s)")
                             }
                             if (playback.abLoopStartMs != null) {
-                                IconButton(
+                                OutlinedButton(
                                     onClick = {
                                         viewModel.container.playerConnection.clearAbLoop()
                                         if (playback.isPlaying) {
                                             viewModel.container.playerConnection.togglePlayPause()
                                         }
                                     },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Stop loop preview", tint = ext.subtleText)
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    SingleLineButtonLabel("STOP LOOP")
                                 }
                             }
                         }
@@ -787,22 +807,6 @@ fun AudioTrimmerScreen(
                         .padding(horizontal = hPad, vertical = CadenceSpacing.md),
                     horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                 ) {
-                    OutlinedButton(
-                        onClick = { toggleSelectionPreview() },
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("trimmer_preview_btn")
-                    ) {
-                        Icon(
-                            imageVector = if (isAuditionLoopActive) AppIcons.Pause else Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        SingleLineButtonLabel(if (isAuditionLoopActive) "PAUSE LOOP" else "PREVIEW LOOP")
-                    }
                     Button(
                         enabled = clipDurationMs >= 1_000L && !isExporting,
                         onClick = {
@@ -812,12 +816,12 @@ fun AudioTrimmerScreen(
                         shape = MaterialTheme.shapes.small,
                         elevation = cadenceButtonElevation(),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                             .testTag("trimmer_export_btn")
                     ) {
                         Icon(AppIcons.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Spacer(Modifier.width(6.dp))
                         SingleLineButtonLabel("EXPORT .${extension.uppercase()}")
                     }
                 }
@@ -994,6 +998,26 @@ fun AudioMergerScreen(
                 IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
+            },
+            actions = {
+                if (mergeQueue.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            if (activePreviewTrack != null) {
+                                viewModel.container.playerConnection.togglePlayPause()
+                            } else {
+                                previewMergeSequence(0)
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("merger_top_play_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (isPreviewPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPreviewPlaying) "Pause Preview" else "Play Merge Sequence",
+                            tint = MaterialTheme.colors.primary
+                        )
+                    }
+                }
             }
         )
         Divider(color = ext.dividerColor)
@@ -1130,75 +1154,36 @@ fun AudioMergerScreen(
                         elevation = 0.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = compatText,
                                 style = MaterialTheme.typography.caption,
-                                color = ext.onPrimaryContainer.copy(alpha = 0.9f)
+                                color = ext.onPrimaryContainer.copy(alpha = 0.9f),
+                                modifier = Modifier.weight(1f)
                             )
-
-                            if (activePreviewTrack != null) {
-                                MergerPreviewProgressSection(
-                                    trackTitle = cleanUiTag(activePreviewTrack.title),
-                                    progressFlow = viewModel.playbackProgress
-                                )
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
+                            if (mergeQueue.size >= 2) {
+                                OutlinedButton(
                                     onClick = {
-                                        if (activePreviewTrack != null) {
-                                            viewModel.container.playerConnection.togglePlayPause()
-                                        } else {
+                                        val pc = viewModel.container.playerConnection
+                                        if (activePreviewTrack == null) {
                                             previewMergeSequence(0)
                                         }
+                                        val curDur = (activePreviewTrack?.durationMs
+                                            ?: mergeQueue.first().track.durationMs)
+                                        val jumpPos = (curDur - 4_000L).coerceAtLeast(0L)
+                                        pc.seekTo(jumpPos)
                                     },
                                     shape = MaterialTheme.shapes.small,
-                                    elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("merger_preview_btn")
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (isPreviewPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    SingleLineButtonLabel(
-                                        when {
-                                            isPreviewPlaying -> "PAUSE PREVIEW"
-                                            activePreviewTrack != null -> "RESUME PREVIEW"
-                                            else -> "PREVIEW SEQUENCE"
-                                        }
-                                    )
-                                }
-                                if (mergeQueue.size >= 2) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            val pc = viewModel.container.playerConnection
-                                            if (activePreviewTrack == null) {
-                                                previewMergeSequence(0)
-                                            }
-                                            val curDur = (activePreviewTrack?.durationMs
-                                                ?: mergeQueue.first().track.durationMs)
-                                            val jumpPos = (curDur - 4_000L).coerceAtLeast(0L)
-                                            pc.seekTo(jumpPos)
-                                        },
-                                        shape = MaterialTheme.shapes.small,
-                                        modifier = Modifier.minimumInteractiveComponentSize(),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        SingleLineButtonLabel("TEST SEAM")
-                                    }
+                                    SingleLineButtonLabel("TEST SEAM")
                                 }
                             }
                         }
@@ -1438,45 +1423,5 @@ private fun TrimmerPlayheadLabel(
         style = MaterialTheme.typography.overline.tabular(),
         color = if (isAuditionLoopActive) MaterialTheme.colors.primary else ext.subtleText
     )
-}
-
-@Composable
-private fun MergerPreviewProgressSection(
-    trackTitle: String,
-    progressFlow: StateFlow<PlaybackProgressState>
-) {
-    val ext = LocalCadenceTheme.current
-    val progress by progressFlow.collectAsStateWithLifecycle()
-    val frac = if (progress.durationMs > 0L) {
-        (progress.positionMs.toFloat() / progress.durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Previewing: $trackTitle",
-                style = MaterialTheme.typography.caption,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colors.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "${TextNormalizer.formatDuration(progress.positionMs)} / ${TextNormalizer.formatDuration(progress.durationMs)}",
-                style = MaterialTheme.typography.caption.tabular(),
-                color = ext.onPrimaryContainer
-            )
-        }
-        LinearProgressIndicator(
-            progress = frac,
-            color = MaterialTheme.colors.primary,
-            backgroundColor = ext.tonalSurface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-        )
-    }
 }
 

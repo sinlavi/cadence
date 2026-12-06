@@ -7,11 +7,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 const val DEMO_URI_PREFIX = "cadence-demo://"
-const val CADENCE_LOOP_TAG = "CADENCE_LOOP"
 
 fun TrackEntity.isDemoTrack(): Boolean = contentUri.startsWith(DEMO_URI_PREFIX)
-fun TrackEntity.isCadenceLoopTrack(): Boolean =
-    customTags.split(',').any { it.trim().equals(CADENCE_LOOP_TAG, ignoreCase = true) }
 
 @Entity(
     tableName = "tracks",

@@ -142,7 +142,7 @@ class StartupThemeAndSyncedLyricsUiTest {
     }
 
     @Test
-    fun `synced lyric editor uses long-press multi-select material checkbox timestamp below input and selection fabs`() {
+    fun `synced lyric editor removes selection checkboxes places timestamp below input and stamps via bottom dock`() {
         val progressFlow = MutableStateFlow(PlaybackProgressState(positionMs = 15_000L, durationMs = 180_000L))
         val initialLines = listOf(
             LrcLine("line_1", 10_000L, "First lyric line"),
@@ -157,18 +157,12 @@ class StartupThemeAndSyncedLyricsUiTest {
             CadenceTheme(themeConfig = ThemeConfig()) {
                 TimelineSyncEditorContent(
                     trackId = 42L,
-                    track = null,
                     lines = lines,
                     selectedLineIdx = selectedIdx,
                     onSelectedLineIdxChange = { selectedIdx = it },
                     activeLineIdx = 0,
-                    isCurrentPlayingTrack = true,
-                    isPlaying = false,
-                    isBufferingForActiveTrack = false,
                     syncListState = listState,
                     progressFlow = progressFlow,
-                    onTogglePlayPause = {},
-                    onSeekBy = {},
                     onSeekToLine = {},
                     onUpdateLines = { lines = it },
                     onStampFocusedLine = { idx, posMs ->
@@ -184,20 +178,13 @@ class StartupThemeAndSyncedLyricsUiTest {
             }
         }
 
-        // Trimmer-style transport button, drag handle, and focused tools strip render in timeline mode
-        composeRule.onNodeWithTag("sync_play_pause_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("sync_line_drag_handle_0").assertExists()
-        println("SYNC_ROW_0 bounds=" + composeRule.onNodeWithTag("sync_line_row_0").getUnclippedBoundsInRoot())
-        println("DRAG_HANDLE_0 bounds=" + composeRule.onNodeWithTag("sync_line_drag_handle_0").getUnclippedBoundsInRoot())
-        composeRule.onNodeWithTag("sync_line_drag_handle_0").assertIsDisplayed()
-        composeRule.onNodeWithTag("sync_focused_tools_0").assertIsDisplayed()
-
-        // Dedicated top-bar multi-select toggle button is removed; multi-select uses long press
+        // Selection UI & checkboxes are completely removed from Timeline Sync
         composeRule.onNodeWithTag("sync_multi_select_toggle_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("sync_selection_done_fab").assertDoesNotExist()
         composeRule.onNodeWithTag("sync_select_all_fab").assertDoesNotExist()
+        composeRule.onNodeWithTag("sync_line_checkbox_0").assertDoesNotExist()
 
-        // Timestamp pill appears below the lyric input field (not next to it)
+        // Timestamp pill appears below the borderless lyric input field
         val inputBounds = composeRule.onNodeWithTag("sync_line_input_0").getUnclippedBoundsInRoot()
         val timestampBounds = composeRule.onNodeWithTag("sync_line_timestamp_0").getUnclippedBoundsInRoot()
         assertTrue(
@@ -205,28 +192,10 @@ class StartupThemeAndSyncedLyricsUiTest {
             timestampBounds.top >= inputBounds.bottom
         )
 
-        // Long-pressing a line activates multi-select mode with Material Checkboxes and selection FABs
-        composeRule.onNodeWithTag("sync_line_row_0").performTouchInput { longClick() }
-
-        composeRule.onNodeWithTag("sync_line_checkbox_0")
-            .assertIsDisplayed()
-            .assertIsOn()
-        composeRule.onNodeWithTag("sync_line_checkbox_1")
-            .assertIsDisplayed()
-            .assertIsOff()
-
-        composeRule.onNodeWithTag("sync_select_all_fab").assertIsDisplayed()
-        composeRule.onNodeWithTag("sync_selection_done_fab").assertIsDisplayed()
-        composeRule.onNodeWithText("1 selected • Done").assertIsDisplayed()
-
-        // Select All FAB selects remaining lines and updates count
-        composeRule.onNodeWithTag("sync_select_all_fab").performClick()
-        composeRule.onNodeWithTag("sync_line_checkbox_1").assertIsOn()
-        composeRule.onNodeWithText("2 selected • Done").assertIsDisplayed()
-
-        // Done FAB exits multi-select mode
-        composeRule.onNodeWithTag("sync_selection_done_fab").performClick()
-        composeRule.onNodeWithTag("sync_selection_done_fab").assertDoesNotExist()
+        // Bottom stamp dock stamps line #1 and advances focus to line #2
+        composeRule.onNodeWithTag("stamp_time_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sync_prev_line_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sync_next_line_btn").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("sync_line_checkbox_0").assertDoesNotExist()
     }
 

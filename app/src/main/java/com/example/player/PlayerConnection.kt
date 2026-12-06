@@ -16,7 +16,6 @@ import com.example.core.model.SortField
 import com.example.data.db.QueueDao
 import com.example.data.db.TrackDao
 import com.example.data.db.TrackEntity
-import com.example.data.db.isCadenceLoopTrack
 import com.example.data.db.isDemoTrack
 import com.example.data.preferences.SettingsRepository
 import com.google.common.util.concurrent.ListenableFuture
@@ -338,7 +337,8 @@ class PlayerConnection(
         tracks: List<TrackEntity>,
         startIndex: Int = 0,
         shuffle: Boolean = false,
-        startPositionMs: Long? = null
+        startPositionMs: Long? = null,
+        repeatModeOverride: RepeatModeOption? = null
     ) {
         if (tracks.isEmpty()) return
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
@@ -390,9 +390,19 @@ class PlayerConnection(
                 _uiState.value = _uiState.value.copy(currentTrack = tracks[idx])
             }
             mc.shuffleModeEnabled = shuffle
-            if (tracks.size == 1 && tracks[idx].isCadenceLoopTrack()) {
-                mc.repeatMode = Player.REPEAT_MODE_ONE
-                _uiState.value = _uiState.value.copy(repeatMode = RepeatModeOption.ONE)
+            val effectiveRepeatOverride = repeatModeOverride ?: if (
+                tracks.size == 1 && WhiteNoiseEngine.isWhiteNoiseTrack(tracks[idx])
+            ) {
+                RepeatModeOption.ONE
+            } else {
+                null
+            }
+            if (effectiveRepeatOverride != null) {
+                mc.repeatMode = when (effectiveRepeatOverride) {
+                    RepeatModeOption.OFF -> Player.REPEAT_MODE_OFF
+                    RepeatModeOption.ALL -> Player.REPEAT_MODE_ALL
+                    RepeatModeOption.ONE -> Player.REPEAT_MODE_ONE
+                }
             }
             mc.setMediaItems(tracks.map { it.toMediaItem() }, idx, effectiveStartPosMs)
             mc.prepare()
@@ -402,36 +412,11 @@ class PlayerConnection(
                 if (validIds.isNotEmpty()) {
                     queueDao.replaceQueue(validIds)
                 }
-                settingsRepository.updateSettings { it.copy(shuffleEnabled = shuffle) }
-            }
-            syncStateFromController(mc)
-        }
-    }
-
-    fun playSoundscapeLoopTrack(
-        track: TrackEntity,
-        enableRepeatOne: Boolean = true
-    ) {
-        demoQueueTracks = emptyList()
-        withConnectedController { mc ->
-            transientTracksByUri = if (track.id <= 0L) mapOf(track.contentUri to track) else emptyMap()
-            mc.shuffleModeEnabled = false
-            if (enableRepeatOne) {
-                mc.repeatMode = Player.REPEAT_MODE_ONE
-            }
-            _uiState.value = _uiState.value.copy(
-                currentTrack = track,
-                repeatMode = if (enableRepeatOne) RepeatModeOption.ONE else _uiState.value.repeatMode,
-                shuffleEnabled = false,
-                abLoopStartMs = null,
-                abLoopEndMs = null
-            )
-            mc.setMediaItems(listOf(track.toMediaItem()), 0, 0L)
-            mc.prepare()
-            mc.play()
-            if (track.id > 0L) {
-                scope.launch(Dispatchers.IO) {
-                    queueDao.replaceQueue(listOf(track.id))
+                settingsRepository.updateSettings { cur ->
+                    cur.copy(
+                        shuffleEnabled = shuffle,
+                        repeatMode = effectiveRepeatOverride ?: cur.repeatMode
+                    )
                 }
             }
             syncStateFromController(mc)
@@ -685,6 +670,14 @@ class PlayerConnection(
         }
         _uiState.value = _uiState.value.copy(abLoopStartMs = safeStart, abLoopEndMs = safeEnd)
         _progressState.value = _progressState.value.copy(positionMs = safeStart)
+    }
+
+    fun updateAbLoopRange(startMs: Long, endMs: Long) {
+        val cur = _uiState.value
+        if (cur.abLoopStartMs == null && cur.abLoopEndMs == null) return
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = endMs.coerceAtLeast(safeStart + 500L)
+        _uiState.value = cur.copy(abLoopStartMs = safeStart, abLoopEndMs = safeEnd)
     }
 
     fun next() {

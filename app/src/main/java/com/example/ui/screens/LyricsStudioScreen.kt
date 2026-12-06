@@ -643,6 +643,17 @@ fun LyricsScreen(
         }
     }
 
+    LaunchedEffect(selectedLineIdx, editorMode) {
+        if (editorMode == 2 && selectedLineIdx >= 0 && selectedLineIdx < lines.size) {
+            val targetIdx = (selectedLineIdx - 1).coerceAtLeast(0)
+            if (ext.isLiteSpeed || ext.config.reducedMotion) {
+                syncListState.scrollToItem(targetIdx)
+            } else {
+                syncListState.animateScrollToItem(targetIdx)
+            }
+        }
+    }
+
     val bgColor = MaterialTheme.colors.background
     val onBgColor = MaterialTheme.colors.onBackground
     val primaryColor = MaterialTheme.colors.primary
@@ -759,6 +770,34 @@ fun LyricsScreen(
                 actions = {
                     if (isSearching) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp).padding(4.dp), strokeWidth = 2.dp)
+                    }
+                    val activeLyricsTrack = track
+                    if (activeLyricsTrack != null) {
+                        val isPlayingThisTrack = isCurrentPlayingTrack && playback.isPlaying
+                        IconButton(
+                            onClick = {
+                                if (!isCurrentPlayingTrack) {
+                                    viewModel.container.playerConnection.playTracks(listOf(activeLyricsTrack), 0)
+                                } else {
+                                    viewModel.container.playerConnection.togglePlayPause()
+                                }
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("lyrics_top_play_btn")
+                        ) {
+                            if (isBufferingForActiveTrack && isCurrentPlayingTrack) {
+                                CircularProgressIndicator(
+                                    color = appBarHighlight,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp).testTag("lyrics_play_buffering_spinner")
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlayingThisTrack) AppIcons.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlayingThisTrack) "Pause Track" else "Play Track",
+                                    tint = appBarHighlight
+                                )
+                            }
+                        }
                     }
                     if (editorMode == 0) {
                         if (lines.isNotEmpty()) {
@@ -1206,7 +1245,7 @@ fun LyricsScreen(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
                                 top = CadenceSpacing.lg,
-                                bottom = if (shareSelectionMode) 96.dp else if (showLyricsMiniPlayer) 168.dp else 120.dp
+                                bottom = if (shareSelectionMode) 96.dp else CadenceSpacing.xxl
                             ),
                             verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
                         ) {
@@ -1333,20 +1372,7 @@ fun LyricsScreen(
                             editorMode = 2
                         },
                         onSaveLyrics = { saveCurrentLyrics(returnToViewer = !startInEditor) },
-                        onShowMessage = { msg -> viewModel.showMessage(msg) },
-                        progressFlow = viewModel.playbackProgress,
-                        isCurrentPlayingTrack = isCurrentPlayingTrack,
-                        isPlaying = playback.isPlaying,
-                        isBufferingForActiveTrack = isBufferingForActiveTrack,
-                        onTogglePlayPause = {
-                            val t = track
-                            if (!isCurrentPlayingTrack && t != null) {
-                                viewModel.container.playerConnection.playTracks(listOf(t), 0)
-                            } else {
-                                viewModel.container.playerConnection.togglePlayPause()
-                            }
-                        },
-                        onSeekBy = { delta -> viewModel.container.playerConnection.seekBy(delta) }
+                        onShowMessage = { msg -> viewModel.showMessage(msg) }
                     )
                 }
 
@@ -1354,25 +1380,12 @@ fun LyricsScreen(
                 2 -> {
                     TimelineSyncEditorContent(
                         trackId = trackId,
-                        track = track,
                         lines = lines,
                         selectedLineIdx = selectedLineIdx,
                         onSelectedLineIdxChange = { selectedLineIdx = it },
                         activeLineIdx = activeLineIdx,
-                        isCurrentPlayingTrack = isCurrentPlayingTrack,
-                        isPlaying = playback.isPlaying,
-                        isBufferingForActiveTrack = isBufferingForActiveTrack,
                         syncListState = syncListState,
                         progressFlow = viewModel.playbackProgress,
-                        onTogglePlayPause = {
-                            val t = track
-                            if (!isCurrentPlayingTrack && t != null) {
-                                viewModel.container.playerConnection.playTracks(listOf(t), 0)
-                            } else {
-                                viewModel.container.playerConnection.togglePlayPause()
-                            }
-                        },
-                        onSeekBy = { delta -> viewModel.container.playerConnection.seekBy(delta) },
                         onSeekToLine = { line -> engine.seekToLine(line, track) },
                         onUpdateLines = { updated -> engine.updateLines(updated) },
                         onStampFocusedLine = { idx, posMs -> engine.stampLine(idx, posMs) },
@@ -1382,36 +1395,6 @@ fun LyricsScreen(
                     )
                 }
             }
-            }
-
-            if (showLyricsMiniPlayer) {
-                val activeTrack = playback.currentTrack!!
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                    PersistentMiniPlayer(
-                        track = activeTrack,
-                        isPlaying = playback.isPlaying,
-                        isBuffering = isBufferingForActiveTrack,
-                        bufferingLabel = if (isVocalBufferingForActiveTrack) {
-                            vocalStemStatus.statusMessage.ifBlank { "Loading AI vocal stem…" }
-                        } else null,
-                        progressFlow = viewModel.playbackProgress,
-                        onOpenNowPlaying = onOpenNowPlaying,
-                        onTogglePlayPause = { viewModel.toggleVocalRemoverPlayPause() },
-                        onNext = { viewModel.container.playerConnection.next() },
-                        onPrevious = { viewModel.container.playerConnection.previous() },
-                        onSwipeUp = if (settings.swipeMiniPlayerToOpenNowPlaying) onOpenNowPlaying else null,
-                        onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
-                        onSetRating = { r -> viewModel.setTrackRating(activeTrack.id, r) },
-                        onOpenQueue = onOpenNowPlaying,
-                        showArtwork = settings.miniPlayerShowArtwork,
-                        showFavorite = settings.miniPlayerShowFavorite,
-                        showPrevious = settings.miniPlayerShowPrevious,
-                        showPlayPause = settings.miniPlayerShowPlayPause,
-                        showNext = settings.miniPlayerShowNext,
-                        showQueue = false
-                    )
-                }
             }
         }
 

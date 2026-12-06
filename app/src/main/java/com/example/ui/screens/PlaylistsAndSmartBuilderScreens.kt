@@ -113,7 +113,7 @@ import com.example.data.db.PlaylistWithCount
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.smart.SmartPlaylistEvaluator
-import com.example.ui.components.AdaptiveSelectionBatchActionBar
+import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
 import com.example.ui.components.CadenceButtonDefaults
@@ -123,10 +123,12 @@ import com.example.ui.components.CollectionListRow
 import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.rememberFullScreenDialogInsetsData
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
+import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.RowSwipeAction
 import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
@@ -153,16 +155,10 @@ fun PlaylistsLibraryPane(
     hasOverlaySearchFab: Boolean = false,
     onPlayFabVisibleChange: (Boolean) -> Unit = {},
     onSelectionActiveChange: (Boolean) -> Unit = {},
-    selectedPlaylistIdsExternal: Set<Long>? = null,
-    onSelectedPlaylistIdsChange: ((Set<Long>) -> Unit)? = null,
     onOpenPlaylist: (Long) -> Unit,
     onOpenSmartPlaylist: (Long) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
-    onOpenBatchTagEditor: (List<Long>) -> Unit = {},
-    onOpenTagFixer: (List<Long>) -> Unit = {},
-    onOpenLyricFetcher: (List<Long>) -> Unit = {},
-    onOpenMerger: (List<Long>) -> Unit = {},
     onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
 ) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -184,15 +180,7 @@ fun PlaylistsLibraryPane(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showDeleteBatchConfirm by remember { mutableStateOf(false) }
     var creatingSmartPlaylist by remember { mutableStateOf(false) }
-    var internalSelectedPlaylistIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    val selectedPlaylistIds = selectedPlaylistIdsExternal ?: internalSelectedPlaylistIds
-    fun updateSelectedPlaylistIds(next: Set<Long>) {
-        if (onSelectedPlaylistIdsChange != null) {
-            onSelectedPlaylistIdsChange(next)
-        } else {
-            internalSelectedPlaylistIds = next
-        }
-    }
+    var selectedPlaylistIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     LaunchedEffect(selectedPlaylistIds.isNotEmpty()) {
         onSelectionActiveChange(selectedPlaylistIds.isNotEmpty())
@@ -227,7 +215,7 @@ fun PlaylistsLibraryPane(
     }
 
     BackHandler(enabled = selectedPlaylistIds.isNotEmpty()) {
-        updateSelectedPlaylistIds(emptySet())
+        selectedPlaylistIds = emptySet()
     }
 
     if (showCreatePlaylistDialog) {
@@ -253,7 +241,7 @@ fun PlaylistsLibraryPane(
             confirmButton = {
                 Button(onClick = {
                     viewModel.deletePlaylists(selectedPlaylistIds)
-                    updateSelectedPlaylistIds(emptySet())
+                    selectedPlaylistIds = emptySet()
                     showDeleteBatchConfirm = false
                 }) { SingleLineButtonLabel("DELETE") }
             },
@@ -277,39 +265,28 @@ fun PlaylistsLibraryPane(
         )
     }
 
+    val batchTools = LocalBatchActionTools.current
     suspend fun resolveSelectedPlaylistTracks(): List<TrackEntity> = withContext(Dispatchers.IO) {
         selectedPlaylistIds.flatMap { id ->
             viewModel.container.database.playlistDao().getPlaylistTracksOnce(id)
         }.distinctBy { it.id }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("playlists_screen")
-    ) {
-        AdaptiveSelectionBatchActionBar(
-            active = selectedPlaylistIds.isNotEmpty(),
-            ownerKey = "playlists_pane",
+    RegisterBatchActionBarOverlay(
+        ownerKey = "playlists_pane",
+        config = if (selectedPlaylistIds.isEmpty()) null else BatchActionBarOverlayConfig(
+            key = "playlists_pane",
             selectedCount = selectedPlaylistIds.size,
-            onCancel = { updateSelectedPlaylistIds(emptySet()) },
-            onSelectAll = { updateSelectedPlaylistIds(filteredPlaylists.map { it.id }.toSet()) },
+            onCancel = { selectedPlaylistIds = emptySet() },
+            onSelectAll = { selectedPlaylistIds = filteredPlaylists.map { it.id }.toSet() },
+            onInvertSelection = {
+                selectedPlaylistIds = filteredPlaylists.filter { it.id !in selectedPlaylistIds }.map { it.id }.toSet()
+            },
             onPlayNow = {
                 scope.launch {
                     val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) {
-                        viewModel.container.playerConnection.playTracks(tracks, 0)
-                    }
-                    updateSelectedPlaylistIds(emptySet())
-                }
-            },
-            onShufflePlay = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) {
-                        viewModel.container.playerConnection.playTracks(tracks.shuffled(), 0, shuffle = true)
-                    }
-                    updateSelectedPlaylistIds(emptySet())
+                    if (tracks.isNotEmpty()) viewModel.container.playerConnection.playTracks(tracks, 0)
+                    selectedPlaylistIds = emptySet()
                 }
             },
             onPlayNext = {
@@ -319,7 +296,7 @@ fun PlaylistsLibraryPane(
                         viewModel.container.playerConnection.addPlayNext(tracks)
                         viewModel.showMessage("Queued ${tracks.size} track(s) next.")
                     }
-                    updateSelectedPlaylistIds(emptySet())
+                    selectedPlaylistIds = emptySet()
                 }
             },
             onAddToQueue = {
@@ -329,66 +306,66 @@ fun PlaylistsLibraryPane(
                         viewModel.container.playerConnection.addToEnd(tracks)
                         viewModel.showMessage("Added ${tracks.size} track(s) to queue.")
                     }
-                    updateSelectedPlaylistIds(emptySet())
+                    selectedPlaylistIds = emptySet()
                 }
             },
-            onToggleFavoriteSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) viewModel.toggleFavoriteTracks(tracks)
-                    updateSelectedPlaylistIds(emptySet())
+            onToggleFavorite = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedPlaylistTracks()
+                        if (tracks.isNotEmpty()) tools.onToggleFavoriteBatch(tracks)
+                        selectedPlaylistIds = emptySet()
+                    }
                 }
             },
-            onInvertSelection = {
-                val allIds = filteredPlaylists.map { it.id }.toSet()
-                updateSelectedPlaylistIds(allIds - selectedPlaylistIds)
-            },
-            onBatchTagEdit = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) onOpenBatchTagEditor(tracks.map { it.id })
-                    updateSelectedPlaylistIds(emptySet())
+            onMergeSelected = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedPlaylistTracks()
+                        selectedPlaylistIds = emptySet()
+                        when {
+                            tracks.size >= 2 -> tools.onOpenMerger(tracks.map { it.id })
+                            tracks.size == 1 -> tools.onOpenTrimmer(tracks.first().id)
+                            else -> viewModel.showMessage("Select playlists with at least 2 tracks to merge.")
+                        }
+                    }
                 }
             },
-            onAutoTagFixSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) onOpenTagFixer(tracks.map { it.id })
-                    updateSelectedPlaylistIds(emptySet())
+            onExportM3u = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedPlaylistTracks()
+                        if (tracks.isNotEmpty()) tools.onExportM3u8("cadence_playlists.m3u8", tracks)
+                        selectedPlaylistIds = emptySet()
+                    }
                 }
             },
-            onFetchLyricsSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) onOpenLyricFetcher(tracks.map { it.id })
-                    updateSelectedPlaylistIds(emptySet())
-                }
-            },
-            onMergeSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) onOpenMerger(tracks.map { it.id })
-                    updateSelectedPlaylistIds(emptySet())
+            onShareTracklistText = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedPlaylistTracks()
+                        if (tracks.isNotEmpty()) tools.onShareTracklistText(tracks)
+                        selectedPlaylistIds = emptySet()
+                    }
                 }
             },
             onShare = {
                 scope.launch {
                     val tracks = resolveSelectedPlaylistTracks()
                     if (tracks.isNotEmpty()) viewModel.shareTracks(tracks)
-                    updateSelectedPlaylistIds(emptySet())
+                    selectedPlaylistIds = emptySet()
                 }
             },
-            onShareTracklist = {
-                scope.launch {
-                    val tracks = resolveSelectedPlaylistTracks()
-                    if (tracks.isNotEmpty()) {
-                        viewModel.shareTracklistAsText("${selectedPlaylistIds.size} Selected Playlists", tracks)
-                    }
-                    updateSelectedPlaylistIds(emptySet())
-                }
-            },
-            onDelete = { showDeleteBatchConfirm = true }
+            onDelete = { showDeleteBatchConfirm = true },
+            showSelectAll = true
         )
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("playlists_screen")
+    ) {
 
         if (externalQuery == null) {
             CadenceInlineSearchBar(
@@ -425,13 +402,13 @@ fun PlaylistsLibraryPane(
         ) {
             Tab(
                 selected = selectedTab == 0,
-                onClick = { selectedTab = 0; updateSelectedPlaylistIds(emptySet()) },
+                onClick = { selectedTab = 0; selectedPlaylistIds = emptySet() },
                 text = { SingleLineButtonLabel("My Playlists (${playlists.size})", style = MaterialTheme.typography.button, color = myTabColor) },
                 modifier = Modifier.testTag("tab_standard_playlists")
             )
             Tab(
                 selected = selectedTab == 1,
-                onClick = { selectedTab = 1; updateSelectedPlaylistIds(emptySet()) },
+                onClick = { selectedTab = 1; selectedPlaylistIds = emptySet() },
                 text = { SingleLineButtonLabel("Smart Rules (${smartPlaylists.size})", style = MaterialTheme.typography.button, color = smartTabColor) },
                 modifier = Modifier.testTag("tab_smart_playlists")
             )
@@ -562,13 +539,13 @@ fun PlaylistsLibraryPane(
                             selectionMode = selectedPlaylistIds.isNotEmpty(),
                             onClick = {
                                 if (selectedPlaylistIds.isNotEmpty()) {
-                                    updateSelectedPlaylistIds(if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id)
+                                    selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                                 } else {
                                     onOpenPlaylist(pl.id)
                                 }
                             },
                             onLongClick = {
-                                updateSelectedPlaylistIds(if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id)
+                                selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                             },
                             onMoreClick = { onPlaylistMore(pl) },
                             modifier = Modifier.testTag("playlist_card_${pl.id}")
@@ -603,13 +580,13 @@ fun PlaylistsLibraryPane(
                             selectionMode = selectedPlaylistIds.isNotEmpty(),
                             onClick = {
                                 if (selectedPlaylistIds.isNotEmpty()) {
-                                    updateSelectedPlaylistIds(if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id)
+                                    selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                                 } else {
                                     onOpenPlaylist(pl.id)
                                 }
                             },
                             onLongClick = {
-                                updateSelectedPlaylistIds(if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id)
+                                selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                             },
                             onMoreClick = { onPlaylistMore(pl) },
                             onSwipePlayNext = {

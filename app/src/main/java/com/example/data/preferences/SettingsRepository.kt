@@ -37,6 +37,7 @@ import com.example.core.model.SearchFabAction
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeConfig
+import com.example.player.WhiteNoisePreset
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.generateRandomStartupThemeConfig
 import kotlinx.coroutines.flow.Flow
@@ -250,7 +251,9 @@ data class AppSettingsSnapshot(
     val developerRemoveLowModeLimits: Boolean = false,
     val developerSimulateLowEndDevice: Boolean = false,
     // App Updates
-    val autoCheckGitHubUpdates: Boolean = true
+    val autoCheckGitHubUpdates: Boolean = true,
+    // Saved White Noise Custom Presets
+    val savedWhiteNoisePresets: List<WhiteNoisePreset> = emptyList()
 ) {
     fun playShuffleFabActionFor(page: PlayShuffleFabPage): PlayShuffleFabAction = when (page) {
         PlayShuffleFabPage.HOME -> homePlayFabAction

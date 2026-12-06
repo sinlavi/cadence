@@ -69,9 +69,6 @@ class AppContainer(private val application: Application) {
             tagEditorEngine = tagEditorEngine
         )
     }
-    val whiteNoiseEngine by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        com.example.player.WhiteNoiseEngine(application) { playerConnection }
-    }
     var sleepTimerController: SleepTimerController? = null
 
     val cacheHelper by lazy(LazyThreadSafetyMode.PUBLICATION) {

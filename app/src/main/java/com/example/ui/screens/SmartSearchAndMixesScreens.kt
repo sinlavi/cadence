@@ -74,16 +74,18 @@ import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
-import com.example.ui.components.AdaptiveSelectionBatchActionBar
+import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
+import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
@@ -393,6 +395,87 @@ fun SmartSearchScreen(
         )
     }
 
+    val smartBatchTools = LocalBatchActionTools.current
+    val smartChosen = remember(results, selectedIds) { results.filter { it.id in selectedIds } }
+    RegisterBatchActionBarOverlay(
+        ownerKey = "smart_search_screen",
+        config = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+            key = "smart_search_screen",
+            selectedCount = selectedIds.size,
+            onCancel = { selectedIds = emptySet() },
+            onSelectAll = { selectedIds = results.map { it.id }.toSet() },
+            onInvertSelection = {
+                selectedIds = results.filter { it.id !in selectedIds }.map { it.id }.toSet()
+            },
+            onPlayNow = {
+                if (smartChosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(smartChosen, 0)
+                selectedIds = emptySet()
+            },
+            onPlayNext = {
+                if (smartChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addPlayNext(smartChosen)
+                    viewModel.showMessage("Queued ${smartChosen.size} track(s) next.")
+                }
+                selectedIds = emptySet()
+            },
+            onAddToQueue = {
+                if (smartChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addToEnd(smartChosen)
+                    viewModel.showMessage("Added ${smartChosen.size} track(s) to queue.")
+                }
+                selectedIds = emptySet()
+            },
+            onAddToPlaylist = {
+                onAddToPlaylist(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onToggleFavorite = smartBatchTools?.let { tools ->
+                {
+                    if (smartChosen.isNotEmpty()) tools.onToggleFavoriteBatch(smartChosen)
+                    selectedIds = emptySet()
+                }
+            },
+            onTrimSelected = if (smartBatchTools != null && selectedIds.size == 1) {
+                {
+                    val id = selectedIds.first()
+                    selectedIds = emptySet()
+                    smartBatchTools.onOpenTrimmer(id)
+                }
+            } else null,
+            onMergeSelected = if (smartBatchTools != null && smartChosen.size >= 2) {
+                {
+                    val ids = smartChosen.map { it.id }
+                    selectedIds = emptySet()
+                    smartBatchTools.onOpenMerger(ids)
+                }
+            } else null,
+            onExportM3u = smartBatchTools?.let { tools ->
+                {
+                    if (smartChosen.isNotEmpty()) tools.onExportM3u8("cadence_smart_search.m3u8", smartChosen)
+                    selectedIds = emptySet()
+                }
+            },
+            onShareTracklistText = smartBatchTools?.let { tools ->
+                {
+                    if (smartChosen.isNotEmpty()) tools.onShareTracklistText(smartChosen)
+                    selectedIds = emptySet()
+                }
+            },
+            onShare = {
+                if (smartChosen.isNotEmpty()) viewModel.shareTracks(smartChosen)
+                selectedIds = emptySet()
+            },
+            onDelete = if (smartBatchTools != null && smartChosen.isNotEmpty()) {
+                {
+                    smartBatchTools.onRequestDeleteTracks(smartChosen) {
+                        selectedIds = emptySet()
+                    }
+                }
+            } else null,
+            showSelectAll = true
+        )
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -402,102 +485,48 @@ fun SmartSearchScreen(
             .imePadding()
             .testTag("smart_search_screen")
     ) {
-        AdaptiveSelectionBatchActionBar(
-            active = selectedIds.isNotEmpty(),
-            ownerKey = "smart_search_screen",
-            selectedCount = selectedIds.size,
-            onCancel = { selectedIds = emptySet() },
-            onSelectAll = { selectedIds = results.map { it.id }.toSet() },
-            onPlayNow = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
-                selectedIds = emptySet()
-            },
-            onShufflePlay = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen.shuffled(), 0, shuffle = true)
-                selectedIds = emptySet()
-            },
-            onPlayNext = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) {
-                    viewModel.container.playerConnection.addPlayNext(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
-                }
-                selectedIds = emptySet()
-            },
-            onAddToQueue = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) {
-                    viewModel.container.playerConnection.addToEnd(chosen)
-                    viewModel.showMessage("Added ${chosen.size} track(s) to queue.")
-                }
-                selectedIds = emptySet()
-            },
-            onAddToPlaylist = {
-                onAddToPlaylist(selectedIds.toList())
-                selectedIds = emptySet()
-            },
-            onToggleFavoriteSelected = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) viewModel.toggleFavoriteTracks(chosen)
-                selectedIds = emptySet()
-            },
-            onInvertSelection = {
-                selectedIds = results.map { it.id }.toSet() - selectedIds
-            },
-            onShare = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) viewModel.shareTracks(chosen)
-                selectedIds = emptySet()
-            },
-            onShareTracklist = {
-                val chosen = results.filter { it.id in selectedIds }
-                if (chosen.isNotEmpty()) viewModel.shareTracklistAsText("Smart Search Results", chosen)
-                selectedIds = emptySet()
-            },
-            showSelectAll = false
-        )
-        CadenceAdaptiveTopBar(
-            elevation = 0.dp,
-            modifier = Modifier.cadenceDoubleTapHeaderToTop(
-                enabled = gesturePrefs.doubleTapHeaderScrollTop && results.isNotEmpty(),
-                hapticEnabled = gesturePrefs.hapticFeedback
-            ) {
-                scope.launch { resultsListState.scrollToItem(0) }
-            },
-            title = {
-                Text(
-                    text = "Smart Rule Search",
-                    style = MaterialTheme.typography.h6,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
-            actions = {
-                IconButton(
-                    onClick = {
-                        viewModel.updateSmartSearchDefinition(viewModel.defaultSmartSearchDefinition())
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+        run {
+            CadenceAdaptiveTopBar(
+                elevation = 0.dp,
+                modifier = Modifier.cadenceDoubleTapHeaderToTop(
+                    enabled = gesturePrefs.doubleTapHeaderScrollTop && results.isNotEmpty(),
+                    hapticEnabled = gesturePrefs.hapticFeedback
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reset Rules")
+                    scope.launch { resultsListState.scrollToItem(0) }
+                },
+                title = {
+                    Text(
+                        text = "Smart Rule Search",
+                        style = MaterialTheme.typography.h6,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            viewModel.updateSmartSearchDefinition(viewModel.defaultSmartSearchDefinition())
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Reset Rules")
+                    }
+                    IconButton(
+                        onClick = { showSaveDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("smart_search_save_playlist")
+                    ) {
+                        Icon(AppIcons.Save, contentDescription = "Save as Smart Playlist")
+                    }
                 }
-                IconButton(
-                    onClick = { showSaveDialog = true },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("smart_search_save_playlist")
-                ) {
-                    Icon(AppIcons.Save, contentDescription = "Save as Smart Playlist")
-                }
-            }
-        )
+            )
+        }
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
         val showSmartSearchSelectAllFab = results.isNotEmpty() || selectedIds.isNotEmpty()

@@ -2,12 +2,9 @@ package com.example.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,87 +23,71 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
-import androidx.compose.material.ButtonDefaults
-import androidx.compose.material.Checkbox
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
-import androidx.compose.material.ExperimentalMaterialApi
-import androidx.compose.material.ExtendedFloatingActionButton
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
-import androidx.compose.material.LocalMinimumInteractiveComponentEnforcement
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
-import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.model.LrcLine
-import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.player.PlaybackProgressState
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.LocalGesturePrefs
-import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
+import com.example.ui.components.cadencePressScale
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.cadenceButtonElevation
-import com.example.ui.theme.cadenceFabElevation
 import com.example.ui.theme.cadenceSurfaceElevation
 import com.example.ui.theme.tabular
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 internal object LyricsEditorOps {
     private val lineTagPrefixRegex = Regex("^(\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?])+\\s*")
@@ -233,20 +215,6 @@ internal object LyricsEditorOps {
             }
         }
         return out to sel
-    }
-
-    fun moveLine(
-        lines: List<LrcLine>,
-        fromIndex: Int,
-        toIndex: Int
-    ): List<LrcLine> {
-        if (fromIndex !in lines.indices || toIndex !in lines.indices || fromIndex == toIndex) {
-            return lines
-        }
-        val out = lines.toMutableList()
-        val item = out.removeAt(fromIndex)
-        out.add(toIndex, item)
-        return out
     }
 
     fun insertLineRelative(
@@ -430,10 +398,6 @@ internal object LyricsEditorOps {
         }
     }
 
-    /**
-     * Duplicates the user's selected text in place, or when no text is selected, duplicates
-     * the verse/stanza containing the cursor (or the current line if the lyrics form one large block).
-     */
     fun duplicatePlainSelectionOrVerse(value: TextFieldValue): Pair<TextFieldValue, Boolean> {
         val raw = value.text
         if (raw.isBlank()) return value to false
@@ -605,11 +569,6 @@ private class UndoRedoHistory<T>(private val maxEntries: Int = 40) {
         undoStack.add(current)
         return next
     }
-
-    fun clear() {
-        undoStack.clear()
-        redoStack.clear()
-    }
 }
 
 @Composable
@@ -619,22 +578,18 @@ internal fun PlainLyricsEditorContent(
     onPlainDraftChange: (String) -> Unit,
     onSyncToTimeline: (String) -> Unit,
     onSaveLyrics: () -> Unit,
-    onShowMessage: (String) -> Unit,
-    progressFlow: StateFlow<PlaybackProgressState>? = null,
-    isCurrentPlayingTrack: Boolean = false,
-    isPlaying: Boolean = false,
-    isBufferingForActiveTrack: Boolean = false,
-    onTogglePlayPause: (() -> Unit)? = null,
-    onSeekBy: ((Long) -> Unit)? = null
+    onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
 
     val history = remember(trackId) { UndoRedoHistory<String>() }
-
     var textFieldValue by remember(trackId) { mutableStateOf(TextFieldValue(plainDraft)) }
     var lastCommittedSnapshot by remember(trackId) { mutableStateOf(plainDraft) }
+    var plainOverflowOpen by remember { mutableStateOf(false) }
+
     LaunchedEffect(plainDraft) {
         if (plainDraft != textFieldValue.text) {
             val sel = textFieldValue.selection
@@ -648,7 +603,6 @@ internal fun PlainLyricsEditorContent(
         }
     }
 
-    // Debounced snapshot while typing freely so Undo reverts sensible editing chunks
     LaunchedEffect(plainDraft) {
         if (plainDraft != lastCommittedSnapshot) {
             delay(850L)
@@ -692,127 +646,75 @@ internal fun PlainLyricsEditorContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Studio Toolbar
-        Surface(color = ext.elevatedSurface, elevation = cadenceSurfaceElevation(2.dp)) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        // Single sleek top utility bar
+        Surface(color = ext.elevatedSurface, elevation = 0.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = hPad, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$nonEmptyCount lines • $sectionCount verses",
+                    style = MaterialTheme.typography.caption.tabular(),
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                EditorCompactActionChip(
+                    label = "Paste",
+                    icon = AppIcons.ContentPaste,
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (clipText.isNullOrBlank()) {
+                            onShowMessage("Clipboard is empty.")
+                        } else {
+                            val cur = textFieldValue
+                            val s = cur.selection.min.coerceIn(0, cur.text.length)
+                            val e = cur.selection.max.coerceIn(0, cur.text.length)
+                            val nextText = cur.text.substring(0, s) + clipText + cur.text.substring(e)
+                            applyPlainTransform(nextText)
+                            textFieldValue = TextFieldValue(nextText, TextRange(s + clipText.length))
+                        }
+                    }
+                )
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = { undoPlain() },
+                    enabled = history.canUndo,
+                    modifier = Modifier.size(38.dp).testTag("plain_undo_btn")
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        if (progressFlow != null) {
-                            LyricsSyncTimestampText(progressFlow = progressFlow)
-                        }
-                        Text(
-                            text = "$nonEmptyCount lines • $sectionCount sections",
-                            style = MaterialTheme.typography.caption.tabular(),
-                            color = ext.subtleText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = { undoPlain() },
-                        enabled = history.canUndo,
-                        modifier = Modifier.size(36.dp).testTag("plain_undo_btn")
-                    ) {
-                        Icon(
-                            AppIcons.Undo,
-                            contentDescription = "Undo",
-                            tint = if (history.canUndo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { redoPlain() },
-                        enabled = history.canRedo,
-                        modifier = Modifier.size(36.dp).testTag("plain_redo_btn")
-                    ) {
-                        Icon(
-                            AppIcons.Redo,
-                            contentDescription = "Redo",
-                            tint = if (history.canRedo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Icon(
+                        AppIcons.Undo,
+                        contentDescription = "Undo",
+                        tint = if (history.canUndo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-
-                if (onTogglePlayPause != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = CadenceSpacing.md, end = CadenceSpacing.md, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val plainPlayActive = isPlaying && isCurrentPlayingTrack
-                        Button(
-                            onClick = onTogglePlayPause,
-                            shape = MaterialTheme.shapes.small,
-                            elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                backgroundColor = if (plainPlayActive) ext.primaryContainer else MaterialTheme.colors.primary,
-                                contentColor = if (plainPlayActive) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("plain_play_pause_btn")
-                        ) {
-                            if (isBufferingForActiveTrack && isCurrentPlayingTrack) {
-                                CircularProgressIndicator(
-                                    color = if (plainPlayActive) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (plainPlayActive) AppIcons.Pause else Icons.Default.PlayArrow,
-                                    contentDescription = if (plainPlayActive) "Pause Track" else "Play Track",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel(if (plainPlayActive) "PAUSE" else "PLAY TRACK")
-                        }
-                        if (onSeekBy != null) {
-                            OutlinedButton(
-                                onClick = { onSeekBy(-5000L) },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.minimumInteractiveComponentSize(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                Icon(AppIcons.Replay5, contentDescription = "Back 5s", modifier = Modifier.size(16.dp))
-                            }
-                            OutlinedButton(
-                                onClick = { onSeekBy(5000L) },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.minimumInteractiveComponentSize(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                Icon(AppIcons.Forward5, contentDescription = "Forward 5s", modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
-                }
-
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = { redoPlain() },
+                    enabled = history.canRedo,
+                    modifier = Modifier.size(38.dp).testTag("plain_redo_btn")
                 ) {
-                    EditorCompactActionChip(
-                        label = if (textFieldValue.selection.length > 0) "Dup Selection" else "Dup Verse",
-                        icon = AppIcons.ContentCopy,
-                        highlighted = true,
-                        onClick = {
+                    Icon(
+                        AppIcons.Redo,
+                        contentDescription = "Redo",
+                        tint = if (history.canRedo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { plainOverflowOpen = true },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Writing helpers", modifier = Modifier.size(18.dp))
+                    }
+                    DropdownMenu(expanded = plainOverflowOpen, onDismissRequest = { plainOverflowOpen = false }) {
+                        DropdownMenuItem(onClick = {
+                            plainOverflowOpen = false
                             val (nextVal, wasVerse) = LyricsEditorOps.duplicatePlainSelectionOrVerse(textFieldValue)
                             if (nextVal.text != textFieldValue.text) {
                                 history.push(plainDraft)
@@ -821,13 +723,9 @@ internal fun PlainLyricsEditorContent(
                                 onPlainDraftChange(nextVal.text)
                                 onShowMessage(if (wasVerse) "Verse duplicated below." else "Duplicated selection.")
                             }
-                        },
-                        modifier = Modifier.testTag("plain_dup_verse_btn")
-                    )
-                    EditorCompactActionChip(
-                        label = "+ ♪ Break",
-                        icon = AppIcons.MusicNote,
-                        onClick = {
+                        }) { Text(if (textFieldValue.selection.length > 0) "Duplicate Selection" else "Duplicate Current Verse") }
+                        DropdownMenuItem(onClick = {
+                            plainOverflowOpen = false
                             val cur = textFieldValue
                             val pos = cur.selection.max.coerceIn(0, cur.text.length)
                             val prefix = if (pos > 0 && cur.text[pos - 1] != '\n') "\n♪\n" else "♪\n"
@@ -835,30 +733,9 @@ internal fun PlainLyricsEditorContent(
                             val newCursor = pos + prefix.length
                             applyPlainTransform(nextText)
                             textFieldValue = TextFieldValue(nextText, TextRange(newCursor))
-                        }
-                    )
-                    EditorCompactActionChip(
-                        label = "Paste",
-                        icon = AppIcons.ContentPaste,
-                        onClick = {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                            if (clipText.isNullOrBlank()) {
-                                onShowMessage("Clipboard is empty.")
-                            } else {
-                                val cur = textFieldValue
-                                val s = cur.selection.min.coerceIn(0, cur.text.length)
-                                val e = cur.selection.max.coerceIn(0, cur.text.length)
-                                val nextText = cur.text.substring(0, s) + clipText + cur.text.substring(e)
-                                applyPlainTransform(nextText)
-                                textFieldValue = TextFieldValue(nextText, TextRange(s + clipText.length))
-                            }
-                        }
-                    )
-                    EditorCompactActionChip(
-                        label = "Clean Tags",
-                        icon = AppIcons.AutoFixHigh,
-                        onClick = {
+                        }) { Text("Insert ♪ Instrumental Break") }
+                        DropdownMenuItem(onClick = {
+                            plainOverflowOpen = false
                             val cleaned = LyricsEditorOps.stripTimestampsAndCleanPlainText(plainDraft)
                             if (cleaned != plainDraft) {
                                 applyPlainTransform(cleaned)
@@ -866,31 +743,31 @@ internal fun PlainLyricsEditorContent(
                             } else {
                                 onShowMessage("Lyrics are already clean.")
                             }
-                        }
-                    )
-                    EditorCompactActionChip(
-                        label = "Capitalize",
-                        icon = AppIcons.TextFields,
-                        onClick = {
+                        }) { Text("Clean LRC Timestamps") }
+                        DropdownMenuItem(onClick = {
+                            plainOverflowOpen = false
                             val capped = LyricsEditorOps.smartCapitalizeLines(plainDraft)
                             if (capped != plainDraft) {
                                 applyPlainTransform(capped)
                                 onShowMessage("Capitalized line starts.")
                             }
-                        }
-                    )
+                        }) { Text("Capitalize Line Starts") }
+                    }
                 }
             }
         }
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-        // Raw Text Area
+        // Borderless Full-Bleed Writing Pad
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg, vertical = CadenceSpacing.sm)
+                .background(MaterialTheme.colors.surface)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = hPad, vertical = CadenceSpacing.md)
         ) {
-            OutlinedTextField(
+            BasicTextField(
                 value = textFieldValue,
                 onValueChange = { nextVal ->
                     textFieldValue = nextVal
@@ -898,41 +775,59 @@ internal fun PlainLyricsEditorContent(
                         onPlainDraftChange(nextVal.text)
                     }
                 },
-                label = { Text("Paste or write lyrics (blank line separates verses)") },
-                modifier = Modifier.fillMaxSize()
+                textStyle = MaterialTheme.typography.body1.copy(
+                    color = MaterialTheme.colors.onSurface,
+                    lineHeight = 26.sp
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colors.primary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 260.dp)
+                    .testTag("plain_lyrics_borderless_input"),
+                decorationBox = { innerTextField ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (textFieldValue.text.isEmpty()) {
+                            Text(
+                                text = "Write or paste lyrics directly here…\n\nLeave a blank line between verses, then tap Sync Timeline below.",
+                                style = MaterialTheme.typography.body1.copy(lineHeight = 26.sp),
+                                color = ext.subtleText.copy(alpha = 0.6f)
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
             )
         }
 
-        // Bottom CTA Bar
         Surface(color = MaterialTheme.colors.surface, elevation = cadenceSurfaceElevation(4.dp)) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg, vertical = CadenceSpacing.sm),
+                        .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                 ) {
                     OutlinedButton(
-                        onClick = { onSyncToTimeline(plainDraft) },
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        SingleLineButtonLabel("SYNC TIMELINE", style = MaterialTheme.typography.button)
-                    }
-                    Button(
                         onClick = onSaveLyrics,
                         shape = MaterialTheme.shapes.small,
-                        elevation = cadenceButtonElevation(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp),
-                        modifier = Modifier.weight(1f)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1f).testTag("plain_save_btn")
                     ) {
                         Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        SingleLineButtonLabel("SAVE LYRICS", style = MaterialTheme.typography.button)
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineButtonLabel("Save", style = MaterialTheme.typography.button)
+                    }
+                    Button(
+                        onClick = { onSyncToTimeline(plainDraft) },
+                        shape = MaterialTheme.shapes.small,
+                        elevation = cadenceButtonElevation(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.weight(1.35f).testTag("plain_sync_timeline_btn")
+                    ) {
+                        Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineButtonLabel("Sync Timeline", style = MaterialTheme.typography.button)
                     }
                 }
             }
@@ -940,96 +835,35 @@ internal fun PlainLyricsEditorContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterialApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TimelineSyncEditorContent(
     trackId: Long,
-    track: TrackEntity?,
     lines: List<LrcLine>,
     selectedLineIdx: Int,
     onSelectedLineIdxChange: (Int) -> Unit,
     activeLineIdx: Int,
-    isCurrentPlayingTrack: Boolean,
-    isPlaying: Boolean,
-    isBufferingForActiveTrack: Boolean,
     syncListState: LazyListState,
     progressFlow: StateFlow<PlaybackProgressState>,
-    onTogglePlayPause: () -> Unit,
-    onSeekBy: (Long) -> Unit,
     onSeekToLine: (LrcLine) -> Unit,
     onUpdateLines: (List<LrcLine>) -> Unit,
     onStampFocusedLine: (Int, Long) -> Int,
     onShiftAll: (Long) -> Unit,
-    onSaveLyrics: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSaveLyrics: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val ext = LocalCadenceTheme.current
-    val haptic = LocalHapticFeedback.current
-    val gesturePrefs = LocalGesturePrefs.current
-    val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
 
     val history = remember(trackId) { UndoRedoHistory<List<LrcLine>>() }
     var lastTextEditLineId by remember(trackId) { mutableStateOf<String?>(null) }
-    var multiSelectedIndices by remember(trackId) { mutableStateOf<Set<Int>>(emptySet()) }
-    val multiSelectMode = multiSelectedIndices.isNotEmpty()
     var headerMenuOpen by remember { mutableStateOf(false) }
-
-    // Track drag baseline so one drag-reorder gesture equals one Undo step
-    var dragUndoBaseline by remember(trackId) { mutableStateOf<List<LrcLine>?>(null) }
-    val focusRequesters = remember(trackId) { mutableMapOf<String, FocusRequester>() }
-    var pendingFocusRequestLineId by remember(trackId) { mutableStateOf<String?>(null) }
-
-    BackHandler(enabled = multiSelectMode) {
-        multiSelectedIndices = emptySet()
-    }
-
-    LaunchedEffect(lines.size) {
-        if (multiSelectedIndices.any { it !in lines.indices }) {
-            multiSelectedIndices = multiSelectedIndices.filter { it in lines.indices }.toSet()
-        }
-        val validIds = lines.mapTo(HashSet(lines.size)) { it.id }
-        focusRequesters.keys.retainAll(validIds)
-    }
-
-    // Smoothly scroll to the focused line and ensure the tools strip below it fits cleanly in viewport
-    LaunchedEffect(selectedLineIdx, lines.size, multiSelectMode) {
-        if (multiSelectMode || selectedLineIdx !in lines.indices) return@LaunchedEffect
-        val info = syncListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedLineIdx }
-        val startOffset = syncListState.layoutInfo.viewportStartOffset
-        val endOffset = syncListState.layoutInfo.viewportEndOffset
-        if (info == null) {
-            syncListState.animateScrollToItem((selectedLineIdx - 1).coerceAtLeast(0))
-        } else if (info.offset < startOffset + 8) {
-            syncListState.animateScrollToItem(selectedLineIdx)
-        } else if (info.offset + info.size > endOffset - 16) {
-            syncListState.animateScrollToItem((selectedLineIdx - 1).coerceAtLeast(0))
-        }
-        // Re-check after focused tools expand underneath so the tool strip isn't clipped below fold
-        delay(60L)
-        val expandedInfo = syncListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedLineIdx }
-        val updatedEnd = syncListState.layoutInfo.viewportEndOffset
-        if (expandedInfo != null && expandedInfo.offset + expandedInfo.size > updatedEnd - 12) {
-            val neededDelta = (expandedInfo.offset + expandedInfo.size) - (updatedEnd - 12)
-            if (neededDelta > 0) {
-                syncListState.animateScrollToItem(selectedLineIdx)
-            }
-        }
-    }
-
-    LaunchedEffect(pendingFocusRequestLineId, lines.size) {
-        val targetId = pendingFocusRequestLineId ?: return@LaunchedEffect
-        delay(40L)
-        runCatching { focusRequesters[targetId]?.requestFocus() }
-        pendingFocusRequestLineId = null
-    }
 
     fun mutateLines(
         nextLines: List<LrcLine>,
         nextSelectedFocus: Int = selectedLineIdx,
-        nextMultiSelection: Set<Int> = multiSelectedIndices,
-        recordUndo: Boolean = true,
-        requestTextFocus: Boolean = false
+        recordUndo: Boolean = true
     ) {
         if (recordUndo && nextLines != lines) {
             history.push(lines)
@@ -1037,15 +871,10 @@ internal fun TimelineSyncEditorContent(
         }
         onUpdateLines(nextLines)
         if (nextLines.isNotEmpty()) {
-            val clamped = nextSelectedFocus.coerceIn(0, nextLines.lastIndex)
-            onSelectedLineIdxChange(clamped)
-            if (requestTextFocus) {
-                pendingFocusRequestLineId = nextLines[clamped].id
-            }
+            onSelectedLineIdxChange(nextSelectedFocus.coerceIn(0, nextLines.lastIndex))
         } else {
             onSelectedLineIdxChange(0)
         }
-        multiSelectedIndices = nextMultiSelection.filter { it in nextLines.indices }.toSet()
     }
 
     fun undoSync() {
@@ -1053,7 +882,6 @@ internal fun TimelineSyncEditorContent(
         lastTextEditLineId = null
         onUpdateLines(prev)
         onSelectedLineIdxChange(selectedLineIdx.coerceIn(0, (prev.size - 1).coerceAtLeast(0)))
-        multiSelectedIndices = multiSelectedIndices.filter { it in prev.indices }.toSet()
     }
 
     fun redoSync() {
@@ -1061,71 +889,32 @@ internal fun TimelineSyncEditorContent(
         lastTextEditLineId = null
         onUpdateLines(next)
         onSelectedLineIdxChange(selectedLineIdx.coerceIn(0, (next.size - 1).coerceAtLeast(0)))
-        multiSelectedIndices = multiSelectedIndices.filter { it in next.indices }.toSet()
     }
 
-    fun toggleMultiSelection(idx: Int) {
-        multiSelectedIndices = if (idx in multiSelectedIndices) {
-            multiSelectedIndices - idx
-        } else {
-            multiSelectedIndices + idx
+    fun duplicateVerseRange(verseRange: Set<Int>, sectionLabel: String? = null) {
+        val sorted = verseRange.filter { it in lines.indices }.sorted()
+        if (sorted.isEmpty()) return
+        val lastIdx = sorted.last()
+        val insertAt = lastIdx + 1
+        val needsBlankBreak = sorted.size > 1 && lines[lastIdx].text.isNotBlank() &&
+            lines.getOrNull(insertAt)?.text?.isNotBlank() != false
+        val copies = sorted.map { idx ->
+            lines[idx].copy(id = LrcParser.nextLineId(), timeMs = null, words = emptyList())
         }
+        val out = lines.toMutableList()
+        var newStart = insertAt
+        if (needsBlankBreak) {
+            out.add(insertAt, LrcLine(id = LrcParser.nextLineId(), timeMs = null, text = ""))
+            newStart = insertAt + 1
+        }
+        out.addAll(newStart, copies)
+        mutateLines(out, nextSelectedFocus = newStart)
+        onShowMessage(sectionLabel ?: "Duplicated verse below.")
     }
 
-    fun selectVerseAt(anchorIdx: Int) {
-        if (lines.isEmpty()) return
-        val verse = LyricsEditorOps.findVerseRange(lines, anchorIdx.coerceIn(0, lines.lastIndex))
-        if (verse.isNotEmpty()) {
-            multiSelectedIndices = verse
-            onShowMessage("Selected verse (${verse.size} lines).")
-        }
-    }
-
-    fun focusLine(idx: Int, requestInputFocus: Boolean = true) {
-        if (idx !in lines.indices) return
-        onSelectedLineIdxChange(idx)
-        val line = lines[idx]
-        if (requestInputFocus) {
-            pendingFocusRequestLineId = line.id
-        }
-    }
-
-    val reorderState = rememberDragReorderListState(
-        listState = syncListState,
-        itemKeys = { lines.map { it.id } },
-        onMove = { fromIdx, toIdx ->
-            if (fromIdx in lines.indices && toIdx in lines.indices && fromIdx != toIdx) {
-                if (dragUndoBaseline == null) {
-                    dragUndoBaseline = lines
-                }
-                val focusedId = lines.getOrNull(selectedLineIdx)?.id
-                val selectedIds = multiSelectedIndices.mapNotNull { lines.getOrNull(it)?.id }.toSet()
-                val reordered = LyricsEditorOps.moveLine(lines, fromIdx, toIdx)
-                onUpdateLines(reordered)
-                if (focusedId != null) {
-                    val newFocus = reordered.indexOfFirst { it.id == focusedId }
-                    if (newFocus >= 0) onSelectedLineIdxChange(newFocus)
-                }
-                if (selectedIds.isNotEmpty()) {
-                    multiSelectedIndices = reordered.indices.filter { reordered[it].id in selectedIds }.toSet()
-                }
-            }
-        },
-        onDragEnd = {
-            dragUndoBaseline?.let { baseline ->
-                if (baseline != lines) {
-                    history.push(baseline)
-                    lastTextEditLineId = null
-                }
-            }
-            dragUndoBaseline = null
-        }
-    )
-
-    val nonEmptyCount = remember(lines) { lines.count { it.text.isNotBlank() } }
     val syncedCount = remember(lines) { lines.count { it.timeMs != null } }
     val stanzaIndices = remember(lines) {
-        val map = HashMap<Int, Pair<Int, Int>>() // startLineIdx -> (sectionNum, lineCount)
+        val map = HashMap<Int, Pair<Int, Int>>()
         var sec = 0
         var i = 0
         while (i < lines.size) {
@@ -1145,392 +934,120 @@ internal fun TimelineSyncEditorContent(
         map
     }
 
+    var dragUndoRecorded by remember(trackId) { mutableStateOf(false) }
+    val dragReorderState = rememberDragReorderListState(
+        listState = syncListState,
+        itemKeys = { lines.map { it.id } },
+        onMove = { from, to ->
+            if (from in lines.indices && to in lines.indices && from != to) {
+                if (!dragUndoRecorded) {
+                    history.push(lines)
+                    lastTextEditLineId = null
+                    dragUndoRecorded = true
+                }
+                val mutable = lines.toMutableList()
+                val moved = mutable.removeAt(from)
+                mutable.add(to, moved)
+                val nextFocus = when (selectedLineIdx) {
+                    from -> to
+                    in (from + 1)..to -> selectedLineIdx - 1
+                    in to until from -> selectedLineIdx + 1
+                    else -> selectedLineIdx
+                }
+                onUpdateLines(mutable)
+                if (mutable.isNotEmpty()) {
+                    onSelectedLineIdxChange(nextFocus.coerceIn(0, mutable.lastIndex))
+                }
+            }
+        },
+        onDragEnd = {
+            dragUndoRecorded = false
+        }
+    )
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Studio Transport & Sync Header
-        Surface(color = ext.elevatedSurface, elevation = cadenceSurfaceElevation(2.dp)) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Row 1: Clock + Sync stats + Undo/Redo + Tools Menu
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+        // Single Sleek Status & Essential Actions Strip
+        Surface(color = ext.elevatedSurface, elevation = 0.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = hPad, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LyricsSyncTimestampText(progressFlow = progressFlow)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "$syncedCount / ${lines.size} synced",
+                        style = MaterialTheme.typography.caption.tabular(),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Tap any line to edit • Drag ≡ to move",
+                        style = MaterialTheme.typography.overline,
+                        color = ext.subtleText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { undoSync() },
+                    enabled = history.canUndo,
+                    modifier = Modifier.size(38.dp).testTag("sync_undo_btn")
                 ) {
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        LyricsSyncTimestampText(progressFlow = progressFlow)
-                        Text(
-                            text = "$syncedCount/$nonEmptyCount synced • ${stanzaIndices.size} sections",
-                            style = MaterialTheme.typography.overline.tabular(),
-                            color = ext.subtleText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Icon(
+                        AppIcons.Undo,
+                        contentDescription = "Undo",
+                        tint = if (history.canUndo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { redoSync() },
+                    enabled = history.canRedo,
+                    modifier = Modifier.size(38.dp).testTag("sync_redo_btn")
+                ) {
+                    Icon(
+                        AppIcons.Redo,
+                        contentDescription = "Redo",
+                        tint = if (history.canRedo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val (next, insertedIdx) = LyricsEditorOps.insertLineRelative(
+                            lines = lines,
+                            anchorIndex = selectedLineIdx,
+                            after = true,
+                            text = ""
                         )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { undoSync() },
-                            enabled = history.canUndo,
-                            modifier = Modifier.size(36.dp).testTag("sync_undo_btn")
-                        ) {
-                            Icon(
-                                AppIcons.Undo,
-                                contentDescription = "Undo",
-                                tint = if (history.canUndo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { redoSync() },
-                            enabled = history.canRedo,
-                            modifier = Modifier.size(36.dp).testTag("sync_redo_btn")
-                        ) {
-                            Icon(
-                                AppIcons.Redo,
-                                contentDescription = "Redo",
-                                tint = if (history.canRedo) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Box {
-                            IconButton(
-                                onClick = { headerMenuOpen = true },
-                                modifier = Modifier.size(36.dp).testTag("sync_tools_menu_btn")
-                            ) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Sync Tools", modifier = Modifier.size(20.dp))
-                            }
-                            DropdownMenu(expanded = headerMenuOpen, onDismissRequest = { headerMenuOpen = false }) {
-                                DropdownMenuItem(
-                                    enabled = lines.isNotEmpty(),
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        selectVerseAt(selectedLineIdx)
-                                    }
-                                ) { Text("Select Current Verse") }
-                                DropdownMenuItem(
-                                    enabled = lines.isNotEmpty(),
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        val unsynced = lines.indices.filter {
-                                            lines[it].timeMs == null && lines[it].text.isNotBlank()
-                                        }.toSet()
-                                        if (unsynced.isEmpty()) {
-                                            onShowMessage("All lyric lines are already synced.")
-                                        } else {
-                                            multiSelectedIndices = unsynced
-                                        }
-                                    }
-                                ) { Text("Select All Unsynced") }
-                                DropdownMenuItem(
-                                    enabled = lines.isNotEmpty(),
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        multiSelectedIndices = lines.indices.toSet()
-                                    }
-                                ) { Text("Select All Lines") }
-                                Divider()
-                                DropdownMenuItem(
-                                    enabled = syncedCount > 0,
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        history.push(lines)
-                                        onShiftAll(-500L)
-                                        onShowMessage("Shifted all lines -0.5s")
-                                    }
-                                ) { Text("Shift All Timestamps -0.5s") }
-                                DropdownMenuItem(
-                                    enabled = syncedCount > 0,
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        history.push(lines)
-                                        onShiftAll(500L)
-                                        onShowMessage("Shifted all lines +0.5s")
-                                    }
-                                ) { Text("Shift All Timestamps +0.5s") }
-                                DropdownMenuItem(
-                                    enabled = lines.size > 1,
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        mutateLines(LyricsEditorOps.sortLinesByTimestamp(lines), nextSelectedFocus = 0)
-                                        onShowMessage("Sorted timeline by timestamp.")
-                                    }
-                                ) { Text("Sort Lines by Timestamp") }
-                                DropdownMenuItem(
-                                    enabled = syncedCount > 0,
-                                    onClick = {
-                                        headerMenuOpen = false
-                                        mutateLines(
-                                            LyricsEditorOps.clearSelectedTimestamps(lines, lines.indices.toSet())
-                                        )
-                                        onShowMessage("Cleared all timestamps.")
-                                    }
-                                ) { Text("Clear All Timestamps") }
-                            }
-                        }
-                    }
-                }
-
-                // Row 2: AudioTrimmer-style Player Transport Bar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CadenceSpacing.md, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        mutateLines(next, nextSelectedFocus = insertedIdx)
+                    },
+                    modifier = Modifier.size(38.dp).testTag("sync_add_line_btn")
                 ) {
-                    val syncPlayActive = isPlaying && isCurrentPlayingTrack
-                    Button(
-                        onClick = onTogglePlayPause,
-                        shape = MaterialTheme.shapes.small,
-                        elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = if (syncPlayActive) ext.primaryContainer else MaterialTheme.colors.primary,
-                            contentColor = if (syncPlayActive) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("sync_play_pause_btn")
-                    ) {
-                        if (isBufferingForActiveTrack && isCurrentPlayingTrack) {
-                            CircularProgressIndicator(
-                                color = if (syncPlayActive) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary,
-                                strokeWidth = 2.2.dp,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .testTag("lyrics_play_buffering_spinner")
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel("BUFFERING…")
-                        } else {
-                            Icon(
-                                imageVector = if (syncPlayActive) AppIcons.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (syncPlayActive) "Pause Track" else "Play Track",
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel(if (syncPlayActive) "PAUSE" else "PLAY TRACK")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { onSeekBy(-5000L) },
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Icon(AppIcons.Replay5, contentDescription = "Back 5s", modifier = Modifier.size(16.dp))
-                    }
-                    OutlinedButton(
-                        onClick = { onSeekBy(5000L) },
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Icon(AppIcons.Forward5, contentDescription = "Forward 5s", modifier = Modifier.size(16.dp))
-                    }
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = "Add line below",
+                        tint = MaterialTheme.colors.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-
-                // Row 3: Primary Stamp, Add, Save
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = CadenceSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = {
-                            if (lines.isNotEmpty()) {
-                                history.push(lines)
-                                lastTextEditLineId = null
-                                val idx = selectedLineIdx.coerceIn(0, lines.lastIndex)
-                                val nextIdx = onStampFocusedLine(idx, progressFlow.value.positionMs)
-                                onSelectedLineIdxChange(nextIdx)
-                            }
-                        },
-                        shape = MaterialTheme.shapes.small,
-                        elevation = cadenceButtonElevation(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.weight(1f).testTag("stamp_time_button")
+                Box {
+                    IconButton(
+                        onClick = { headerMenuOpen = true },
+                        modifier = Modifier.size(38.dp).testTag("sync_tools_menu_btn")
                     ) {
-                        Icon(AppIcons.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        SingleLineButtonLabel(
-                            text = if (lines.isEmpty()) "ADD LINE TO STAMP" else "STAMP #${selectedLineIdx + 1} & NEXT",
-                            style = MaterialTheme.typography.caption
-                        )
+                        Icon(Icons.Default.MoreVert, contentDescription = "Timeline actions", modifier = Modifier.size(19.dp))
                     }
-                    OutlinedButton(
-                        onClick = {
-                            val (next, insertedIdx) = LyricsEditorOps.insertLineRelative(
-                                lines = lines,
-                                anchorIndex = selectedLineIdx,
-                                after = true,
-                                text = ""
-                            )
-                            mutateLines(next, nextSelectedFocus = insertedIdx, requestTextFocus = true)
-                        },
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("sync_add_line_btn")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Insert line below", modifier = Modifier.size(18.dp))
-                    }
-                    Button(
-                        onClick = onSaveLyrics,
-                        shape = MaterialTheme.shapes.small,
-                        elevation = cadenceButtonElevation(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("sync_save_btn")
-                    ) {
-                        Icon(AppIcons.Save, contentDescription = "Save LRC", modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-
-                // Row 3: Verses & Sync Utility Strip OR Multi-Select Batch Action Strip (drag handles replace Up/Down)
-                if (multiSelectMode) {
-                    Surface(color = ext.primaryContainer.copy(alpha = 0.72f), modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${multiSelectedIndices.size} sel",
-                                style = MaterialTheme.typography.caption.tabular().copy(fontWeight = FontWeight.Bold),
-                                color = ext.onPrimaryContainer,
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                            EditorCompactActionChip(
-                                label = "Verse",
-                                icon = AppIcons.SelectAll,
-                                onClick = { selectVerseAt(multiSelectedIndices.minOrNull() ?: selectedLineIdx) },
-                                modifier = Modifier.testTag("sync_batch_verse_btn")
-                            )
-                            EditorCompactActionChip(
-                                label = "Duplicate",
-                                icon = AppIcons.ContentCopy,
-                                highlighted = true,
-                                onClick = {
-                                    val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(
-                                        lines = lines,
-                                        selectedIndices = multiSelectedIndices,
-                                        clearTimestamps = true
-                                    )
-                                    val focus = newSel.minOrNull() ?: selectedLineIdx
-                                    mutateLines(next, nextSelectedFocus = focus, nextMultiSelection = newSel)
-                                    onShowMessage("Duplicated ${newSel.size} line(s) ready to stamp.")
-                                },
-                                modifier = Modifier.testTag("sync_batch_dup_btn")
-                            )
-                            EditorCompactActionChip(
-                                label = "-0.1s",
-                                onClick = {
-                                    mutateLines(LyricsEditorOps.shiftSelectedTimestamps(lines, multiSelectedIndices, -100L))
-                                }
-                            )
-                            EditorCompactActionChip(
-                                label = "+0.1s",
-                                onClick = {
-                                    mutateLines(LyricsEditorOps.shiftSelectedTimestamps(lines, multiSelectedIndices, 100L))
-                                }
-                            )
-                            if (multiSelectedIndices.size >= 2) {
-                                EditorCompactActionChip(
-                                    label = "Merge",
-                                    icon = AppIcons.MergeType,
-                                    onClick = {
-                                        val (next, newSel) = LyricsEditorOps.mergeSelectedLines(lines, multiSelectedIndices)
-                                        mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: 0, nextMultiSelection = newSel)
-                                    }
-                                )
-                            }
-                            EditorCompactActionChip(
-                                label = "Clear Time",
-                                onClick = {
-                                    mutateLines(LyricsEditorOps.clearSelectedTimestamps(lines, multiSelectedIndices))
-                                }
-                            )
-                            EditorCompactActionChip(
-                                label = "Delete",
-                                icon = Icons.Default.Delete,
-                                onClick = {
-                                    val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, multiSelectedIndices)
-                                    mutateLines(next, nextSelectedFocus = focus, nextMultiSelection = emptySet())
-                                }
-                            )
-                            EditorCompactActionChip(
-                                label = "Clear",
-                                icon = Icons.Default.Close,
-                                onClick = { multiSelectedIndices = emptySet() }
-                            )
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        EditorCompactActionChip(
-                            label = "Select All",
-                            icon = AppIcons.SelectAll,
+                    DropdownMenu(expanded = headerMenuOpen, onDismissRequest = { headerMenuOpen = false }) {
+                        DropdownMenuItem(
                             enabled = lines.isNotEmpty(),
                             onClick = {
-                                multiSelectedIndices = lines.indices.toSet()
-                            }
-                        )
-                        EditorCompactActionChip(
-                            label = "Dup Line",
-                            icon = AppIcons.ContentCopy,
-                            enabled = lines.isNotEmpty(),
-                            onClick = {
-                                val idx = selectedLineIdx.coerceIn(0, lines.lastIndex)
-                                val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, setOf(idx), clearTimestamps = true)
-                                mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: idx)
-                            },
-                            modifier = Modifier.testTag("sync_quick_dup_line_btn")
-                        )
-                        EditorCompactActionChip(
-                            label = "Dup Verse",
-                            icon = AppIcons.Lyrics,
-                            enabled = lines.isNotEmpty(),
-                            onClick = {
-                                val idx = selectedLineIdx.coerceIn(0, lines.lastIndex)
-                                val verse = LyricsEditorOps.findVerseRange(lines, idx)
-                                val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, verse, clearTimestamps = true)
-                                mutateLines(next, nextSelectedFocus = newSel.minOrNull() ?: idx)
-                                onShowMessage("Duplicated ${verse.size}-line verse below (ready to stamp).")
-                            },
-                            modifier = Modifier.testTag("sync_quick_dup_verse_btn")
-                        )
-                        EditorCompactActionChip(
-                            label = "+ Section Break",
-                            icon = AppIcons.DragHandle,
-                            onClick = {
-                                val (next, insertedIdx) = LyricsEditorOps.insertLineRelative(
-                                    lines = lines,
-                                    anchorIndex = selectedLineIdx,
-                                    after = true,
-                                    text = ""
-                                )
-                                mutateLines(next, nextSelectedFocus = insertedIdx)
-                            }
-                        )
-                        EditorCompactActionChip(
-                            label = "+ ♪ Break",
-                            icon = AppIcons.MusicNote,
-                            onClick = {
+                                headerMenuOpen = false
                                 val (next, insertedIdx) = LyricsEditorOps.insertLineRelative(
                                     lines = lines,
                                     anchorIndex = selectedLineIdx,
@@ -1539,46 +1056,58 @@ internal fun TimelineSyncEditorContent(
                                 )
                                 mutateLines(next, nextSelectedFocus = insertedIdx)
                             }
-                        )
-                        EditorCompactActionChip(
-                            label = "All -0.1s",
+                        ) { Text("Insert ♪ Break Below") }
+                        DropdownMenuItem(
                             enabled = syncedCount > 0,
                             onClick = {
+                                headerMenuOpen = false
                                 history.push(lines)
-                                onShiftAll(-100L)
+                                onShiftAll(-500L)
+                                onShowMessage("Shifted all lines -0.5s")
                             }
-                        )
-                        EditorCompactActionChip(
-                            label = "All +0.1s",
+                        ) { Text("Shift All Timestamps -0.5s") }
+                        DropdownMenuItem(
                             enabled = syncedCount > 0,
                             onClick = {
+                                headerMenuOpen = false
                                 history.push(lines)
-                                onShiftAll(100L)
+                                onShiftAll(500L)
+                                onShowMessage("Shifted all lines +0.5s")
                             }
-                        )
-                        EditorCompactActionChip(
-                            label = "Sort Time",
-                            icon = AppIcons.Sort,
+                        ) { Text("Shift All Timestamps +0.5s") }
+                        DropdownMenuItem(
                             enabled = lines.size > 1 && syncedCount > 0,
                             onClick = {
+                                headerMenuOpen = false
                                 mutateLines(LyricsEditorOps.sortLinesByTimestamp(lines), nextSelectedFocus = 0)
                                 onShowMessage("Sorted timeline by timestamp.")
                             }
-                        )
+                        ) { Text("Sort Lines by Timestamp") }
+                        Divider(color = ext.dividerColor)
+                        DropdownMenuItem(
+                            enabled = syncedCount > 0,
+                            onClick = {
+                                headerMenuOpen = false
+                                mutateLines(LyricsEditorOps.clearSelectedTimestamps(lines, lines.indices.toSet()))
+                                onShowMessage("Cleared all timestamps.")
+                            }
+                        ) { Text("Clear All Timestamps", color = MaterialTheme.colors.error) }
                     }
                 }
             }
         }
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
+        // Full-Width Clean Borderless Lyric Timeline
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (lines.isEmpty()) {
                 EmptyStateView(
-                    title = "Timeline Is Empty",
-                    subtitle = "Add lines manually or switch to Plain Text to paste lyrics, then tap STAMP while the song plays.",
+                    title = "No Lines Yet",
+                    subtitle = "Add your first lyric line or switch to Plain Text to paste full lyrics.",
                     actionLabel = "Add First Line",
                     onAction = {
                         val (next, idx) = LyricsEditorOps.insertLineRelative(lines, 0, after = true, text = "")
-                        mutateLines(next, nextSelectedFocus = idx, requestTextFocus = true)
+                        mutateLines(next, nextSelectedFocus = idx)
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1586,229 +1115,134 @@ internal fun TimelineSyncEditorContent(
                 LazyColumn(
                     state = syncListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = if (multiSelectMode) 136.dp else CadenceSpacing.xxl)
+                    contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
                 ) {
                     itemsIndexed(lines, key = { _, l -> l.id }, contentType = { _, _ -> "lyric_sync_row" }) { idx, line ->
                         val isFocused = idx == selectedLineIdx
-                        val isMultiPicked = multiSelectMode && idx in multiSelectedIndices
                         val isLive = idx == activeLineIdx
-                        val isBlank = line.text.isBlank()
                         val stanzaInfo = stanzaIndices[idx]
-                        val lineFocusRequester = remember(line.id) {
-                            focusRequesters.getOrPut(line.id) { FocusRequester() }
-                        }
+                        val isBlankLine = line.text.isBlank()
                         var rowMenuOpen by remember { mutableStateOf(false) }
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .dragReorderItem(reorderState, line.id)
-                                .testTag("sync_line_row_$idx")
+                                .dragReorderItem(dragReorderState, line.id)
                         ) {
-                            // Section / Verse Header matching Verses aesthetic
                             if (stanzaInfo != null) {
                                 val (secNum, secCount) = stanzaInfo
                                 val verseRange = remember(lines, idx) {
                                     LyricsEditorOps.findVerseRange(lines, idx)
                                 }
-                                val allVerseSelected = verseRange.isNotEmpty() && verseRange.all { it in multiSelectedIndices }
-                                Surface(
-                                    color = ext.tonalSurface.copy(alpha = 0.72f),
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(ext.tonalSurface.copy(alpha = 0.55f))
+                                        .padding(horizontal = hPad, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
+                                    Text(
+                                        text = "SECTION $secNum • $secCount LINES",
+                                        style = MaterialTheme.typography.overline.tabular(),
+                                        color = ext.subtleText,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Duplicate Verse",
+                                        style = MaterialTheme.typography.caption,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colors.primary,
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = CadenceSpacing.md, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Section $secNum • $secCount ${if (secCount == 1) "line" else "lines"}",
-                                            style = MaterialTheme.typography.overline.tabular(),
-                                            color = ext.subtleText,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(
-                                            onClick = {
-                                                multiSelectedIndices = if (allVerseSelected) {
-                                                    multiSelectedIndices - verseRange
-                                                } else {
-                                                    multiSelectedIndices + verseRange
-                                                }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            SingleLineButtonLabel(
-                                                text = if (allVerseSelected) "Unselect" else "Select Verse",
-                                                style = MaterialTheme.typography.caption,
-                                                color = MaterialTheme.colors.primary
-                                            )
-                                        }
-                                        TextButton(
-                                            onClick = {
-                                                val (dupLines, newSel) = LyricsEditorOps.duplicateSelectedLines(
-                                                    lines = lines,
-                                                    selectedIndices = verseRange,
-                                                    clearTimestamps = true
-                                                )
-                                                mutateLines(
-                                                    dupLines,
-                                                    nextSelectedFocus = newSel.minOrNull() ?: idx,
-                                                    nextMultiSelection = newSel
-                                                )
-                                                onShowMessage("Duplicated Section $secNum below (ready to stamp).")
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            SingleLineButtonLabel(
-                                                text = "Dup Verse",
-                                                style = MaterialTheme.typography.caption,
-                                                color = MaterialTheme.colors.primary
-                                            )
-                                        }
-                                    }
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable {
+                                                duplicateVerseRange(verseRange, "Duplicated Section $secNum below.")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
                                 }
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                             }
 
-                            if (isBlank && !isFocused) {
-                                // Unfocused blank row renders as clean Section Break divider
+                            if (isBlankLine && !isFocused) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(if (isMultiPicked) ext.primaryContainer.copy(alpha = 0.42f) else Color.Transparent)
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (multiSelectMode) {
-                                                    toggleMultiSelection(idx)
-                                                } else {
-                                                    focusLine(idx, requestInputFocus = true)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                if (gesturePrefs.hapticFeedback) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                }
-                                                toggleMultiSelection(idx)
-                                            }
-                                        )
-                                        .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
+                                        .clickable { onSelectedLineIdxChange(idx) }
+                                        .padding(horizontal = CadenceSpacing.sm, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (multiSelectMode) {
-                                        Checkbox(
-                                            checked = isMultiPicked,
-                                            onCheckedChange = { toggleMultiSelection(idx) },
-                                            modifier = Modifier
-                                                .padding(end = CadenceSpacing.xs)
-                                                .testTag("sync_line_checkbox_$idx")
-                                        )
-                                    }
-                                    Divider(modifier = Modifier.weight(1f), color = ext.dividerColor)
-                                    Text(
-                                        text = if (line.timeMs != null) {
-                                            "  Section Break • ${LrcParser.formatTimestamp(line.timeMs)}  "
-                                        } else {
-                                            "  Section Break  "
-                                        },
-                                        style = MaterialTheme.typography.overline.tabular(),
-                                        color = ext.subtleText,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    DragReorderHandle(
+                                        reorderState = dragReorderState,
+                                        itemKey = line.id,
+                                        contentDescription = "Drag to move section break",
+                                        modifier = Modifier.testTag("sync_drag_handle_$idx")
                                     )
                                     Divider(modifier = Modifier.weight(1f), color = ext.dividerColor)
-                                    if (!multiSelectMode) {
-                                        DragReorderHandle(
-                                            reorderState = reorderState,
-                                            itemKey = line.id,
-                                            contentDescription = "Drag to reorder section break ${idx + 1}",
-                                            modifier = Modifier.testTag("sync_line_drag_handle_$idx")
-                                        )
-                                    }
+                                    Text(
+                                        text = "  Break  ",
+                                        style = MaterialTheme.typography.overline,
+                                        color = ext.subtleText
+                                    )
+                                    Divider(modifier = Modifier.weight(1f), color = ext.dividerColor)
                                     IconButton(
                                         onClick = {
                                             val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, setOf(idx))
                                             mutateLines(next, nextSelectedFocus = focus)
                                         },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(Icons.Default.Close, contentDescription = "Remove break", tint = ext.subtleText, modifier = Modifier.size(16.dp))
                                     }
                                 }
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                             } else {
-                                // Clean Verses-style row with inline BasicTextField, Timestamp pill below, Checkbox in selection, and Drag Handle
-                                val rowBg = when {
-                                    isMultiPicked -> ext.primaryContainer.copy(alpha = 0.56f)
-                                    isFocused -> ext.primaryContainer.copy(alpha = 0.28f)
-                                    isLive -> ext.secondaryContainer.copy(alpha = 0.26f)
-                                    else -> Color.Transparent
-                                }
-                                Column(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(rowBg)
-                                        .combinedClickable(
-                                            onClick = {
-                                                if (multiSelectMode) {
-                                                    toggleMultiSelection(idx)
-                                                } else {
-                                                    focusLine(idx, requestInputFocus = true)
-                                                }
-                                            },
-                                            onLongClick = {
-                                                if (gesturePrefs.hapticFeedback) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                }
-                                                toggleMultiSelection(idx)
+                                        .background(
+                                            when {
+                                                isFocused -> ext.primaryContainer.copy(alpha = 0.28f)
+                                                isLive -> ext.secondaryContainer.copy(alpha = 0.22f)
+                                                else -> MaterialTheme.colors.surface
                                             }
                                         )
+                                        .clickable { onSelectedLineIdxChange(idx) }
+                                        .testTag("sync_line_row_$idx")
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxWidth()
+                                            .width(if (isFocused) 3.dp else 0.dp)
+                                            .background(MaterialTheme.colors.primary)
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
                                             .padding(
-                                                start = CadenceSpacing.md,
-                                                end = CadenceSpacing.xs,
+                                                start = CadenceSpacing.xs,
+                                                end = CadenceSpacing.sm,
                                                 top = if (isFocused) 10.dp else 8.dp,
-                                                bottom = if (isFocused) 6.dp else 8.dp
+                                                bottom = if (isFocused) 10.dp else 8.dp
                                             )
                                     ) {
-                                        if (multiSelectMode) {
-                                            Checkbox(
-                                                checked = isMultiPicked,
-                                                onCheckedChange = { toggleMultiSelection(idx) },
+                                        Row(
+                                            verticalAlignment = Alignment.Top,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            DragReorderHandle(
+                                                reorderState = dragReorderState,
+                                                itemKey = line.id,
+                                                contentDescription = "Drag to reorder line ${idx + 1}",
                                                 modifier = Modifier
-                                                    .padding(end = CadenceSpacing.xs)
-                                                    .testTag("sync_line_checkbox_$idx")
+                                                    .padding(top = 2.dp)
+                                                    .testTag("sync_drag_handle_$idx")
                                             )
-                                        } else {
-                                            Text(
-                                                text = "${idx + 1}",
-                                                style = MaterialTheme.typography.overline.tabular(),
-                                                fontWeight = if (isLive || isFocused) FontWeight.Bold else FontWeight.Normal,
-                                                color = when {
-                                                    isLive -> MaterialTheme.colors.primary
-                                                    isFocused -> MaterialTheme.colors.onSurface
-                                                    else -> ext.subtleText
-                                                },
-                                                modifier = Modifier.width(26.dp)
-                                            )
-                                        }
 
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Box(
+                                            Column(
                                                 modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 2.dp)
+                                                    .weight(1f)
+                                                    .padding(horizontal = 4.dp)
                                             ) {
-                                                if (line.text.isEmpty()) {
-                                                    Text(
-                                                        text = if (isBlank) "Section break (type lyric or tap ♪ below)" else "Lyric line or ♪",
-                                                        style = MaterialTheme.typography.body2,
-                                                        color = ext.subtleText.copy(alpha = 0.65f)
-                                                    )
-                                                }
+                                                // Borderless Direct Text Input
                                                 BasicTextField(
                                                     value = line.text,
                                                     onValueChange = { updatedText ->
@@ -1821,41 +1255,50 @@ internal fun TimelineSyncEditorContent(
                                                         onUpdateLines(m)
                                                     },
                                                     textStyle = MaterialTheme.typography.body1.copy(
-                                                        color = MaterialTheme.colors.onSurface,
-                                                        fontWeight = if (isFocused || isLive) FontWeight.Medium else FontWeight.Normal
+                                                        color = if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                                        fontWeight = if (isFocused || isLive) FontWeight.Medium else FontWeight.Normal,
+                                                        lineHeight = 22.sp
                                                     ),
                                                     cursorBrush = SolidColor(MaterialTheme.colors.primary),
                                                     maxLines = 3,
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .focusRequester(lineFocusRequester)
                                                         .onFocusChanged { focusState ->
-                                                            if (focusState.isFocused && selectedLineIdx != idx && !multiSelectMode) {
+                                                            if (focusState.isFocused && selectedLineIdx != idx) {
                                                                 onSelectedLineIdxChange(idx)
                                                             }
                                                         }
-                                                        .testTag("sync_line_input_$idx")
+                                                        .testTag("sync_line_input_$idx"),
+                                                    decorationBox = { innerTextField ->
+                                                        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                                            if (line.text.isEmpty()) {
+                                                                Text(
+                                                                    text = "Tap to type lyric or ♪…",
+                                                                    style = MaterialTheme.typography.body1,
+                                                                    color = ext.subtleText.copy(alpha = 0.55f)
+                                                                )
+                                                            }
+                                                            innerTextField()
+                                                        }
+                                                    }
                                                 )
-                                            }
-                                            Spacer(Modifier.height(4.dp))
-                                            // Timestamp pill + quick live indicator below input
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = if (line.timeMs != null) ext.primaryContainer else ext.tonalSurface,
-                                                    border = if (line.timeMs == null) BorderStroke(0.8.dp, ext.dividerColor) else null,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable {
-                                                            if (multiSelectMode) {
-                                                                toggleMultiSelection(idx)
-                                                            } else {
-                                                                onSelectedLineIdxChange(idx)
+
+                                                Spacer(Modifier.height(4.dp))
+
+                                                // Tappable Timestamp Pill + Status
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(CadenceRadius.xs),
+                                                        color = if (line.timeMs != null) ext.primaryContainer else ext.tonalSurface,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(CadenceRadius.xs))
+                                                            .clickable {
                                                                 if (line.timeMs != null) {
                                                                     onSeekToLine(line)
+                                                                    onSelectedLineIdxChange(idx)
                                                                 } else {
                                                                     history.push(lines)
                                                                     val m = lines.toMutableList()
@@ -1863,172 +1306,143 @@ internal fun TimelineSyncEditorContent(
                                                                     mutateLines(m, nextSelectedFocus = idx, recordUndo = false)
                                                                 }
                                                             }
-                                                        }
-                                                        .testTag("sync_line_timestamp_$idx")
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            .testTag("sync_line_timestamp_$idx")
                                                     ) {
-                                                        if (line.timeMs != null) {
-                                                            Icon(
-                                                                Icons.Default.PlayArrow,
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colors.primary,
-                                                                modifier = Modifier.size(12.dp)
-                                                            )
-                                                        }
                                                         Text(
                                                             text = line.timeMs?.let { LrcParser.formatTimestamp(it) } ?: "[--:--.--]",
                                                             fontFamily = JetBrainsMonoFamily,
                                                             style = MaterialTheme.typography.caption.tabular(),
-                                                            color = if (line.timeMs != null) MaterialTheme.colors.primary else ext.subtleText
+                                                            color = if (line.timeMs != null) MaterialTheme.colors.primary else ext.subtleText,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = "#${idx + 1}",
+                                                        style = MaterialTheme.typography.overline.tabular(),
+                                                        color = ext.subtleText
+                                                    )
+                                                    if (isLive) {
+                                                        Text(
+                                                            text = "PLAYING",
+                                                            style = MaterialTheme.typography.overline,
+                                                            color = MaterialTheme.colors.primary,
+                                                            fontWeight = FontWeight.Bold
                                                         )
                                                     }
                                                 }
-                                                if (isLive) {
-                                                    Text(
-                                                        text = "PLAYING",
-                                                        style = MaterialTheme.typography.overline,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colors.primary
-                                                    )
-                                                }
                                             }
-                                        }
 
-                                        if (!multiSelectMode) {
-                                            if (!isFocused) {
+                                            Box {
                                                 IconButton(
-                                                    onClick = {
-                                                        history.push(lines)
-                                                        lastTextEditLineId = null
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = progressFlow.value.positionMs.coerceAtLeast(0L))
-                                                        onUpdateLines(m)
-                                                        onSelectedLineIdxChange(idx)
-                                                    },
+                                                    onClick = { rowMenuOpen = true },
                                                     modifier = Modifier.size(36.dp)
                                                 ) {
                                                     Icon(
-                                                        AppIcons.Timer,
-                                                        contentDescription = "Stamp this line",
+                                                        Icons.Default.MoreVert,
+                                                        contentDescription = "Line actions",
                                                         tint = ext.subtleText,
                                                         modifier = Modifier.size(18.dp)
                                                     )
                                                 }
+                                                SyncLineOverflowMenu(
+                                                    expanded = rowMenuOpen,
+                                                    onDismiss = { rowMenuOpen = false },
+                                                    idx = idx,
+                                                    lineCount = lines.size,
+                                                    hasTimestamp = line.timeMs != null,
+                                                    canSplit = line.text.trim().length >= 2,
+                                                    onDuplicate = {
+                                                        val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, setOf(idx), clearTimestamps = true)
+                                                        mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: idx)
+                                                    },
+                                                    onInsertAbove = {
+                                                        val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = false)
+                                                        mutateLines(next, nextSelectedFocus = insIdx)
+                                                    },
+                                                    onInsertBelow = {
+                                                        val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true)
+                                                        mutateLines(next, nextSelectedFocus = insIdx)
+                                                    },
+                                                    onInsertBreakBelow = {
+                                                        val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true, text = "♪")
+                                                        mutateLines(next, nextSelectedFocus = insIdx)
+                                                    },
+                                                    onInsertSectionBreakBelow = {
+                                                        val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true, text = "")
+                                                        mutateLines(next, nextSelectedFocus = insIdx)
+                                                    },
+                                                    onSplit = {
+                                                        val (next, focus) = LyricsEditorOps.splitLine(lines, idx)
+                                                        mutateLines(next, nextSelectedFocus = focus)
+                                                    },
+                                                    onMergeNext = {
+                                                        val (next, focus) = LyricsEditorOps.mergeLineWithNext(lines, idx)
+                                                        mutateLines(next, nextSelectedFocus = focus)
+                                                    },
+                                                    onClearTime = {
+                                                        mutateLines(LyricsEditorOps.clearSelectedTimestamps(lines, setOf(idx)), nextSelectedFocus = idx)
+                                                    },
+                                                    onDelete = {
+                                                        val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, setOf(idx))
+                                                        mutateLines(next, nextSelectedFocus = focus)
+                                                    }
+                                                )
                                             }
-                                            DragReorderHandle(
-                                                reorderState = reorderState,
-                                                itemKey = line.id,
-                                                contentDescription = "Drag to reorder line ${idx + 1}",
-                                                modifier = Modifier.testTag("sync_line_drag_handle_$idx")
-                                            )
                                         }
-                                    }
 
-                                    // Contextual tools strip shown directly underneath the focused line
-                                    if (isFocused && !multiSelectMode) {
-                                        Surface(
-                                            color = ext.elevatedSurface.copy(alpha = 0.88f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("sync_focused_tools_$idx")
-                                        ) {
+                                        // Focused Line Inline Mobile Action Strip
+                                        if (isFocused) {
+                                            Spacer(Modifier.height(8.dp))
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState())
-                                                    .padding(horizontal = CadenceSpacing.md, vertical = 6.dp),
+                                                    .horizontalScroll(rememberScrollState()),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 EditorCompactActionChip(
-                                                    label = "Stamp",
-                                                    icon = AppIcons.Timer,
+                                                    label = if (line.timeMs != null) "Play Line" else "Stamp Here",
+                                                    icon = if (line.timeMs != null) Icons.Default.PlayArrow else AppIcons.Timer,
                                                     highlighted = true,
                                                     onClick = {
-                                                        history.push(lines)
-                                                        lastTextEditLineId = null
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = progressFlow.value.positionMs.coerceAtLeast(0L))
-                                                        onUpdateLines(m)
-                                                        onSelectedLineIdxChange(idx)
+                                                        if (line.timeMs != null) {
+                                                            onSeekToLine(line)
+                                                        } else {
+                                                            history.push(lines)
+                                                            lastTextEditLineId = null
+                                                            val m = lines.toMutableList()
+                                                            m[idx] = line.copy(timeMs = progressFlow.value.positionMs.coerceAtLeast(0L))
+                                                            onUpdateLines(m)
+                                                        }
                                                     },
-                                                    modifier = Modifier.testTag("sync_focus_stamp_btn")
-                                                )
-                                                if (line.timeMs != null) {
-                                                    EditorCompactActionChip(
-                                                        label = "Seek",
-                                                        icon = Icons.Default.PlayArrow,
-                                                        onClick = { onSeekToLine(line) },
-                                                        modifier = Modifier.testTag("sync_focus_seek_btn")
-                                                    )
-                                                }
-                                                EditorCompactActionChip(
-                                                    label = "-0.5s",
-                                                    onClick = {
-                                                        history.push(lines)
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = ((line.timeMs ?: progressFlow.value.positionMs) - 500L).coerceAtLeast(0L))
-                                                        onUpdateLines(m)
-                                                    }
+                                                    modifier = Modifier.testTag("sync_focused_stamp_btn")
                                                 )
                                                 EditorCompactActionChip(
                                                     label = "-0.1s",
+                                                    enabled = line.timeMs != null,
                                                     onClick = {
                                                         history.push(lines)
                                                         val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = ((line.timeMs ?: progressFlow.value.positionMs) - 100L).coerceAtLeast(0L))
+                                                        m[idx] = line.copy(timeMs = ((line.timeMs ?: 0L) - 100L).coerceAtLeast(0L))
                                                         onUpdateLines(m)
                                                     }
                                                 )
                                                 EditorCompactActionChip(
                                                     label = "+0.1s",
+                                                    enabled = line.timeMs != null,
                                                     onClick = {
                                                         history.push(lines)
                                                         val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = (line.timeMs ?: progressFlow.value.positionMs) + 100L)
+                                                        m[idx] = line.copy(timeMs = (line.timeMs ?: 0L) + 100L)
                                                         onUpdateLines(m)
                                                     }
                                                 )
                                                 EditorCompactActionChip(
-                                                    label = "+0.5s",
+                                                    label = "Dup",
+                                                    icon = AppIcons.ContentCopy,
                                                     onClick = {
-                                                        history.push(lines)
-                                                        val m = lines.toMutableList()
-                                                        m[idx] = line.copy(timeMs = (line.timeMs ?: progressFlow.value.positionMs) + 500L)
-                                                        onUpdateLines(m)
-                                                    }
-                                                )
-                                                if (isBlank) {
-                                                    EditorCompactActionChip(
-                                                        label = "Make ♪",
-                                                        icon = AppIcons.MusicNote,
-                                                        onClick = {
-                                                            history.push(lines)
-                                                            val m = lines.toMutableList()
-                                                            m[idx] = line.copy(text = "♪")
-                                                            onUpdateLines(m)
-                                                        }
-                                                    )
-                                                } else {
-                                                    EditorCompactActionChip(
-                                                        label = "Duplicate",
-                                                        icon = AppIcons.ContentCopy,
-                                                        onClick = {
-                                                            val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, setOf(idx), clearTimestamps = true)
-                                                            mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: idx)
-                                                        }
-                                                    )
-                                                }
-                                                EditorCompactActionChip(
-                                                    label = "+ Line",
-                                                    icon = Icons.Default.Add,
-                                                    onClick = {
-                                                        val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true)
-                                                        mutateLines(next, nextSelectedFocus = insIdx, requestTextFocus = true)
+                                                        val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, setOf(idx), clearTimestamps = true)
+                                                        mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: idx)
                                                     }
                                                 )
                                                 if (line.text.trim().length >= 2) {
@@ -2042,19 +1456,10 @@ internal fun TimelineSyncEditorContent(
                                                 }
                                                 if (idx < lines.lastIndex) {
                                                     EditorCompactActionChip(
-                                                        label = "Merge ↓",
-                                                        icon = AppIcons.MergeType,
+                                                        label = "Merge Next",
                                                         onClick = {
                                                             val (next, focus) = LyricsEditorOps.mergeLineWithNext(lines, idx)
                                                             mutateLines(next, nextSelectedFocus = focus)
-                                                        }
-                                                    )
-                                                }
-                                                if (line.timeMs != null) {
-                                                    EditorCompactActionChip(
-                                                        label = "Clear Time",
-                                                        onClick = {
-                                                            mutateLines(LyricsEditorOps.clearSelectedTimestamps(lines, setOf(idx)), nextSelectedFocus = idx)
                                                         }
                                                     )
                                                 }
@@ -2062,103 +1467,99 @@ internal fun TimelineSyncEditorContent(
                                                     label = "Delete",
                                                     icon = Icons.Default.Delete,
                                                     onClick = {
-                                                        focusManager.clearFocus()
                                                         val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, setOf(idx))
                                                         mutateLines(next, nextSelectedFocus = focus)
                                                     }
                                                 )
-                                                Box {
-                                                    IconButton(
-                                                        onClick = { rowMenuOpen = true },
-                                                        modifier = Modifier.size(32.dp)
-                                                    ) {
-                                                        Icon(Icons.Default.MoreVert, contentDescription = "More line tools", modifier = Modifier.size(16.dp))
-                                                    }
-                                                    SyncLineOverflowMenu(
-                                                        expanded = rowMenuOpen,
-                                                        onDismiss = { rowMenuOpen = false },
-                                                        idx = idx,
-                                                        lineCount = lines.size,
-                                                        hasTimestamp = line.timeMs != null,
-                                                        canSplit = line.text.trim().length >= 2,
-                                                        onSelectVerse = { selectVerseAt(idx) },
-                                                        onDuplicate = {
-                                                            val (next, newSel) = LyricsEditorOps.duplicateSelectedLines(lines, setOf(idx), clearTimestamps = true)
-                                                            mutateLines(next, nextSelectedFocus = newSel.firstOrNull() ?: idx)
-                                                        },
-                                                        onInsertAbove = {
-                                                            val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = false)
-                                                            mutateLines(next, nextSelectedFocus = insIdx, requestTextFocus = true)
-                                                        },
-                                                        onInsertBelow = {
-                                                            val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true)
-                                                            mutateLines(next, nextSelectedFocus = insIdx, requestTextFocus = true)
-                                                        },
-                                                        onInsertBreakBelow = {
-                                                            val (next, insIdx) = LyricsEditorOps.insertLineRelative(lines, idx, after = true, text = "♪")
-                                                            mutateLines(next, nextSelectedFocus = insIdx)
-                                                        },
-                                                        onSplit = {
-                                                            val (next, focus) = LyricsEditorOps.splitLine(lines, idx)
-                                                            mutateLines(next, nextSelectedFocus = focus)
-                                                        },
-                                                        onMergeNext = {
-                                                            val (next, focus) = LyricsEditorOps.mergeLineWithNext(lines, idx)
-                                                            mutateLines(next, nextSelectedFocus = focus)
-                                                        },
-                                                        onClearTime = {
-                                                            mutateLines(LyricsEditorOps.clearSelectedTimestamps(lines, setOf(idx)), nextSelectedFocus = idx)
-                                                        },
-                                                        onDelete = {
-                                                            val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, setOf(idx))
-                                                            mutateLines(next, nextSelectedFocus = focus)
-                                                        }
-                                                    )
-                                                }
                                             }
                                         }
                                     }
-                                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                 }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
                             }
                         }
                     }
                 }
             }
+        }
 
-            if (multiSelectMode) {
-                val allSelected = lines.isNotEmpty() && multiSelectedIndices.size == lines.size
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(16.dp)
-                ) {
-                    SelectAllMiniFab(
-                        allSelected = allSelected,
-                        onToggleSelectAll = {
-                            multiSelectedIndices = if (allSelected) emptySet() else lines.indices.toSet()
-                        },
-                        contentDescription = if (allSelected) "Select None" else "Select All",
-                        testTag = "sync_select_all_fab"
-                    )
-                    ExtendedFloatingActionButton(
-                        onClick = { multiSelectedIndices = emptySet() },
-                        backgroundColor = MaterialTheme.colors.primary,
-                        contentColor = MaterialTheme.colors.onPrimary,
-                        elevation = cadenceFabElevation(4.dp, 6.dp),
-                        icon = {
+        // Thumb-First Bottom Sync Dock (Right above the global Mini Player)
+        if (lines.isNotEmpty()) {
+            Surface(color = MaterialTheme.colors.surface, elevation = cadenceSurfaceElevation(4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val prev = (selectedLineIdx - 1).coerceAtLeast(0)
+                                onSelectedLineIdxChange(prev)
+                            },
+                            enabled = selectedLineIdx > 0,
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier
+                                .size(width = 48.dp, height = 46.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("sync_prev_line_btn")
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Done selecting"
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = "Previous line",
+                                modifier = Modifier.size(22.dp)
                             )
-                        },
-                        text = {
-                            SingleLineButtonLabel("${multiSelectedIndices.size} selected • Done")
-                        },
-                        modifier = Modifier.testTag("sync_selection_done_fab")
-                    )
+                        }
+
+                        Button(
+                            onClick = {
+                                history.push(lines)
+                                lastTextEditLineId = null
+                                val idx = selectedLineIdx.coerceIn(0, lines.lastIndex)
+                                val nextIdx = onStampFocusedLine(idx, progressFlow.value.positionMs)
+                                onSelectedLineIdxChange(nextIdx)
+                            },
+                            shape = MaterialTheme.shapes.small,
+                            elevation = cadenceButtonElevation(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .cadencePressScale()
+                                .testTag("stamp_time_button")
+                        ) {
+                            Icon(AppIcons.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineButtonLabel(
+                                text = "STAMP #${selectedLineIdx + 1} & NEXT",
+                                style = MaterialTheme.typography.button
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val next = (selectedLineIdx + 1).coerceAtMost(lines.lastIndex)
+                                onSelectedLineIdxChange(next)
+                            },
+                            enabled = selectedLineIdx < lines.lastIndex,
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier
+                                .size(width = 48.dp, height = 46.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("sync_next_line_btn")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "Next line",
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2173,11 +1574,11 @@ private fun SyncLineOverflowMenu(
     lineCount: Int,
     hasTimestamp: Boolean,
     canSplit: Boolean,
-    onSelectVerse: () -> Unit,
     onDuplicate: () -> Unit,
     onInsertAbove: () -> Unit,
     onInsertBelow: () -> Unit,
     onInsertBreakBelow: () -> Unit,
+    onInsertSectionBreakBelow: () -> Unit,
     onSplit: () -> Unit,
     onMergeNext: () -> Unit,
     onClearTime: () -> Unit,
@@ -2185,17 +1586,17 @@ private fun SyncLineOverflowMenu(
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(onClick = { onDismiss(); onDuplicate() }) { Text("Duplicate Line Below") }
-        DropdownMenuItem(onClick = { onDismiss(); onSelectVerse() }) { Text("Select Whole Verse") }
         Divider()
         DropdownMenuItem(onClick = { onDismiss(); onInsertAbove() }) { Text("Insert Line Above") }
         DropdownMenuItem(onClick = { onDismiss(); onInsertBelow() }) { Text("Insert Line Below") }
+        DropdownMenuItem(onClick = { onDismiss(); onInsertSectionBreakBelow() }) { Text("Insert Section Break Below") }
         DropdownMenuItem(onClick = { onDismiss(); onInsertBreakBelow() }) { Text("Insert ♪ Break Below") }
         Divider()
         DropdownMenuItem(enabled = canSplit, onClick = { onDismiss(); onSplit() }) { Text("Split Line in Two") }
         DropdownMenuItem(enabled = idx < lineCount - 1, onClick = { onDismiss(); onMergeNext() }) { Text("Merge with Next Line") }
         Divider()
         DropdownMenuItem(enabled = hasTimestamp, onClick = { onDismiss(); onClearTime() }) { Text("Clear Timestamp") }
-        DropdownMenuItem(onClick = { onDismiss(); onDelete() }) { Text("Delete Line") }
+        DropdownMenuItem(onClick = { onDismiss(); onDelete() }) { Text("Delete Line", color = MaterialTheme.colors.error) }
     }
 }
 
@@ -2229,7 +1630,7 @@ private fun EditorCompactActionChip(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))

@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -58,9 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,7 +67,6 @@ import com.example.CadenceApplication
 import com.example.MainActivity
 import com.example.core.model.RepeatModeOption
 import com.example.core.util.TextNormalizer
-import com.example.data.db.BookmarkEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.ui.components.ArtworkKind
 import com.example.ui.components.FocusZoomOverlayHost
@@ -157,12 +153,6 @@ class PopupPlayerActivity : ComponentActivity() {
                 }
             }
 
-            val trackId = currentTrack?.id ?: -1L
-            val trackBookmarks by remember(trackId) {
-                if (trackId > 0L) container.database.historyAndStatsDao().observeBookmarks(trackId)
-                else kotlinx.coroutines.flow.flowOf(emptyList())
-            }.collectAsStateWithLifecycle(initialValue = emptyList())
-
             CadenceTheme(
                 themeConfig = settings.themeConfig,
                 artworkPalette = artworkPalette,
@@ -171,7 +161,6 @@ class PopupPlayerActivity : ComponentActivity() {
             ) {
                 PopupPlayerContent(
                     track = currentTrack,
-                    bookmarks = trackBookmarks,
                     externalUri = activeUri,
                     isPlaying = playback.isPlaying,
                     isBuffering = playback.isBuffering,
@@ -233,7 +222,6 @@ class PopupPlayerActivity : ComponentActivity() {
 @Composable
 private fun PopupPlayerContent(
     track: com.example.data.db.TrackEntity?,
-    bookmarks: List<BookmarkEntity> = emptyList(),
     externalUri: Uri?,
     isPlaying: Boolean,
     isBuffering: Boolean = false,
@@ -408,7 +396,8 @@ private fun PopupPlayerContent(
                 PopupSeekSection(
                     progressFlow = progressFlow,
                     fallbackDurationMs = fallbackDurationMs,
-                    bookmarks = bookmarks,
+                    isWhiteNoiseLoop = WhiteNoiseEngine.isWhiteNoiseTrack(track),
+                    isPlaying = isPlaying,
                     onSeekTo = onSeekTo
                 )
 
@@ -517,10 +506,48 @@ private fun PopupPlayerContent(
 private fun PopupSeekSection(
     progressFlow: StateFlow<PlaybackProgressState>,
     fallbackDurationMs: Long,
-    bookmarks: List<BookmarkEntity> = emptyList(),
+    isWhiteNoiseLoop: Boolean = false,
+    isPlaying: Boolean = false,
     onSeekTo: (Long) -> Unit
 ) {
     val ext = LocalCadenceTheme.current
+    if (isWhiteNoiseLoop) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = ext.primaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("popup_white_noise_loop_mode")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.RepeatOne,
+                    contentDescription = "Loop mode",
+                    tint = MaterialTheme.colors.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isPlaying) "Loop Mode • Seamless Ambient" else "Loop Mode • Paused",
+                    style = MaterialTheme.typography.caption,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colors.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "∞ LOOP",
+                    style = MaterialTheme.typography.overline.tabular(),
+                    color = MaterialTheme.colors.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        return
+    }
     val progress by progressFlow.collectAsStateWithLifecycle()
     val durationMs = progress.durationMs.coerceAtLeast(fallbackDurationMs)
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -529,50 +556,27 @@ private fun PopupSeekSection(
     val liveFraction = if (durationMs > 0L) (progress.positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) else 0f
     val shownFraction = if (sliderDragging) dragFraction else liveFraction
     val shownPositionMs = if (sliderDragging) (dragFraction * safeDuration).toLong() else progress.positionMs
-    val markerColor = ext.tertiary
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Slider(
-                value = shownFraction,
-                onValueChange = {
-                    sliderDragging = true
-                    dragFraction = it
-                },
-                onValueChangeFinished = {
-                    if (durationMs > 0L) {
-                        onSeekTo((dragFraction * safeDuration).toLong())
-                    }
-                    sliderDragging = false
-                },
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colors.primary,
-                    activeTrackColor = MaterialTheme.colors.primary,
-                    inactiveTrackColor = ext.tonalSurface
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (bookmarks.isNotEmpty() && durationMs > 0L) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val thumbPadPx = 10.dp.toPx()
-                    val trackWidth = (size.width - thumbPadPx * 2f).coerceAtLeast(1f)
-                    val centerY = size.height * 0.5f
-                    val halfTick = 5.dp.toPx()
-                    val strokeW = 2.2.dp.toPx()
-                    bookmarks.forEach { bm ->
-                        val frac = (bm.positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-                        val x = thumbPadPx + frac * trackWidth
-                        drawLine(
-                            color = markerColor,
-                            start = Offset(x, centerY - halfTick),
-                            end = Offset(x, centerY + halfTick),
-                            strokeWidth = strokeW,
-                            cap = StrokeCap.Round
-                        )
-                    }
+        Slider(
+            value = shownFraction,
+            onValueChange = {
+                sliderDragging = true
+                dragFraction = it
+            },
+            onValueChangeFinished = {
+                if (durationMs > 0L) {
+                    onSeekTo((dragFraction * safeDuration).toLong())
                 }
-            }
-        }
+                sliderDragging = false
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colors.primary,
+                activeTrackColor = MaterialTheme.colors.primary,
+                inactiveTrackColor = ext.tonalSurface
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween

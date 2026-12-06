@@ -1,10 +1,6 @@
 package com.example.ui.screens
 
-import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -47,7 +43,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Divider
@@ -130,6 +125,7 @@ import com.example.data.db.TrackEntity
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
+import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceButtonDefaults
@@ -138,7 +134,6 @@ import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceSectionHeader
 import com.example.ui.components.CadenceStringTabStrip
-import com.example.ui.components.AdaptiveSelectionBatchActionBar
 import com.example.ui.components.CadenceTopTabStrip
 import com.example.ui.components.ChromeBookmarkShortcutChip
 import com.example.ui.components.CollectionListRow
@@ -148,13 +143,16 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.HomeCreateEditableFab
 import com.example.ui.components.InlineArtistAlbumMeta
 import com.example.ui.components.LibraryTabBarEditorDialog
+import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCollageArtwork
+import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.SearchFilterEditableFab
 import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
+import com.example.ui.components.TopStripExtraTab
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
@@ -189,13 +187,14 @@ fun HomeScreen(
     onOpenEqualizer: () -> Unit,
     onOpenTools: (Int) -> Unit = {},
     onOpenToolsHub: () -> Unit = { onOpenTools(0) },
+    onOpenBookmarks: () -> Unit = {},
     onOpenTrimmer: () -> Unit = { onOpenTools(3) },
     onOpenMerger: () -> Unit = { onOpenTools(4) },
+    onOpenWhiteNoise: () -> Unit = {},
     onOpenTagFixer: () -> Unit = { onOpenTools(1) },
     onOpenLyricFetcher: () -> Unit = { onOpenTools(2) },
     onOpenDeduplicator: () -> Unit = { onOpenTools(0) },
     onOpenVocalRemover: () -> Unit = { onOpenToolsHub() },
-    onOpenWhiteNoise: () -> Unit = { onOpenToolsHub() },
     onOpenGenre: (String) -> Unit = {},
     onOpenYear: (Int) -> Unit = {},
     onOpenSmartPlaylist: (Long) -> Unit = {},
@@ -248,6 +247,7 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
+    val allBookmarks by remember { viewModel.observeAllBookmarks() }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -412,6 +412,7 @@ fun HomeScreen(
             HomeShortcutKind.TOOL -> when (item.targetKey) {
                 "trimmer" -> onOpenTrimmer()
                 "merger" -> onOpenMerger()
+                "white_noise" -> onOpenWhiteNoise()
                 "eq" -> onOpenEqualizer()
                 "insights" -> onOpenInsights()
                 "tag_fixer" -> onOpenTagFixer()
@@ -424,7 +425,6 @@ fun HomeScreen(
                         viewModel.showMessage("Vocal Remover is disabled on low-end devices.")
                     }
                 }
-                "white_noise" -> onOpenWhiteNoise()
                 else -> onOpenToolsHub()
             }
             HomeShortcutKind.ARTIST -> onOpenArtist(item.targetKey)
@@ -492,11 +492,38 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen")
     ) {
+        val homeExtraTabsInsertIndex = remember(visibleLibraryTabs) {
+            val primaryAnchors = setOf(
+                LibraryTabKey.SONGS,
+                LibraryTabKey.ALBUMS,
+                LibraryTabKey.ARTISTS,
+                LibraryTabKey.PLAYLISTS
+            )
+            val lastPrimaryIdx = visibleLibraryTabs.indexOfLast { it in primaryAnchors }
+            if (lastPrimaryIdx >= 0) lastPrimaryIdx + 1 else 0
+        }
+        val homeExtraTabs = remember(onOpenBookmarks, onOpenToolsHub, onOpenWhiteNoise) {
+            listOf(
+                TopStripExtraTab(
+                    id = "bookmarks",
+                    label = "Bookmarks",
+                    onClick = onOpenBookmarks
+                ),
+                TopStripExtraTab(
+                    id = "tools",
+                    label = "Tools",
+                    onClick = onOpenToolsHub,
+                    onLongClick = onOpenWhiteNoise
+                )
+            )
+        }
         CadenceTopTabStrip(
             tabs = visibleLibraryTabs,
             selectedTab = null,
             showSelectionIndicator = false,
             tagPrefix = "home_shortcut_",
+            extraTabs = homeExtraTabs,
+            extraTabsInsertIndex = homeExtraTabsInsertIndex,
             onSelectTab = onOpenLibraryTab,
             onMoveLeft = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = true) },
             onMoveRight = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = true) },
@@ -961,11 +988,21 @@ fun HomeScreen(
                             )
                             Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
                             HomeQuickTile(
-                                title = "Tools",
-                                subtitle = "Vocal remover, White Noise & library tools",
+                                title = "Bookmarks",
+                                subtitle = "${allBookmarks.size} saved marks",
+                                icon = AppIcons.Bookmark,
+                                enabled = true,
+                                onClick = onOpenBookmarks,
+                                hPad = hPad
+                            )
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
+                            HomeQuickTile(
+                                title = "Audio Tools & White Noise",
+                                subtitle = "Trimmer, Merger, White Noise, AI & EQ",
                                 icon = AppIcons.Build,
                                 enabled = true,
                                 onClick = onOpenToolsHub,
+                                onLongClick = onOpenWhiteNoise,
                                 hPad = hPad
                             )
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)
@@ -1055,19 +1092,20 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 HomeDashboardCard(
-                                    title = "Tools",
-                                    subtitle = "White Noise & tools",
-                                    icon = AppIcons.Build,
+                                    title = "Bookmarks",
+                                    subtitle = "${allBookmarks.size} saved marks",
+                                    icon = AppIcons.Bookmark,
                                     enabled = true,
-                                    onClick = onOpenToolsHub,
+                                    onClick = onOpenBookmarks,
                                     modifier = Modifier.weight(1f)
                                 )
                                 HomeDashboardCard(
-                                    title = "Bookmarks",
-                                    subtitle = "Saved marks",
-                                    icon = AppIcons.Bookmark,
+                                    title = "Audio Tools",
+                                    subtitle = "White Noise, Trim & AI",
+                                    icon = AppIcons.Build,
                                     enabled = true,
-                                    onClick = { onOpenLibraryTab(LibraryTabKey.BOOKMARKS) },
+                                    onClick = onOpenToolsHub,
+                                    onLongClick = onOpenWhiteNoise,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -2105,9 +2143,6 @@ fun SearchScreen(
     onCollectionMore: (CollectionSheetTarget) -> Unit,
     onOpenSmartSearch: (SmartField) -> Unit = {},
     onOpenBatchTagEditor: (List<Long>) -> Unit = {},
-    onOpenTagFixer: (List<Long>) -> Unit = {},
-    onOpenLyricFetcher: (List<Long>) -> Unit = {},
-    onOpenMerger: (List<Long>) -> Unit = {},
     onAddTracksToPlaylist: (List<Long>) -> Unit = {},
     onCloseToHome: () -> Unit = {}
 ) {
@@ -2199,6 +2234,7 @@ fun SearchScreen(
         selectableTrackIds.all { it in selectedTrackIds } &&
         selectableCollectionKeys.all { it in selectedCollectionKeys }
 
+    // Keep Search/Smart FAB visible even during multi-selection
     val showSearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
     val searchBottomPad = when {
         showSearchFab && showSearchSelectAllFab -> 144.dp
@@ -2207,53 +2243,11 @@ fun SearchScreen(
         else -> CadenceSpacing.xl
     }
 
-    var showSearchDeleteConfirm by remember { mutableStateOf(false) }
-    var pendingSearchDeleteBatch by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
-    val searchBatchDeleteLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { res ->
-        val pending = pendingSearchDeleteBatch
-        pendingSearchDeleteBatch = emptyList()
-        if (res.resultCode == Activity.RESULT_OK && pending.isNotEmpty()) {
-            viewModel.finalizeDeletedTracks(pending)
-        }
-    }
-
-    if (showSearchDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showSearchDeleteConfirm = false },
-            title = { Text("Delete Selected Tracks?") },
-            text = { Text("Delete the resolved selected track(s) permanently from device storage?") },
-            confirmButton = {
-                Button(onClick = {
-                    showSearchDeleteConfirm = false
-                    scope.launch {
-                        val tracks = resolveSelectedSearchTracks()
-                        selectedTrackIds = emptySet()
-                        selectedCollectionKeys = emptySet()
-                        if (tracks.isNotEmpty()) {
-                            viewModel.deleteTracksWithPermission(tracks) { intentSender, remaining ->
-                                pendingSearchDeleteBatch = remaining
-                                searchBatchDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                            }
-                        }
-                    }
-                }) { SingleLineButtonLabel("DELETE") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSearchDeleteConfirm = false }) { SingleLineButtonLabel("CANCEL") }
-            }
-        )
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("search_screen")
-    ) {
-        AdaptiveSelectionBatchActionBar(
-            active = isSelectionActive,
-            ownerKey = "search_screen",
+    val batchTools = LocalBatchActionTools.current
+    RegisterBatchActionBarOverlay(
+        ownerKey = "search_screen",
+        config = if (!isSelectionActive) null else BatchActionBarOverlayConfig(
+            key = "search_screen",
             selectedCount = totalSelectedCount,
             onCancel = {
                 selectedTrackIds = emptySet()
@@ -2263,18 +2257,16 @@ fun SearchScreen(
                 selectedTrackIds = selectableTrackIds.toSet()
                 selectedCollectionKeys = selectableCollectionKeys.toSet()
             },
+            onInvertSelection = {
+                selectedTrackIds = selectableTrackIds.filter { it !in selectedTrackIds }.toSet()
+                selectedCollectionKeys = selectableCollectionKeys.filter { it !in selectedCollectionKeys }.toSet()
+            },
             onPlayNow = {
                 scope.launch {
                     val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) viewModel.container.playerConnection.playTracks(tracks, 0)
-                    selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
-                }
-            },
-            onShufflePlay = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) viewModel.container.playerConnection.playTracks(tracks.shuffled(), 0, shuffle = true)
+                    if (tracks.isNotEmpty()) {
+                        viewModel.container.playerConnection.playTracks(tracks, 0)
+                    }
                     selectedTrackIds = emptySet()
                     selectedCollectionKeys = emptySet()
                 }
@@ -2311,17 +2303,15 @@ fun SearchScreen(
                     selectedCollectionKeys = emptySet()
                 }
             },
-            onToggleFavoriteSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) viewModel.toggleFavoriteTracks(tracks)
-                    selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
+            onToggleFavorite = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) tools.onToggleFavoriteBatch(tracks)
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
                 }
-            },
-            onInvertSelection = {
-                selectedTrackIds = selectableTrackIds.toSet() - selectedTrackIds
-                selectedCollectionKeys = selectableCollectionKeys.toSet() - selectedCollectionKeys
             },
             onBatchTagEdit = {
                 scope.launch {
@@ -2333,28 +2323,45 @@ fun SearchScreen(
                     selectedCollectionKeys = emptySet()
                 }
             },
-            onAutoTagFixSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) onOpenTagFixer(tracks.map { it.id })
+            onTrimSelected = if (batchTools != null && selectedTrackIds.size == 1 && selectedCollectionKeys.isEmpty()) {
+                {
+                    val id = selectedTrackIds.first()
                     selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
+                    batchTools.onOpenTrimmer(id)
+                }
+            } else null,
+            onMergeSelected = if (batchTools != null && (selectedTrackIds.size >= 2 || selectedCollectionKeys.isNotEmpty())) {
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                        when {
+                            tracks.size >= 2 -> batchTools.onOpenMerger(tracks.map { it.id })
+                            tracks.size == 1 -> batchTools.onOpenTrimmer(tracks.first().id)
+                            else -> viewModel.showMessage("Select at least 2 tracks to merge.")
+                        }
+                    }
+                }
+            } else null,
+            onExportM3u = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) tools.onExportM3u8("cadence_search_selection.m3u8", tracks)
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
                 }
             },
-            onFetchLyricsSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) onOpenLyricFetcher(tracks.map { it.id })
-                    selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
-                }
-            },
-            onMergeSelected = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) onOpenMerger(tracks.map { it.id })
-                    selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
+            onShareTracklistText = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) tools.onShareTracklistText(tracks)
+                        selectedTrackIds = emptySet()
+                        selectedCollectionKeys = emptySet()
+                    }
                 }
             },
             onShare = {
@@ -2367,19 +2374,28 @@ fun SearchScreen(
                     selectedCollectionKeys = emptySet()
                 }
             },
-            onShareTracklist = {
-                scope.launch {
-                    val tracks = resolveSelectedSearchTracks()
-                    if (tracks.isNotEmpty()) {
-                        viewModel.shareTracklistAsText("Search Selection", tracks)
+            onDelete = batchTools?.let { tools ->
+                {
+                    scope.launch {
+                        val tracks = resolveSelectedSearchTracks()
+                        if (tracks.isNotEmpty()) {
+                            tools.onRequestDeleteTracks(tracks) {
+                                selectedTrackIds = emptySet()
+                                selectedCollectionKeys = emptySet()
+                            }
+                        }
                     }
-                    selectedTrackIds = emptySet()
-                    selectedCollectionKeys = emptySet()
                 }
             },
-            onDelete = { showSearchDeleteConfirm = true },
-            showSelectAll = false
+            showSelectAll = true
         )
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("search_screen")
+    ) {
 
         CadenceStringTabStrip(
             tabs = scopeLabels,

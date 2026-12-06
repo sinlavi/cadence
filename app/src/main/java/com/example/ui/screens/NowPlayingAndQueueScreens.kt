@@ -132,7 +132,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -146,7 +145,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -190,20 +188,22 @@ import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
+import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.ArtistRowItem
+import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
 import com.example.ui.components.CadenceContextualHintBanner
-import com.example.ui.components.AdaptiveSelectionBatchActionBar
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CodecInfoDialog
-import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KaraokeCountdownCue
 import com.example.ui.components.KaraokeSweepText
+import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalFocusZoomOverlayHost
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.RowSwipeAction
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SwipeableRowContainer
@@ -1518,12 +1518,14 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
 
-                // Isolated high-frequency progress slider
+                // Isolated high-frequency progress slider (or endless loop mode banner for White Noise)
                 NowPlayingSeekSection(
                     viewModel = viewModel,
                     accent = accentColor,
-                    bookmarks = trackBookmarks,
+                    isWhiteNoiseLoop = WhiteNoiseEngine.isWhiteNoiseTrack(track),
+                    isPlaying = playback.isPlaying,
                     hasBookmarks = trackBookmarks.isNotEmpty(),
+                    bookmarks = trackBookmarks,
                     onOpenBookmarks = { showBookmarksDialog = true },
                     onQuickAddBookmark = { posMs ->
                         viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
@@ -2208,13 +2210,75 @@ fun NowPlayingScreen(
 internal fun NowPlayingSeekSection(
     viewModel: MainViewModel,
     accent: Color,
+    isWhiteNoiseLoop: Boolean = false,
+    isPlaying: Boolean = false,
+    hasBookmarks: Boolean = false,
     bookmarks: List<BookmarkEntity> = emptyList(),
-    hasBookmarks: Boolean = bookmarks.isNotEmpty(),
     onOpenBookmarks: (() -> Unit)? = null,
     onQuickAddBookmark: ((Long) -> Unit)? = null
 ) {
-    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
+    if (isWhiteNoiseLoop) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = accent.copy(alpha = 0.10f),
+            border = BorderStroke(0.8.dp, accent.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+                .testTag("np_white_noise_loop_mode")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.RepeatOne,
+                    contentDescription = "Endless Loop Mode",
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Loop Mode Active",
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colors.onSurface
+                    )
+                    Text(
+                        text = if (isPlaying) {
+                            "Seamless continuous ambient soundscape"
+                        } else {
+                            "Ambient soundscape loop paused"
+                        },
+                        style = MaterialTheme.typography.caption,
+                        color = ext.subtleText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "∞ LOOP",
+                        style = MaterialTheme.typography.overline.tabular(),
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -2222,18 +2286,10 @@ internal fun NowPlayingSeekSection(
     val duration = progress.durationMs.coerceAtLeast(1L)
     val sliderPos = if (isDragging) dragFraction else (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else progress.positionMs
-    val nearbyWindowMs = maxOf(1500L, (duration * 0.025f).toLong())
-    val nearbyBookmark = remember(bookmarks, displayPosMs, isDragging, duration) {
-        if (bookmarks.isEmpty()) {
-            null
-        } else {
-            bookmarks.minByOrNull { abs(it.positionMs - displayPosMs) }?.takeIf {
-                abs(it.positionMs - displayPosMs) <= if (isDragging) maxOf(2200L, (duration * 0.04f).toLong()) else nearbyWindowMs
-            }
-        }
+    val nearestBookmark = remember(bookmarks, displayPosMs) {
+        bookmarks.minByOrNull { kotlin.math.abs(it.positionMs - displayPosMs) }
+            ?.takeIf { kotlin.math.abs(it.positionMs - displayPosMs) <= 2_500L }
     }
-    val markerHighlightColor = ext.tertiary
-    val markerBaseColor = MaterialTheme.colors.onSurface.copy(alpha = 0.85f)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -2252,48 +2308,36 @@ internal fun NowPlayingSeekSection(
                     activeTrackColor = accent,
                     inactiveTrackColor = ext.dividerColor
                 ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("np_seekbar")
+                modifier = Modifier.fillMaxWidth().testTag("np_seekbar")
             )
             if (bookmarks.isNotEmpty() && duration > 0L) {
+                val inactiveTickColor = MaterialTheme.colors.onSurface.copy(alpha = 0.85f)
                 Canvas(
                     modifier = Modifier
-                        .matchParentSize()
-                        .testTag("np_seekbar_bookmarks")
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .height(22.dp)
+                        .align(Alignment.Center)
                 ) {
-                    // Material 2 Slider reserves 10.dp thumb radius on each end of the track
-                    val thumbPadPx = 10.dp.toPx()
-                    val trackWidth = (size.width - thumbPadPx * 2f).coerceAtLeast(1f)
-                    val centerY = size.height * 0.5f
+                    val trackWidth = size.width
+                    val centerY = size.height / 2f
                     bookmarks.forEach { bm ->
                         val frac = (bm.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-                        val x = thumbPadPx + frac * trackWidth
-                        val isNear = nearbyBookmark?.id == bm.id
-                        val halfTick = if (isNear) 7.5.dp.toPx() else 5.dp.toPx()
-                        val strokeW = if (isNear) 3.dp.toPx() else 2.2.dp.toPx()
-                        val tickColor = if (isNear) markerHighlightColor else markerBaseColor
-                        drawLine(
-                            color = accent.copy(alpha = if (isNear) 0.40f else 0.22f),
-                            start = Offset(x, centerY - halfTick - 1.dp.toPx()),
-                            end = Offset(x, centerY + halfTick + 1.dp.toPx()),
-                            strokeWidth = strokeW + 2.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                        drawLine(
+                        val x = trackWidth * frac
+                        val isNear = nearestBookmark?.id == bm.id
+                        val tickColor = if (isNear) accent else inactiveTickColor
+                        val tickHeight = if (isNear) 12.dp.toPx() else 8.dp.toPx()
+                        drawRoundRect(
                             color = tickColor,
-                            start = Offset(x, centerY - halfTick),
-                            end = Offset(x, centerY + halfTick),
-                            strokeWidth = strokeW,
-                            cap = StrokeCap.Round
+                            topLeft = Offset(x - 1.4.dp.toPx(), centerY - tickHeight / 2f),
+                            size = Size(2.8.dp.toPx(), tickHeight),
+                            cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
                         )
-                        if (isNear) {
-                            drawCircle(
-                                color = markerHighlightColor,
-                                radius = 2.6.dp.toPx(),
-                                center = Offset(x, centerY - halfTick - 3.dp.toPx())
-                            )
-                        }
+                        drawCircle(
+                            color = accent,
+                            radius = if (isNear) 3.6.dp.toPx() else 2.5.dp.toPx(),
+                            center = Offset(x, centerY - tickHeight / 2f - 2.dp.toPx())
+                        )
                     }
                 }
             }
@@ -2320,70 +2364,43 @@ internal fun NowPlayingSeekSection(
             if (onOpenBookmarks != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    if (nearbyBookmark != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ext.primaryContainer,
-                            border = BorderStroke(0.5.dp, accent.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    viewModel.container.playerConnection.seekTo(nearbyBookmark.positionMs)
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onOpenBookmarks,
+                            onLongClick = {
+                                if (gesturePrefs.hapticFeedback) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
-                                .testTag("np_seek_active_bookmark_chip")
-                        ) {
-                            Text(
-                                text = cleanUiTag(nearbyBookmark.label),
-                                style = MaterialTheme.typography.overline,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ext.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = 120.dp)
-                                    .padding(horizontal = 7.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                onClick = onOpenBookmarks,
-                                onLongClick = {
-                                    if (gesturePrefs.hapticFeedback) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    }
-                                    onQuickAddBookmark?.invoke(displayPosMs)
-                                }
-                            )
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .testTag("np_bookmark_btn")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hasBookmarks) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                                contentDescription = if (hasBookmarks) "Manage Track Marks" else "Add or Manage Track Marks",
-                                tint = if (hasBookmarks) accent else ext.subtleText,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            if (bookmarks.isNotEmpty()) {
-                                Text(
-                                    text = "${bookmarks.size}",
-                                    style = MaterialTheme.typography.overline.tabular(),
-                                    color = accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1
-                                )
+                                onQuickAddBookmark?.invoke(displayPosMs)
                             }
-                        }
+                        )
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("np_bookmark_btn")
+                ) {
+                    Icon(
+                        imageVector = if (hasBookmarks) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                        contentDescription = if (hasBookmarks) "Manage Track Marks" else "Add or Manage Track Marks",
+                        tint = if (hasBookmarks) accent else ext.subtleText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    if (nearestBookmark != null) {
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = nearestBookmark.label,
+                            style = MaterialTheme.typography.overline,
+                            color = accent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (bookmarks.isNotEmpty()) {
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "${bookmarks.size}",
+                            style = MaterialTheme.typography.overline.tabular(),
+                            color = accent
+                        )
                     }
                 }
             }
@@ -2402,6 +2419,49 @@ internal fun NowPlayingSeekSection(
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
+        }
+        if (bookmarks.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            androidx.compose.foundation.lazy.LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth().testTag("np_bookmark_pills")
+            ) {
+                items(bookmarks, key = { "np_bm_${it.id}" }) { bm ->
+                    val isNear = nearestBookmark?.id == bm.id
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (isNear) accent.copy(alpha = 0.22f) else ext.tonalSurface,
+                        border = BorderStroke(0.5.dp, if (isNear) accent else ext.subtleBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable {
+                                viewModel.container.playerConnection.seekTo(bm.positionMs)
+                            }
+                            .testTag("np_seek_mark_${bm.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = TextNormalizer.formatDuration(bm.positionMs),
+                                style = MaterialTheme.typography.overline.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isNear) accent else MaterialTheme.colors.onSurface
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = bm.label,
+                                style = MaterialTheme.typography.overline,
+                                color = if (isNear) accent else ext.subtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2444,21 +2504,111 @@ private fun PlayerToolButton(
 }
 
 @Composable
-fun MarksPageContent(
+private fun TrackMarksDialog(
+    track: TrackEntity,
     viewModel: MainViewModel,
-    currentTrack: TrackEntity?,
-    externalQuery: String? = null,
-    extraBottomPad: Dp = CadenceSpacing.xl,
-    onSeekCurrentTrack: ((Long) -> Unit)? = null,
-    onAfterJump: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onSeek: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        BackHandler(onBack = onDismiss)
+        Surface(
+            color = MaterialTheme.colors.background,
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
+                .testTag("track_marks_dialog")
+        ) {
+            MarksManagerContent(
+                track = track,
+                viewModel = viewModel,
+                embeddedMode = false,
+                onSeekCurrentTrack = { pos ->
+                    onSeek(pos)
+                    onDismiss()
+                },
+                onPlayTrackAtPosition = { target, pos ->
+                    viewModel.playTrackAtPosition(target, pos)
+                    onDismiss()
+                },
+                onClose = onDismiss
+            )
+        }
+    }
+}
+
+@Composable
+fun BookmarksScreen(
+    viewModel: MainViewModel,
+    showBackButton: Boolean = false,
+    onBack: () -> Unit = {}
+) {
+    val ext = LocalCadenceTheme.current
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+
+    if (showBackButton) {
+        BackHandler(onBack = onBack)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .let { if (showBackButton) it.statusBarsPadding() else it }
+            .testTag("bookmarks_screen")
+    ) {
+        if (showBackButton) {
+            CadenceAdaptiveTopBar(
+                title = {
+                    Text(
+                        text = "Bookmarks",
+                        style = MaterialTheme.typography.h6,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.minimumInteractiveComponentSize()) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+            Divider(color = ext.dividerColor)
+        }
+        MarksManagerContent(
+            track = playback.currentTrack,
+            viewModel = viewModel,
+            embeddedMode = true,
+            onSeekCurrentTrack = { posMs ->
+                viewModel.container.playerConnection.seekTo(posMs)
+            },
+            onPlayTrackAtPosition = { target, posMs ->
+                viewModel.playTrackAtPosition(target, posMs)
+            }
+        )
+    }
+}
+
+@Composable
+fun MarksManagerContent(
+    track: TrackEntity?,
+    viewModel: MainViewModel,
+    embeddedMode: Boolean,
+    onSeekCurrentTrack: (Long) -> Unit,
+    onPlayTrackAtPosition: (TrackEntity, Long) -> Unit,
+    onClose: (() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val focusManager = LocalFocusManager.current
-    val trackId = currentTrack?.id ?: -1L
-    val trackBookmarks by remember(trackId) {
-        if (trackId > 0L) viewModel.observeBookmarks(trackId)
+    val trackIdForObserve = track?.id ?: -1L
+    val trackBookmarks by remember(trackIdForObserve) {
+        if (trackIdForObserve > 0L) viewModel.observeBookmarks(trackIdForObserve)
         else kotlinx.coroutines.flow.flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val allBookmarks by remember {
@@ -2468,21 +2618,25 @@ fun MarksPageContent(
     val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
     val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
 
-    var selectedTab by rememberSaveable { mutableIntStateOf(if (currentTrack != null) 0 else 1) }
-    var internalSearchQuery by remember { mutableStateOf("") }
-    val effectiveQuery = externalQuery ?: internalSearchQuery
+    var selectedTab by remember(embeddedMode, trackIdForObserve > 0L) {
+        mutableIntStateOf(if (embeddedMode) 1 else 0)
+    }
+    if (track == null && selectedTab == 0) {
+        selectedTab = 1
+    }
+    var searchQuery by remember { mutableStateOf("") }
     var newMarkLabel by remember { mutableStateOf("") }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
     var editLabelText by remember { mutableStateOf("") }
 
-    val activeMarks = if (selectedTab == 0) trackBookmarks else allBookmarks
-    val normalizedQuery = remember(effectiveQuery) { TextNormalizer.normalizeForSearch(effectiveQuery.trim()) }
-    val filteredMarks = remember(activeMarks, normalizedQuery, selectedTab, tracksById, currentTrack) {
+    val activeMarks = if (selectedTab == 0 && track != null) trackBookmarks else allBookmarks
+    val normalizedQuery = remember(searchQuery) { TextNormalizer.normalizeForSearch(searchQuery.trim()) }
+    val filteredMarks = remember(activeMarks, normalizedQuery, selectedTab, tracksById, track) {
         if (normalizedQuery.isBlank()) {
             activeMarks
         } else {
             activeMarks.filter { bm ->
-                val owner = if (currentTrack != null && bm.trackId == currentTrack.id) currentTrack else tracksById[bm.trackId]
+                val owner = if (track != null && bm.trackId == track.id) track else tracksById[bm.trackId]
                 val hay = buildString {
                     append(bm.label)
                     append(' ')
@@ -2502,9 +2656,13 @@ fun MarksPageContent(
     }
 
     fun saveCurrentPositionMark() {
-        val active = currentTrack ?: return
+        val activeTrack = track ?: return
+        if (activeTrack.id <= 0L) {
+            viewModel.showMessage("Save or pick a library track before adding marks.")
+            return
+        }
         val finalLabel = newMarkLabel.trim().ifBlank { "Mark ${trackBookmarks.size + 1}" }
-        viewModel.addBookmark(active.id, finalLabel, progress.positionMs)
+        viewModel.addBookmark(activeTrack.id, finalLabel, progress.positionMs)
         newMarkLabel = ""
         focusManager.clearFocus()
     }
@@ -2516,35 +2674,111 @@ fun MarksPageContent(
     val indentDp = hPad + artSize + artGap
     val dividerColor = ext.dividerColor
 
-    Column(modifier = modifier.fillMaxSize()) {
-        CadenceStringTabStrip(
-            tabs = listOf(
-                "This Track (${trackBookmarks.size})",
-                "All Marks (${allBookmarks.size})"
-            ),
-            selectedIndex = selectedTab,
-            onSelectTab = { idx ->
-                selectedTab = idx
-                focusManager.clearFocus()
-            },
-            tabTags = listOf("marks_tab_current", "marks_tab_all")
-        )
-
-        if (externalQuery == null) {
-            CadenceInlineSearchBar(
-                query = internalSearchQuery,
-                onQueryChange = { internalSearchQuery = it },
-                placeholder = if (selectedTab == 0) {
-                    "Search marks on this track..."
-                } else {
-                    "Search all marks, songs, or artists..."
-                },
-                resultCount = if (internalSearchQuery.isNotBlank()) filteredMarks.size else null,
-                inputTestTag = "marks_search_input"
-            )
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (!embeddedMode && track != null) {
+            Surface(
+                color = ext.elevatedSurface,
+                elevation = 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+                    CadenceAdaptiveTopBar(
+                        backgroundColor = Color.Transparent,
+                        elevation = 0.dp,
+                        navigationIcon = {
+                            if (onClose != null) {
+                                IconButton(
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onClose()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("marks_close_btn")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close Track Marks")
+                                }
+                            }
+                        },
+                        title = {
+                            Column {
+                                Text(
+                                    text = "Track Marks",
+                                    style = MaterialTheme.typography.h6,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${cleanUiTag(track.title)} • ${cleanUiTag(track.artist)}",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { saveCurrentPositionMark() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("marks_top_quick_add_btn")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.BookmarkAdd,
+                                    contentDescription = "Mark Current Position",
+                                    tint = MaterialTheme.colors.primary
+                                )
+                            }
+                        }
+                    )
+                    CadenceStringTabStrip(
+                        tabs = listOf(
+                            "This Track (${trackBookmarks.size})",
+                            "All Marks (${allBookmarks.size})"
+                        ),
+                        selectedIndex = selectedTab,
+                        onSelectTab = { idx ->
+                            selectedTab = idx
+                            focusManager.clearFocus()
+                        },
+                        tabTags = listOf("marks_tab_current", "marks_tab_all"),
+                        backgroundColor = Color.Transparent
+                    )
+                }
+            }
+        } else {
+            if (track != null && track.id > 0L) {
+                CadenceStringTabStrip(
+                    tabs = listOf(
+                        "Current Track (${trackBookmarks.size})",
+                        "All Marks (${allBookmarks.size})"
+                    ),
+                    selectedIndex = selectedTab,
+                    onSelectTab = { idx ->
+                        selectedTab = idx
+                        focusManager.clearFocus()
+                    },
+                    tabTags = listOf("marks_tab_current", "marks_tab_all")
+                )
+            }
         }
 
-        if (currentTrack != null) {
+        // Inline search bar matching PlaylistTrackPicker
+        CadenceInlineSearchBar(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = if (selectedTab == 0) {
+                "Search marks on this track..."
+            } else {
+                "Search all marks, songs, or artists..."
+            },
+            resultCount = if (searchQuery.isNotBlank()) filteredMarks.size else null,
+            inputTestTag = "marks_search_input"
+        )
+
+        // Flat inline quick-mark creation bar at current playback position
+        if (track != null && track.id > 0L) {
             Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
@@ -2571,7 +2805,7 @@ fun MarksPageContent(
                     ) {
                         if (newMarkLabel.isEmpty()) {
                             Text(
-                                text = "Add mark label on ${cleanUiTag(currentTrack.title)}",
+                                text = "Add mark label for \"${cleanUiTag(track.title)}\"",
                                 style = MaterialTheme.typography.body2,
                                 color = ext.subtleText,
                                 maxLines = 1,
@@ -2604,6 +2838,7 @@ fun MarksPageContent(
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
         }
 
+        // Track-picker-style summary strip
         Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
@@ -2613,8 +2848,7 @@ fun MarksPageContent(
             ) {
                 Text(
                     text = if (selectedTab == 0) {
-                        if (currentTrack != null) "${filteredMarks.size} mark(s) on this track"
-                        else "No active track playing"
+                        "${filteredMarks.size} mark(s) on this track"
                     } else {
                         "${filteredMarks.size} saved mark(s) across library"
                     },
@@ -2635,40 +2869,33 @@ fun MarksPageContent(
         }
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
+        // Full-width TrackListItem-style list
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             if (filteredMarks.isEmpty()) {
-                val emptyTitle = when {
-                    effectiveQuery.isNotBlank() -> "No Matching Marks"
-                    selectedTab == 0 && currentTrack == null -> "No Active Track"
-                    else -> "No Saved Marks"
-                }
-                val emptySubtitle = when {
-                    effectiveQuery.isNotBlank() -> "No marks match \"$effectiveQuery\"."
-                    selectedTab == 0 && currentTrack == null -> "Play a song to view or create timestamp marks on it, or switch to All Marks."
-                    else -> "Tap MARK above or hold the player mark icon to save a timestamp."
-                }
                 EmptyStateView(
-                    title = emptyTitle,
-                    subtitle = emptySubtitle,
-                    icon = if (effectiveQuery.isNotBlank()) Icons.Default.Search else AppIcons.BookmarkBorder
+                    title = if (searchQuery.isNotBlank()) "No Matching Marks" else "No Saved Marks",
+                    subtitle = if (searchQuery.isNotBlank()) {
+                        "No marks match \"$searchQuery\"."
+                    } else {
+                        "Tap MARK above or hold the player mark icon to save a timestamp."
+                    },
+                    icon = if (searchQuery.isNotBlank()) Icons.Default.Search else AppIcons.BookmarkBorder
                 )
             } else {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("marks_list"),
-                    contentPadding = PaddingValues(bottom = extraBottomPad)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = CadenceSpacing.xl)
                 ) {
                     itemsIndexed(
                         items = filteredMarks,
                         key = { _, bm -> "${selectedTab}_${bm.id}" }
                     ) { index, bm ->
-                        val isCurrentTrack = currentTrack != null && bm.trackId == currentTrack.id
-                        val ownerTrack = if (isCurrentTrack) currentTrack else tracksById[bm.trackId]
+                        val isCurrentTrack = track != null && bm.trackId == track.id
+                        val ownerTrack = if (isCurrentTrack) track else tracksById[bm.trackId]
                         val rowBg = if (selectedTab == 1 && isCurrentTrack) {
                             ext.primaryContainer.copy(alpha = 0.20f)
                         } else {
@@ -2681,15 +2908,10 @@ fun MarksPageContent(
                                 .background(rowBg)
                                 .clickable {
                                     focusManager.clearFocus()
-                                    if (isCurrentTrack && onSeekCurrentTrack != null) {
+                                    if (isCurrentTrack) {
                                         onSeekCurrentTrack(bm.positionMs)
-                                        onAfterJump()
-                                    } else if (isCurrentTrack) {
-                                        viewModel.container.playerConnection.seekTo(bm.positionMs)
-                                        onAfterJump()
                                     } else if (ownerTrack != null) {
-                                        viewModel.playTrackAtPosition(ownerTrack, bm.positionMs)
-                                        onAfterJump()
+                                        onPlayTrackAtPosition(ownerTrack, bm.positionMs)
                                     } else {
                                         viewModel.showMessage("Original track is no longer in library.")
                                     }
@@ -2830,104 +3052,6 @@ fun MarksPageContent(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun TrackMarksDialog(
-    track: TrackEntity,
-    viewModel: MainViewModel,
-    onSeek: (Long) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val ext = LocalCadenceTheme.current
-    val focusManager = LocalFocusManager.current
-    val trackBookmarks by remember(track.id) {
-        viewModel.observeBookmarks(track.id)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        BackHandler(onBack = onDismiss)
-        Surface(
-            color = MaterialTheme.colors.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .imePadding()
-                .testTag("track_marks_dialog")
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Surface(
-                    color = ext.elevatedSurface,
-                    elevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-                        CadenceAdaptiveTopBar(
-                            backgroundColor = Color.Transparent,
-                            elevation = 0.dp,
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("marks_close_btn")
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Close Track Marks")
-                                }
-                            },
-                            title = {
-                                Column {
-                                    Text(
-                                        text = "Track Marks",
-                                        style = MaterialTheme.typography.h6,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${cleanUiTag(track.title)} • ${cleanUiTag(track.artist)}",
-                                        style = MaterialTheme.typography.caption,
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            },
-                            actions = {
-                                IconButton(
-                                    onClick = {
-                                        viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", progress.positionMs)
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("marks_top_quick_add_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.BookmarkAdd,
-                                        contentDescription = "Mark Current Position",
-                                        tint = MaterialTheme.colors.primary
-                                    )
-                                }
-                            }
-                        )
-                    }
-                }
-                MarksPageContent(
-                    viewModel = viewModel,
-                    currentTrack = track,
-                    onSeekCurrentTrack = onSeek,
-                    onAfterJump = onDismiss,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
     }
 }
 
@@ -3076,6 +3200,93 @@ fun QueueScreen(
         )
     }
 
+    val queueBatchTools = LocalBatchActionTools.current
+    val chosenQueueTracks = remember(selectedQueueIndices, queue, trackById) {
+        selectedQueueIndices.sorted().mapNotNull { idx ->
+            val q = queue.getOrNull(idx) ?: return@mapNotNull null
+            trackById[q.trackId]
+        }
+    }
+    RegisterBatchActionBarOverlay(
+        ownerKey = "queue_screen",
+        config = if (selectedQueueIndices.isEmpty() || selectedTab != 0) null else BatchActionBarOverlayConfig(
+            key = "queue_screen",
+            selectedCount = selectedQueueIndices.size,
+            onCancel = { selectedQueueIndices = emptySet() },
+            onSelectAll = { selectedQueueIndices = queue.indices.toSet() },
+            onInvertSelection = {
+                selectedQueueIndices = queue.indices.filter { it !in selectedQueueIndices }.toSet()
+            },
+            onPlayNext = {
+                if (chosenQueueTracks.isNotEmpty()) {
+                    viewModel.container.playerConnection.addPlayNext(chosenQueueTracks)
+                    viewModel.showMessage("Queued ${chosenQueueTracks.size} track(s) next.")
+                }
+                selectedQueueIndices = emptySet()
+            },
+            onAddToQueue = {
+                if (chosenQueueTracks.isNotEmpty()) {
+                    viewModel.container.playerConnection.addToEnd(chosenQueueTracks)
+                }
+                selectedQueueIndices = emptySet()
+            },
+            onAddToPlaylist = {
+                val ids = chosenQueueTracks.map { it.id }.distinct()
+                if (ids.isNotEmpty()) onAddTracksToPlaylist(ids)
+                selectedQueueIndices = emptySet()
+            },
+            onToggleFavorite = queueBatchTools?.let { tools ->
+                {
+                    if (chosenQueueTracks.isNotEmpty()) tools.onToggleFavoriteBatch(chosenQueueTracks)
+                    selectedQueueIndices = emptySet()
+                }
+            },
+            onBatchTagEdit = {
+                val ids = chosenQueueTracks.map { it.id }.distinct()
+                if (ids.isNotEmpty()) onOpenTagEditor(ids)
+                selectedQueueIndices = emptySet()
+            },
+            onTrimSelected = if (queueBatchTools != null && chosenQueueTracks.size == 1) {
+                {
+                    val id = chosenQueueTracks.first().id
+                    selectedQueueIndices = emptySet()
+                    queueBatchTools.onOpenTrimmer(id)
+                }
+            } else null,
+            onMergeSelected = if (queueBatchTools != null && chosenQueueTracks.size >= 2) {
+                {
+                    val ids = chosenQueueTracks.map { it.id }.distinct()
+                    selectedQueueIndices = emptySet()
+                    queueBatchTools.onOpenMerger(ids)
+                }
+            } else null,
+            onExportM3u = queueBatchTools?.let { tools ->
+                {
+                    if (chosenQueueTracks.isNotEmpty()) tools.onExportM3u8("cadence_queue.m3u8", chosenQueueTracks)
+                    selectedQueueIndices = emptySet()
+                }
+            },
+            onShareTracklistText = queueBatchTools?.let { tools ->
+                {
+                    if (chosenQueueTracks.isNotEmpty()) tools.onShareTracklistText(chosenQueueTracks)
+                    selectedQueueIndices = emptySet()
+                }
+            },
+            onShare = {
+                if (chosenQueueTracks.isNotEmpty()) viewModel.shareTracks(chosenQueueTracks)
+                selectedQueueIndices = emptySet()
+            },
+            onRemove = {
+                selectedQueueIndices.sortedDescending().forEach { idx ->
+                    viewModel.safeRemoveQueueItem(idx)
+                }
+                selectedQueueIndices = emptySet()
+            },
+            removeLabel = "Remove from Queue",
+            showSelectAll = true
+        )
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3088,90 +3299,6 @@ fun QueueScreen(
             )
             .testTag("queue_screen")
     ) {
-        val queueSelectionActive = selectedQueueIndices.isNotEmpty() && selectedTab == 0
-        AdaptiveSelectionBatchActionBar(
-            active = queueSelectionActive,
-            ownerKey = "queue_screen",
-            selectedCount = selectedQueueIndices.size,
-            onCancel = { selectedQueueIndices = emptySet() },
-            onSelectAll = { selectedQueueIndices = queue.indices.toSet() },
-            onPlayNow = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    queue.getOrNull(idx)?.let { trackById[it.trackId] }
-                }
-                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
-                selectedQueueIndices = emptySet()
-            },
-            onShufflePlay = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    queue.getOrNull(idx)?.let { trackById[it.trackId] }
-                }
-                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0, shuffle = true)
-                selectedQueueIndices = emptySet()
-            },
-            onPlayNext = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    val q = queue.getOrNull(idx) ?: return@mapNotNull null
-                    trackById[q.trackId]
-                }
-                if (chosen.isNotEmpty()) {
-                    viewModel.container.playerConnection.addPlayNext(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
-                }
-                selectedQueueIndices = emptySet()
-            },
-            onAddToQueue = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    val q = queue.getOrNull(idx) ?: return@mapNotNull null
-                    trackById[q.trackId]
-                }
-                if (chosen.isNotEmpty()) {
-                    viewModel.container.playerConnection.addToEnd(chosen)
-                }
-                selectedQueueIndices = emptySet()
-            },
-            onAddToPlaylist = {
-                val ids = selectedQueueIndices.sorted().mapNotNull { queue.getOrNull(it)?.trackId }.distinct()
-                if (ids.isNotEmpty()) onAddTracksToPlaylist(ids)
-                selectedQueueIndices = emptySet()
-            },
-            onToggleFavoriteSelected = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    queue.getOrNull(idx)?.let { trackById[it.trackId] }
-                }
-                viewModel.toggleFavoriteTracks(chosen)
-                selectedQueueIndices = emptySet()
-            },
-            onInvertSelection = {
-                selectedQueueIndices = queue.indices.toSet() - selectedQueueIndices
-            },
-            onBatchTagEdit = {
-                val ids = selectedQueueIndices.sorted().mapNotNull { queue.getOrNull(it)?.trackId }.distinct()
-                if (ids.isNotEmpty()) onOpenTagEditor(ids)
-                selectedQueueIndices = emptySet()
-            },
-            onShare = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    queue.getOrNull(idx)?.let { trackById[it.trackId] }
-                }
-                if (chosen.isNotEmpty()) viewModel.shareTracks(chosen)
-                selectedQueueIndices = emptySet()
-            },
-            onShareTracklist = {
-                val chosen = selectedQueueIndices.sorted().mapNotNull { idx ->
-                    queue.getOrNull(idx)?.let { trackById[it.trackId] }
-                }
-                if (chosen.isNotEmpty()) viewModel.shareTracklistAsText("Queue Selection (${chosen.size})", chosen)
-                selectedQueueIndices = emptySet()
-            },
-            onRemove = {
-                selectedQueueIndices.sortedDescending().forEach { idx ->
-                    viewModel.safeRemoveQueueItem(idx)
-                }
-                selectedQueueIndices = emptySet()
-            },
-            removeLabel = "Remove from Queue"
-        )
         run {
             CadenceAdaptiveTopBar(
                 elevation = 0.dp,

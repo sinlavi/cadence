@@ -1954,7 +1954,8 @@ fun SettingsScreen(
     onOpenMiniPlayerSettings: () -> Unit = {},
     onOpenGestureSettings: () -> Unit = {},
     onOpenPlaybackSpeed: () -> Unit = {},
-    onOpenSleepTimer: () -> Unit = {}
+    onOpenSleepTimer: () -> Unit = {},
+    embeddedInHome: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -2115,48 +2116,51 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colors.background)
-            .statusBarsPadding()
-            .testTag("settings_screen")
+            .let { if (embeddedInHome) it else it.statusBarsPadding() }
+            .testTag(if (embeddedInHome) "home_tools_settings_screen" else "settings_screen")
     ) {
-        CadenceAdaptiveTopBar(
-            elevation = 0.dp,
-            modifier = Modifier.cadenceDoubleTapHeaderToTop(
-                enabled = gesturePrefs.doubleTapHeaderScrollTop,
-                hapticEnabled = gesturePrefs.hapticFeedback
-            ) {
-                scope.launch {
-                    if (activeCategory == null) rootListState.scrollToItem(0)
-                    else detailListState.scrollToItem(0)
-                }
-            },
-            title = {
-                Text(
-                    text = if (isWideScreen) {
-                        activeSubPage?.title ?: "Settings"
-                    } else {
-                        activeSubPage?.title ?: activeCategory?.title ?: "Settings"
-                    },
-                    style = MaterialTheme.typography.h6,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
-                        when {
-                            activeSubPage != null -> activeSubPage = null
-                            !isWideScreen && activeCategory != null -> activeCategory = null
-                            else -> onBack()
-                        }
-                    },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+        val showSettingsTopBar = !embeddedInHome || activeSubPage != null || (!isWideScreen && activeCategory != null)
+        if (showSettingsTopBar) {
+            CadenceAdaptiveTopBar(
+                elevation = 0.dp,
+                modifier = Modifier.cadenceDoubleTapHeaderToTop(
+                    enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                    hapticEnabled = gesturePrefs.hapticFeedback
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    scope.launch {
+                        if (activeCategory == null) rootListState.scrollToItem(0)
+                        else detailListState.scrollToItem(0)
+                    }
+                },
+                title = {
+                    Text(
+                        text = if (isWideScreen) {
+                            activeSubPage?.title ?: "Settings"
+                        } else {
+                            activeSubPage?.title ?: activeCategory?.title ?: "Settings"
+                        },
+                        style = MaterialTheme.typography.h6,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(
+                        onClick = {
+                            when {
+                                activeSubPage != null -> activeSubPage = null
+                                !isWideScreen && activeCategory != null -> activeCategory = null
+                                else -> onBack()
+                            }
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
                 }
-            }
-        )
-        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            )
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val twoPane = maxWidth >= 720.dp

@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
@@ -33,83 +35,66 @@ import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
+import androidx.compose.material.LinearProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Slider
-import androidx.compose.material.SliderDefaults
 import androidx.compose.material.Surface
-import androidx.compose.material.Switch
-import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.util.TextNormalizer
-import com.example.data.db.isCadenceLoopTrack
-import com.example.player.WhiteNoiseCategory
-import com.example.player.WhiteNoiseChannel
 import com.example.player.WhiteNoiseEngine
+import com.example.player.WhiteNoiseLayerId
+import com.example.player.WhiteNoisePreset
 import com.example.ui.components.CadenceAdaptiveTopBar
-import com.example.ui.components.CadenceFilterChip
-import com.example.ui.components.CadenceStringTabStrip
-import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.SingleLineButtonLabel
-import com.example.ui.components.TrackListItem
+import com.example.ui.components.cadenceDoubleTapHeaderToTop
+import com.example.ui.components.cadencePressScale
+import com.example.ui.components.cadenceQuickDoubleTap
 import com.example.ui.components.cadenceSliderDoubleTapReset
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
+import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
+import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
-private fun formatTimerShort(totalSec: Long): String {
-    val mins = totalSec / 60L
-    val secs = totalSec % 60L
-    return "%d:%02d".format(mins, secs)
-}
-
-private fun iconForChannel(channel: WhiteNoiseChannel): ImageVector = when (channel.category) {
-    WhiteNoiseCategory.COLORS -> AppIcons.GraphicEq
-    WhiteNoiseCategory.NATURE -> when (channel.id) {
-        "thunder" -> AppIcons.Bolt
-        "ocean" -> AppIcons.Public
-        else -> AppIcons.CloudDownload
-    }
-    WhiteNoiseCategory.COZY -> when (channel.id) {
-        "fire" -> AppIcons.Celebration
-        "fan" -> AppIcons.Sync
-        else -> AppIcons.History
-    }
-    WhiteNoiseCategory.FOCUS -> AppIcons.Hearing
-}
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WhiteNoiseScreen(
     viewModel: MainViewModel,
@@ -117,40 +102,35 @@ fun WhiteNoiseScreen(
 ) {
     BackHandler(onBack = onBack)
     val ext = LocalCadenceTheme.current
+    val gesturePrefs = LocalGesturePrefs.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
 
-    val engine = viewModel.container.whiteNoiseEngine
-    val state by engine.state.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val config by viewModel.whiteNoiseConfig.collectAsStateWithLifecycle()
+    val selectedPresetId by viewModel.selectedWhiteNoisePresetId.collectAsStateWithLifecycle()
+    val isGenerating by viewModel.isWhiteNoiseGenerating.collectAsStateWithLifecycle()
+    val isDirty by viewModel.isWhiteNoiseDirty.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
-    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
-    val savedLoopTracks = remember(allTracks) {
-        allTracks.filter { it.isCadenceLoopTrack() }.sortedByDescending { it.dateAddedSec }
-    }
 
-    var selectedFilterTab by remember { mutableIntStateOf(0) }
-    val filterLabels = listOf("All", "Active", "Colors", "Nature", "Cozy", "Focus")
+    val isWhiteNoiseActiveTrack = playback.currentTrack?.id == WhiteNoiseEngine.PREVIEW_TRACK_ID
+    val isPlayingWhiteNoise = isWhiteNoiseActiveTrack && playback.isPlaying
+    val hasSound = WhiteNoiseEngine.hasActiveSound(config)
+    val activeLayersCount = config.layers.values.count { it > 0.01f }
+    val customPresets = settings.savedWhiteNoisePresets
 
-    var showSaveLoopDialog by remember { mutableStateOf(false) }
-    var saveTitleInput by remember { mutableStateOf("") }
-    var saveDurationSec by remember { mutableIntStateOf(30) }
-    var playSavedLoopAfter by remember { mutableStateOf(true) }
-    var isSavingLoop by remember { mutableStateOf(false) }
+    var showSavePresetDialog by rememberSaveable { mutableStateOf(false) }
+    var presetNameDraft by rememberSaveable { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<WhiteNoisePreset?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    var duplicateTarget by remember { mutableStateOf<WhiteNoisePreset?>(null) }
+    var duplicateDraft by remember { mutableStateOf("") }
 
-    val displayedChannels = remember(state.channels, selectedFilterTab) {
-        when (selectedFilterTab) {
-            1 -> state.channels.filter { it.enabled }
-            2 -> state.channels.filter { it.category == WhiteNoiseCategory.COLORS }
-            3 -> state.channels.filter { it.category == WhiteNoiseCategory.NATURE }
-            4 -> state.channels.filter { it.category == WhiteNoiseCategory.COZY }
-            5 -> state.channels.filter { it.category == WhiteNoiseCategory.FOCUS }
-            else -> state.channels
-        }
-    }
-
-    fun togglePlaybackSmart() {
-        engine.togglePlayPause()
-    }
+    var showSaveLoopDialog by rememberSaveable { mutableStateOf(false) }
+    var saveLoopTitleInput by rememberSaveable { mutableStateOf(config.presetName) }
 
     Column(
         modifier = Modifier
@@ -160,732 +140,830 @@ fun WhiteNoiseScreen(
             .testTag("white_noise_screen")
     ) {
         CadenceAdaptiveTopBar(
-            backgroundColor = ext.elevatedSurface,
             elevation = 0.dp,
+            modifier = Modifier.cadenceDoubleTapHeaderToTop(
+                enabled = gesturePrefs.doubleTapHeaderScrollTop,
+                hapticEnabled = gesturePrefs.hapticFeedback
+            ) { scope.launch { scrollState.scrollTo(0) } },
+            title = {
+                Text(
+                    text = "White Noise",
+                    style = MaterialTheme.typography.h6,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             navigationIcon = {
                 IconButton(
                     onClick = onBack,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("white_noise_back_btn")
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("white_noise_back_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
             },
-            title = {
-                Column {
-                    Text(
-                        text = "White Noise",
-                        style = MaterialTheme.typography.h6,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val subtitle = buildString {
-                        append("${state.activeChannelCount} active channel(s)")
-                        if (state.remainingTimerSeconds > 0L) {
-                            append(" • Timer ${formatTimerShort(state.remainingTimerSeconds)}")
-                        }
-                    }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.caption.tabular(),
-                        color = ext.subtleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            },
             actions = {
                 IconButton(
-                    onClick = { engine.resetToDefaultMix() },
+                    onClick = {
+                        presetNameDraft = if (config.presetName.isBlank() || config.presetName == "Custom Mix") {
+                            "Custom Mix ${customPresets.size + 1}"
+                        } else {
+                            "${config.presetName} Mix"
+                        }
+                        showSavePresetDialog = true
+                    },
+                    enabled = hasSound,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("white_noise_reset_btn")
+                        .testTag("white_noise_save_preset_button")
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Reset Mix")
+                    Icon(
+                        imageVector = AppIcons.Save,
+                        contentDescription = "Save soundscape preset",
+                        tint = if (hasSound) MaterialTheme.colors.onSurface else ext.subtleText
+                    )
                 }
                 IconButton(
-                    onClick = { engine.clearAllChannels() },
+                    onClick = { viewModel.playOrToggleWhiteNoise(forceRender = isDirty) },
+                    enabled = hasSound && !isGenerating,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("white_noise_clear_btn")
+                        .testTag("white_noise_top_play_button")
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear All Channels")
+                    if (isGenerating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colors.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlayingWhiteNoise) AppIcons.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlayingWhiteNoise) "Pause white noise" else "Play white noise",
+                            tint = if (isPlayingWhiteNoise) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                        )
+                    }
                 }
             }
         )
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-        LazyColumn(
+        if (isGenerating) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(bottom = CadenceSpacing.xxl)
         ) {
-            // Full-width Master Studio Transport + Live Waveform Band (no Card boxes)
-            item(key = "master_transport_band") {
-                Surface(
-                    color = ext.elevatedSurface,
-                    elevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
+            // Equalizer-style Full-Width Ambient Status Strip
+            Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = AppIcons.GraphicEq,
+                            contentDescription = null,
+                            tint = if (isPlayingWhiteNoise) MaterialTheme.colors.primary else ext.subtleText
+                        )
+                        Spacer(Modifier.width(CadenceSpacing.sm))
+                        Text(
+                            text = config.presetName.ifBlank { "Custom Soundscape" },
+                            style = MaterialTheme.typography.subtitle1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "$activeLayersCount active",
+                            fontFamily = JetBrainsMonoFamily,
+                            style = MaterialTheme.typography.caption.tabular(),
+                            color = if (activeLayersCount > 0) MaterialTheme.colors.primary else ext.subtleText
+                        )
+                    }
+                    Spacer(Modifier.height(CadenceSpacing.xs))
+                    Text(
+                        text = if (isPlayingWhiteNoise) {
+                            if (isDirty) "Mix modified • Tap Play or Apply to refresh looping stream."
+                            else "Playing via Mini Player in seamless loop • Tap slider labels to toggle layers."
+                        } else {
+                            "Ambient Synth Engine Ready • Plays in Mini Player or saves as a reusable preset & library loop."
+                        },
+                        style = MaterialTheme.typography.caption.tabular(),
+                        color = ext.subtleText
+                    )
+                    if (isDirty && isWhiteNoiseActiveTrack) {
+                        Spacer(Modifier.height(CadenceSpacing.sm))
+                        OutlinedButton(
+                            onClick = { viewModel.playOrToggleWhiteNoise(forceRender = true) },
+                            enabled = hasSound && !isGenerating,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colors.primary),
+                            modifier = Modifier.fillMaxWidth().testTag("white_noise_apply_live_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineButtonLabel("Apply Changes to Playing Loop")
+                        }
+                    }
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+            // Theme-Style Presets Card Grid Section
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(top = CadenceSpacing.md, bottom = CadenceSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                            .padding(horizontal = hPad),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = engine.buildMixTitle(state),
-                                style = MaterialTheme.typography.subtitle1,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (!state.mixWithMusic) ext.primaryContainer else ext.tonalSurface
-                            ) {
-                                Text(
-                                    text = if (!state.mixWithMusic) "TRACK LOOP" else "LIVE MIX",
-                                    style = MaterialTheme.typography.overline,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (!state.mixWithMusic) ext.onPrimaryContainer else ext.subtleText,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(CadenceSpacing.sm))
-
-                        val primary = MaterialTheme.colors.primary
-                        val barMuted = ext.dividerColor
-                        // Live full-width stereo energy bar visualizer (matching Trimmer visual weight)
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                        ) {
-                            val count = state.waveformBars.size.coerceAtLeast(1)
-                            val gapPx = 3.dp.toPx()
-                            val barW = ((size.width - gapPx * (count - 1)) / count).coerceAtLeast(2f)
-                            state.waveformBars.forEachIndexed { idx, level ->
-                                val clamped = level.coerceIn(0.08f, 1f)
-                                val barH = size.height * clamped
-                                val x = idx * (barW + gapPx)
-                                val y = (size.height - barH) * 0.5f
-                                val barColor = if (state.isPlaying) {
-                                    primary.copy(alpha = (0.45f + clamped * 0.55f).coerceIn(0.35f, 1f))
+                        FullWidthSectionHeader(
+                            "Presets & Custom Mixes",
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                presetNameDraft = if (config.presetName.isBlank() || config.presetName == "Custom Mix") {
+                                    "Custom Mix ${customPresets.size + 1}"
                                 } else {
-                                    barMuted
+                                    "${config.presetName} Mix"
                                 }
-                                drawRoundRect(
-                                    color = barColor,
-                                    topLeft = Offset(x, y),
-                                    size = Size(barW, barH),
-                                    cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(CadenceSpacing.sm))
-
-                        // Built-in Trimmer-style Play/Pause + Save Loop Transport Bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(
-                                onClick = { togglePlaybackSmart() },
-                                enabled = !state.isRenderingTrack,
-                                shape = MaterialTheme.shapes.small,
-                                elevation = ButtonDefaults.elevation(0.dp, 0.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    backgroundColor = if (state.isPlaying) ext.primaryContainer else MaterialTheme.colors.primary,
-                                    contentColor = if (state.isPlaying) ext.onPrimaryContainer else MaterialTheme.colors.onPrimary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("white_noise_play_btn")
-                            ) {
-                                if (state.isRenderingTrack) {
-                                    CircularProgressIndicator(
-                                        color = MaterialTheme.colors.onPrimary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = if (state.isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = if (state.isPlaying) "Pause Soundscape" else "Play Soundscape",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                SingleLineButtonLabel(
-                                    when {
-                                        state.isRenderingTrack -> "PREPARING TRACK…"
-                                        state.isPlaying && !state.mixWithMusic -> "PAUSE TRACK"
-                                        state.isPlaying -> "STOP MIX"
-                                        !state.mixWithMusic -> "PLAY AS TRACK"
-                                        else -> "PLAY MIX"
-                                    }
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    saveTitleInput = engine.buildMixTitle(state)
-                                    showSaveLoopDialog = true
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("white_noise_save_btn"),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
-                            ) {
-                                Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                SingleLineButtonLabel("SAVE LOOP")
-                            }
-                            if (state.isPlaying || state.activeTrackLoopUri != null) {
-                                IconButton(
-                                    onClick = { engine.stop() },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("white_noise_stop_btn")
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Stop soundscape", tint = ext.subtleText)
-                                }
-                            }
-                        }
-
-                        if (!state.statusNotice.isNullOrBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = state.statusNotice.orEmpty(),
-                                style = MaterialTheme.typography.caption,
-                                color = MaterialTheme.colors.error
-                            )
-                        }
-
-                        Spacer(Modifier.height(CadenceSpacing.sm))
-
-                        // Master Output, Tone Warmth & Stereo Width compact full-width sliders
-                        MasterControlSliderRow(
-                            label = "Master",
-                            valueText = "${(state.masterVolume * 100f).roundToInt()}%",
-                            value = state.masterVolume,
-                            defaultValue = 0.72f,
-                            onValueChange = { engine.setMasterVolume(it) },
-                            testTag = "white_noise_master_slider"
-                        )
-                        MasterControlSliderRow(
-                            label = "Warmth",
-                            valueText = "${(state.toneWarmth * 100f).roundToInt()}%",
-                            value = state.toneWarmth,
-                            defaultValue = 0.55f,
-                            onValueChange = { engine.setToneWarmth(it) },
-                            testTag = "white_noise_tone_slider"
-                        )
-                        MasterControlSliderRow(
-                            label = "Stereo",
-                            valueText = "${(state.stereoWidth * 100f).roundToInt()}%",
-                            value = state.stereoWidth,
-                            defaultValue = 0.75f,
-                            onValueChange = { engine.setStereoWidth(it) },
-                            testTag = "white_noise_width_slider"
-                        )
-
-                        Spacer(Modifier.height(CadenceSpacing.xs))
-
-                        // Playback Mode Switch: Loop Track (MiniPlayer) vs Mix Beneath Music
-                        Row(
+                                showSavePresetDialog = true
+                            },
+                            enabled = hasSound,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { engine.setMixWithMusic(!state.mixWithMusic) }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .cadencePressScale()
+                                .testTag("white_noise_save_preset_cta")
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Layers,
-                                contentDescription = null,
-                                tint = ext.subtleText,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(CadenceSpacing.sm))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Mix beneath music playback",
-                                    style = MaterialTheme.typography.body2,
-                                    color = MaterialTheme.colors.onSurface
-                                )
-                                Text(
-                                    text = if (state.mixWithMusic) {
-                                        "Live synth layer running under your songs"
-                                    } else {
-                                        "Plays as a loop track with MiniPlayer & lockscreen controls"
+                            SingleLineButtonLabel("SAVE CURRENT", style = MaterialTheme.typography.overline)
+                        }
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = hPad),
+                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                        modifier = Modifier.testTag("white_noise_presets_row")
+                    ) {
+                        // User-created custom presets first (mirroring UnifiedThemesSection)
+                        items(customPresets, key = { "custom_${it.id}" }) { preset ->
+                            val selected = selectedPresetId == preset.id ||
+                                (selectedPresetId == null &&
+                                    config.presetName.equals(preset.name, ignoreCase = true) &&
+                                    config.layers == preset.config.layers)
+                            var menuOpen by remember(preset.id) { mutableStateOf(false) }
+
+                            Box {
+                                WhiteNoisePresetCard(
+                                    preset = preset,
+                                    selected = selected,
+                                    isCustom = true,
+                                    onClick = { viewModel.applyWhiteNoisePreset(preset) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuOpen = true
                                     },
+                                    onMoreClick = { menuOpen = true },
+                                    modifier = Modifier.testTag("white_noise_custom_preset_${preset.id}")
+                                )
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false }
+                                ) {
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        viewModel.applyWhiteNoisePreset(preset)
+                                    }) {
+                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Apply Preset")
+                                    }
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        renameDraft = preset.name
+                                        renameTarget = preset
+                                    }) {
+                                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Rename Preset")
+                                    }
+                                    DropdownMenuItem(
+                                        enabled = hasSound,
+                                        onClick = {
+                                            menuOpen = false
+                                            viewModel.overwriteCustomWhiteNoisePreset(preset.id)
+                                        }
+                                    ) {
+                                        Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Update with Current Mix")
+                                    }
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        duplicateDraft = "${preset.name} Copy"
+                                        duplicateTarget = preset
+                                    }) {
+                                        Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Duplicate Preset")
+                                    }
+                                    Divider(color = ext.dividerColor)
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        viewModel.deleteCustomWhiteNoisePreset(preset.id)
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colors.error, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Delete Preset", color = MaterialTheme.colors.error)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Built-in curated presets after custom presets
+                        items(WhiteNoiseEngine.BuiltInPresets, key = { "builtin_${it.id}" }) { preset ->
+                            val selected = selectedPresetId == preset.id ||
+                                (selectedPresetId == null && config.presetName.equals(preset.name, ignoreCase = true) && config.layers == preset.config.layers)
+                            var menuOpen by remember(preset.id) { mutableStateOf(false) }
+
+                            Box {
+                                WhiteNoisePresetCard(
+                                    preset = preset,
+                                    selected = selected,
+                                    isCustom = false,
+                                    onClick = { viewModel.applyWhiteNoisePreset(preset) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuOpen = true
+                                    },
+                                    onMoreClick = { menuOpen = true },
+                                    modifier = Modifier.testTag("white_noise_preset_${preset.id}")
+                                )
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false }
+                                ) {
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        viewModel.applyWhiteNoisePreset(preset)
+                                    }) {
+                                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Apply Preset")
+                                    }
+                                    DropdownMenuItem(onClick = {
+                                        menuOpen = false
+                                        duplicateDraft = "${preset.name} Custom"
+                                        duplicateTarget = preset
+                                    }) {
+                                        Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Save a Custom Copy…")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+
+            // Equalizer-Style Compact Sound Layer Mixer Section
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FullWidthSectionHeader(
+                            "Sound Layers • ${config.presetName.ifBlank { "Custom Mix" }}",
+                            modifier = Modifier
+                                .weight(1f)
+                                .cadenceQuickDoubleTap(
+                                    enabled = gesturePrefs.doubleTapSliderReset && activeLayersCount > 0,
+                                    hapticEnabled = gesturePrefs.hapticFeedback
+                                ) {
+                                    viewModel.updateWhiteNoiseConfig { it.copy(presetName = "Custom Mix", layers = emptyMap()) }
+                                    viewModel.showMessage("Sound layers cleared")
+                                }
+                        )
+                        if (activeLayersCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.updateWhiteNoiseConfig {
+                                        it.copy(presetName = "Custom Mix", layers = emptyMap())
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .cadencePressScale()
+                                    .testTag("white_noise_clear_layers")
+                            ) {
+                                SingleLineButtonLabel("ZERO ALL", style = MaterialTheme.typography.overline)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(CadenceSpacing.xs))
+
+                    WhiteNoiseLayerId.entries.forEach { layer ->
+                        val level = (config.layers[layer] ?: 0f).coerceIn(0f, 1f)
+                        val pct = (level * 100f).roundToInt()
+                        val isActive = level > 0.01f
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .cadenceSliderDoubleTapReset(
+                                    enabled = gesturePrefs.doubleTapSliderReset && isActive,
+                                    hapticEnabled = gesturePrefs.hapticFeedback
+                                ) {
+                                    viewModel.updateWhiteNoiseConfig { cur ->
+                                        val updated = cur.layers.toMutableMap().apply { remove(layer) }
+                                        cur.copy(presetName = "Custom Mix", layers = updated)
+                                    }
+                                }
+                                .testTag("white_noise_layer_${layer.name.lowercase()}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .clip(RoundedCornerShape(CadenceRadius.xs))
+                                    .clickable {
+                                        val nextLevel = if (isActive) 0f else 0.55f
+                                        viewModel.updateWhiteNoiseConfig { cur ->
+                                            val updated = cur.layers.toMutableMap()
+                                            if (nextLevel <= 0f) updated.remove(layer) else updated[layer] = nextLevel
+                                            cur.copy(presetName = "Custom Mix", layers = updated)
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = whiteNoiseLayerIcon(layer),
+                                    contentDescription = layer.title,
+                                    tint = if (isActive) MaterialTheme.colors.primary else ext.subtleText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = shortLayerLabel(layer),
                                     style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isActive) MaterialTheme.colors.onSurface else ext.subtleText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Switch(
-                                checked = state.mixWithMusic,
-                                onCheckedChange = { engine.setMixWithMusic(it) },
-                                colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colors.primary)
+                            Slider(
+                                value = level,
+                                onValueChange = { next ->
+                                    viewModel.updateWhiteNoiseConfig { cur ->
+                                        val updated = cur.layers.toMutableMap()
+                                        if (next <= 0.01f) updated.remove(layer) else updated[layer] = next
+                                        cur.copy(presetName = "Custom Mix", layers = updated)
+                                    }
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-            }
-
-            // Sleep Timer Strip (Full-Width)
-            item(key = "sleep_timer_strip") {
-                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = CadenceSpacing.sm)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = hPad),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Timer,
-                                contentDescription = null,
-                                tint = if (state.sleepTimerMinutes != null) MaterialTheme.colors.primary else ext.subtleText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Sleep Fade Timer",
-                                style = MaterialTheme.typography.caption,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ext.subtleText
+                                text = "$pct%",
+                                fontFamily = JetBrainsMonoFamily,
+                                style = MaterialTheme.typography.caption.tabular(),
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isActive) MaterialTheme.colors.primary else ext.subtleText,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                modifier = Modifier.width(44.dp)
                             )
-                            Spacer(Modifier.weight(1f))
-                            if (state.remainingTimerSeconds > 0L) {
-                                Text(
-                                    text = formatTimerShort(state.remainingTimerSeconds),
-                                    style = MaterialTheme.typography.caption.tabular(),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colors.primary
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        val timerOptions = listOf<Int?>(null, 15, 30, 45, 60, 90)
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = hPad),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                        ) {
-                            items(timerOptions, key = { it ?: -1 }) { mins ->
-                                val selected = state.sleepTimerMinutes == mins
-                                CadenceFilterChip(
-                                    label = if (mins == null) "Off" else "${mins}m",
-                                    selected = selected,
-                                    onClick = { engine.setSleepTimer(mins) },
-                                    modifier = Modifier.testTag("white_noise_timer_${mins ?: "off"}")
-                                )
-                            }
                         }
                     }
                 }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
             }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-            // Presets Strip (Full-Width)
-            item(key = "presets_strip") {
-                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+            // Equalizer-Style Sound Enhancements & Library Loop Export Section
+            Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    FullWidthSectionHeader(
+                        "Acoustic Shaping & Library Loop",
+                        modifier = Modifier.padding(
+                            start = hPad,
+                            end = hPad,
+                            top = CadenceSpacing.md,
+                            bottom = CadenceSpacing.xs
+                        )
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = CadenceSpacing.sm)
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.xs)
+                            .cadenceSliderDoubleTapReset(
+                                enabled = gesturePrefs.doubleTapSliderReset,
+                                hapticEnabled = gesturePrefs.hapticFeedback
+                            ) {
+                                viewModel.updateWhiteNoiseConfig { it.copy(warmthCutoff = 0.62f) }
+                            }
                     ) {
                         Text(
-                            text = "Curated Scenes",
-                            style = MaterialTheme.typography.caption,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ext.subtleText,
-                            modifier = Modifier.padding(horizontal = hPad)
+                            text = "Tone Warmth (Low-Pass): ${(config.warmthCutoff * 100f).roundToInt()}% bright",
+                            style = MaterialTheme.typography.caption.tabular()
                         )
-                        Spacer(Modifier.height(6.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = hPad),
-                            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-                        ) {
-                            items(WhiteNoiseEngine.builtInPresets, key = { it.id }) { preset ->
-                                CadenceFilterChip(
-                                    label = preset.name,
-                                    selected = state.activePresetId == preset.id,
-                                    onClick = { engine.applyPreset(preset, autoStart = true) },
-                                    modifier = Modifier.testTag("white_noise_preset_${preset.id}")
-                                )
-                            }
-                        }
+                        Slider(
+                            value = config.warmthCutoff,
+                            onValueChange = { v -> viewModel.updateWhiteNoiseConfig { it.copy(warmthCutoff = v) } },
+                            valueRange = 0.1f..1f
+                        )
                     }
-                }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
-            }
-
-            // Category Filter Tabs
-            item(key = "category_tabs") {
-                CadenceStringTabStrip(
-                    tabs = filterLabels,
-                    selectedIndex = selectedFilterTab,
-                    onSelectTab = { selectedFilterTab = it },
-                    tabTags = filterLabels.map { "white_noise_tab_${it.lowercase()}" }
-                )
-            }
-
-            if (displayedChannels.isEmpty()) {
-                item(key = "empty_channels") {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = CadenceSpacing.xxl)
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.xs)
+                            .cadenceSliderDoubleTapReset(
+                                enabled = gesturePrefs.doubleTapSliderReset,
+                                hapticEnabled = gesturePrefs.hapticFeedback
+                            ) {
+                                viewModel.updateWhiteNoiseConfig { it.copy(modulationDepth = 0.18f) }
+                            }
                     ) {
-                        EmptyStateView(
-                            title = "No Active Channels",
-                            subtitle = "Switch to All or tap a curated scene above to enable channels.",
-                            icon = AppIcons.GraphicEq
+                        Text(
+                            text = "Breathing Wave Swell: ${(config.modulationDepth * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.caption.tabular()
+                        )
+                        Slider(
+                            value = config.modulationDepth,
+                            onValueChange = { v -> viewModel.updateWhiteNoiseConfig { it.copy(modulationDepth = v) } },
+                            valueRange = 0f..0.65f
                         )
                     }
-                }
-            } else {
-                val dividerColor = ext.dividerColor
-                val indentDp = hPad + 40.dp + CadenceSpacing.md
-                itemsIndexed(
-                    items = displayedChannels,
-                    key = { _, ch -> ch.id }
-                ) { index, channel ->
-                    val rowBg = if (channel.enabled) {
-                        ext.primaryContainer.copy(alpha = 0.14f)
-                    } else {
-                        MaterialTheme.colors.surface
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.xs)
+                            .cadenceSliderDoubleTapReset(
+                                enabled = gesturePrefs.doubleTapSliderReset,
+                                hapticEnabled = gesturePrefs.hapticFeedback
+                            ) {
+                                viewModel.updateWhiteNoiseConfig { it.copy(masterGain = 0.85f) }
+                            }
+                    ) {
+                        Text(
+                            text = "Master Output Level: ${(config.masterGain * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.caption.tabular()
+                        )
+                        Slider(
+                            value = config.masterGain,
+                            onValueChange = { v -> viewModel.updateWhiteNoiseConfig { it.copy(masterGain = v) } },
+                            valueRange = 0.2f..1.1f
+                        )
                     }
+
+                    Spacer(Modifier.height(CadenceSpacing.sm))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(rowBg)
-                            .clickable { engine.toggleChannel(channel.id) }
-                            .drawBehind {
-                                if (index < displayedChannels.lastIndex) {
-                                    val strokePx = 0.6.dp.toPx()
-                                    val y = size.height - strokePx / 2f
-                                    drawLine(
-                                        color = dividerColor,
-                                        start = Offset(indentDp.toPx(), y),
-                                        end = Offset(size.width, y),
-                                        strokeWidth = strokePx
-                                    )
-                                }
-                            }
-                            .padding(horizontal = hPad, vertical = 10.dp)
-                            .testTag("white_noise_channel_${channel.id}"),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
                     ) {
-                        // Circular Channel Power Indicator (flush, non-card)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (channel.enabled) MaterialTheme.colors.primary.copy(alpha = 0.16f)
-                                    else ext.tonalSurface
-                                )
-                        ) {
-                            Icon(
-                                imageVector = iconForChannel(channel),
-                                contentDescription = channel.title,
-                                tint = if (channel.enabled) MaterialTheme.colors.primary else ext.subtleText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(CadenceSpacing.md))
-                        Column(
+                        OutlinedButton(
+                            onClick = {
+                                presetNameDraft = if (config.presetName.isBlank() || config.presetName == "Custom Mix") {
+                                    "Custom Mix ${customPresets.size + 1}"
+                                } else {
+                                    "${config.presetName} Mix"
+                                }
+                                showSavePresetDialog = true
+                            },
+                            enabled = hasSound && !isGenerating,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colors.primary),
                             modifier = Modifier
                                 .weight(1f)
-                                .widthIn(min = 0.dp)
+                                .cadencePressScale()
+                                .testTag("white_noise_save_preset_bottom_btn")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = channel.title,
-                                    style = MaterialTheme.typography.subtitle1,
-                                    fontWeight = if (channel.enabled) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (channel.enabled) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (channel.enabled) "${(channel.volume * 100f).roundToInt()}%" else "OFF",
-                                    style = MaterialTheme.typography.caption.tabular(),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (channel.enabled) MaterialTheme.colors.primary else ext.subtleText
-                                )
-                            }
-                            Text(
-                                text = channel.subtitle,
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Slider(
-                                value = if (channel.enabled) channel.volume else 0f,
-                                onValueChange = { engine.setChannelVolume(channel.id, it) },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = if (channel.enabled) MaterialTheme.colors.primary else ext.subtleText,
-                                    activeTrackColor = MaterialTheme.colors.primary,
-                                    inactiveTrackColor = ext.dividerColor
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(30.dp)
-                                    .cadenceSliderDoubleTapReset {
-                                        engine.setChannelVolume(channel.id, 0.55f)
-                                    }
-                                    .testTag("white_noise_slider_${channel.id}")
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (savedLoopTracks.isNotEmpty()) {
-                item(key = "saved_loops_header") {
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                    Surface(color = ext.elevatedSurface, modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.RepeatOne,
-                                contentDescription = null,
-                                tint = MaterialTheme.colors.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Saved Library Loop Tracks (${savedLoopTracks.size})",
-                                style = MaterialTheme.typography.caption,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ext.subtleText
-                            )
+                            SingleLineButtonLabel("Save Preset")
                         }
-                    }
-                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                }
-                items(savedLoopTracks, key = { "saved_loop_${it.id}" }) { loopTrack ->
-                    val isPlayingThisLoop = playback.currentTrack?.contentUri == loopTrack.contentUri && playback.isPlaying
-                    var loopMenuOpen by remember(loopTrack.id) { mutableStateOf(false) }
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        TrackListItem(
-                            track = loopTrack,
-                            isPlayingCurrent = isPlayingThisLoop,
-                            subtitleOverride = "${TextNormalizer.formatDuration(loopTrack.durationMs)} • Saved Loop Track",
-                            statusBadge = "LOOP",
+                        Button(
                             onClick = {
-                                engine.stop()
-                                viewModel.container.playerConnection.playSoundscapeLoopTrack(loopTrack, enableRepeatOne = true)
+                                saveLoopTitleInput = config.presetName.ifBlank { "White Noise Loop" }
+                                showSaveLoopDialog = true
                             },
-                            onMoreClick = { loopMenuOpen = true }
-                        )
-                        DropdownMenu(
-                            expanded = loopMenuOpen,
-                            onDismissRequest = { loopMenuOpen = false }
+                            enabled = hasSound && !isGenerating,
+                            elevation = cadenceButtonElevation(),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = MaterialTheme.colors.primary,
+                                contentColor = MaterialTheme.colors.onPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .cadencePressScale()
+                                .testTag("white_noise_save_loop_cta")
                         ) {
-                            DropdownMenuItem(
-                                onClick = {
-                                    loopMenuOpen = false
-                                    engine.stop()
-                                    viewModel.container.playerConnection.playSoundscapeLoopTrack(loopTrack, enableRepeatOne = true)
-                                }
-                            ) {
-                                Text("Play Loop")
-                            }
-                            DropdownMenuItem(
-                                onClick = {
-                                    loopMenuOpen = false
-                                    viewModel.container.playerConnection.addPlayNext(listOf(loopTrack))
-                                }
-                            ) {
-                                Text("Play Next")
-                            }
-                            DropdownMenuItem(
-                                onClick = {
-                                    loopMenuOpen = false
-                                    viewModel.deleteTrack(loopTrack)
-                                }
-                            ) {
-                                Text("Delete Loop Track", color = MaterialTheme.colors.error)
-                            }
+                            Icon(AppIcons.AllInclusive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineButtonLabel("Save Library Loop")
                         }
                     }
+                    Spacer(Modifier.height(CadenceSpacing.xs))
                 }
             }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
         }
     }
 
-    if (showSaveLoopDialog) {
+    if (showSavePresetDialog) {
         AlertDialog(
-            onDismissRequest = { if (!isSavingLoop) showSaveLoopDialog = false },
-            title = { Text("Save Soundscape Loop Track") },
+            onDismissRequest = { showSavePresetDialog = false },
+            title = { Text("Save Soundscape Preset", style = MaterialTheme.typography.h6) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Renders a seamless stereo loop into your Cadence Library (Ambient Loops).",
+                        text = "Saves all current layer sliders and acoustic shaping as a reusable preset card in Presets & Custom Mixes.",
                         style = MaterialTheme.typography.caption,
                         color = ext.subtleText
                     )
                     OutlinedTextField(
-                        value = saveTitleInput,
-                        onValueChange = { saveTitleInput = it },
-                        label = { Text("Loop track title") },
+                        value = presetNameDraft,
+                        onValueChange = { presetNameDraft = it },
+                        label = { Text("Preset Name") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("white_noise_save_title_input")
+                        modifier = Modifier.fillMaxWidth().testTag("white_noise_preset_name_input")
                     )
-                    Text(
-                        text = "Loop length",
-                        style = MaterialTheme.typography.caption,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ext.subtleText
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
-                    ) {
-                        listOf(15, 30, 60, 120).forEach { sec ->
-                            CadenceFilterChip(
-                                label = if (sec >= 60) "${sec / 60}m" else "${sec}s",
-                                selected = saveDurationSec == sec,
-                                onClick = { saveDurationSec = sec }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { playSavedLoopAfter = !playSavedLoopAfter },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Play in MiniPlayer after saving",
-                            style = MaterialTheme.typography.body2,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = playSavedLoopAfter,
-                            onCheckedChange = { playSavedLoopAfter = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = MaterialTheme.colors.primary)
-                        )
-                    }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = !isSavingLoop,
-                    shape = MaterialTheme.shapes.small,
+                    enabled = presetNameDraft.trim().isNotBlank(),
+                    elevation = cadenceButtonElevation(),
                     onClick = {
-                        isSavingLoop = true
-                        viewModel.saveWhiteNoiseMixToLibrary(
-                            title = saveTitleInput,
-                            durationSec = saveDurationSec,
-                            playAfterSave = playSavedLoopAfter
-                        ) {
-                            isSavingLoop = false
-                            showSaveLoopDialog = false
-                        }
-                    },
-                    modifier = Modifier.testTag("white_noise_save_confirm_btn")
-                ) {
-                    if (isSavingLoop) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colors.onPrimary,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
+                        viewModel.saveCustomWhiteNoisePreset(presetNameDraft.trim())
+                        showSavePresetDialog = false
                     }
-                    SingleLineButtonLabel(if (isSavingLoop) "SAVING…" else "SAVE TRACK")
+                ) { SingleLineButtonLabel("SAVE PRESET") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Preset", style = MaterialTheme.typography.h6) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text("Preset name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = renameDraft.trim().isNotBlank(),
+                    elevation = cadenceButtonElevation(),
+                    onClick = {
+                        viewModel.renameCustomWhiteNoisePreset(target.id, renameDraft.trim())
+                        renameTarget = null
+                    }
+                ) { SingleLineButtonLabel("RENAME") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
+    duplicateTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { duplicateTarget = null },
+            title = { Text("Save Preset Copy", style = MaterialTheme.typography.h6) },
+            text = {
+                OutlinedTextField(
+                    value = duplicateDraft,
+                    onValueChange = { duplicateDraft = it },
+                    label = { Text("New preset name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = duplicateDraft.trim().isNotBlank(),
+                    elevation = cadenceButtonElevation(),
+                    onClick = {
+                        viewModel.saveCustomWhiteNoisePreset(duplicateDraft.trim(), target.config)
+                        duplicateTarget = null
+                    }
+                ) { SingleLineButtonLabel("SAVE COPY") }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateTarget = null }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
+    if (showSaveLoopDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveLoopDialog = false },
+            title = { Text("Save White Noise Loop Track", style = MaterialTheme.typography.h6) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Renders a seamless 45-second WAV loop into Music/Cadence Loops and adds it directly to your Library under \"Cadence Loops\".",
+                        style = MaterialTheme.typography.caption,
+                        color = ext.subtleText
+                    )
+                    OutlinedTextField(
+                        value = saveLoopTitleInput,
+                        onValueChange = { saveLoopTitleInput = it },
+                        label = { Text("Track Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("white_noise_save_title_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = saveLoopTitleInput.trim().isNotBlank(),
+                    elevation = cadenceButtonElevation(),
+                    onClick = {
+                        val titleToSave = saveLoopTitleInput.trim().ifBlank { "White Noise Loop" }
+                        showSaveLoopDialog = false
+                        viewModel.saveWhiteNoiseLoopTrack(titleToSave)
+                    }
+                ) {
+                    SingleLineButtonLabel("SAVE TRACK")
                 }
             },
             dismissButton = {
-                TextButton(
-                    enabled = !isSavingLoop,
-                    onClick = { showSaveLoopDialog = false }
-                ) {
-                    Text("Cancel")
+                TextButton(onClick = { showSaveLoopDialog = false }) {
+                    SingleLineButtonLabel("CANCEL")
                 }
             }
         )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MasterControlSliderRow(
-    label: String,
-    valueText: String,
-    value: Float,
-    defaultValue: Float,
-    onValueChange: (Float) -> Unit,
-    testTag: String
+private fun WhiteNoisePresetCard(
+    preset: WhiteNoisePreset,
+    selected: Boolean,
+    isCustom: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.caption,
-            color = ext.subtleText,
-            modifier = Modifier.width(54.dp),
-            maxLines = 1
-        )
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colors.primary,
-                activeTrackColor = MaterialTheme.colors.primary,
-                inactiveTrackColor = ext.dividerColor
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .height(30.dp)
-                .cadenceSliderDoubleTapReset { onValueChange(defaultValue) }
-                .testTag(testTag)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.caption.tabular(),
-            color = MaterialTheme.colors.onSurface,
-            modifier = Modifier.width(38.dp),
-            maxLines = 1
-        )
+    val topLayers = remember(preset) {
+        preset.config.layers.entries
+            .filter { it.value > 0.01f }
+            .sortedByDescending { it.value }
+            .take(3)
     }
+    Surface(
+        shape = RoundedCornerShape(CadenceRadius.sm),
+        color = if (selected) ext.primaryContainer else ext.elevatedSurface,
+        border = BorderStroke(
+            if (selected) 1.5.dp else 0.7.dp,
+            if (selected) MaterialTheme.colors.primary else ext.subtleBorder
+        ),
+        elevation = 0.dp,
+        modifier = modifier
+            .width(164.dp)
+            .clip(RoundedCornerShape(CadenceRadius.sm))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                start = CadenceSpacing.md,
+                end = 6.dp,
+                top = CadenceSpacing.sm,
+                bottom = CadenceSpacing.md
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                topLayers.forEachIndexed { idx, (layerId, _) ->
+                    val swatchColor = layerAccentColor(
+                        layer = layerId,
+                        primary = MaterialTheme.colors.primary,
+                        secondary = MaterialTheme.colors.secondary,
+                        index = idx
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .border(0.6.dp, ext.subtleBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = whiteNoiseLayerIcon(layerId),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
+                if (topLayers.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(ext.subtleText.copy(alpha = 0.3f))
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Preset actions for ${preset.name}",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(CadenceSpacing.xs))
+            Text(
+                text = preset.name,
+                style = MaterialTheme.typography.subtitle2,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) ext.onPrimaryContainer else MaterialTheme.colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+            Text(
+                text = if (isCustom) "Custom • ${preset.subtitle}" else preset.subtitle,
+                style = MaterialTheme.typography.caption,
+                color = if (selected) ext.onPrimaryContainer.copy(alpha = 0.8f) else ext.subtleText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+        }
+    }
+}
+
+private fun shortLayerLabel(layer: WhiteNoiseLayerId): String = when (layer) {
+    WhiteNoiseLayerId.WHITE -> "White Noise"
+    WhiteNoiseLayerId.PINK -> "Pink Noise"
+    WhiteNoiseLayerId.BROWN -> "Brown Noise"
+    WhiteNoiseLayerId.RAIN -> "Soft Rain"
+    WhiteNoiseLayerId.OCEAN -> "Ocean Surf"
+    WhiteNoiseLayerId.BREEZE -> "Night Breeze"
+    WhiteNoiseLayerId.FAN -> "Cabin Fan"
+    WhiteNoiseLayerId.DRONE -> "Sub Drone"
+}
+
+private fun layerAccentColor(
+    layer: WhiteNoiseLayerId,
+    primary: Color,
+    secondary: Color,
+    index: Int
+): Color = when (index) {
+    0 -> primary
+    1 -> secondary
+    else -> when (layer) {
+        WhiteNoiseLayerId.BROWN, WhiteNoiseLayerId.DRONE -> Color(0xFF8D6E63)
+        WhiteNoiseLayerId.RAIN, WhiteNoiseLayerId.OCEAN -> Color(0xFF0288D1)
+        WhiteNoiseLayerId.BREEZE -> Color(0xFF26A69A)
+        WhiteNoiseLayerId.FAN -> Color(0xFF5C6BC0)
+        WhiteNoiseLayerId.PINK -> Color(0xFFEC407A)
+        WhiteNoiseLayerId.WHITE -> Color(0xFF78909C)
+    }
+}
+
+private fun whiteNoiseLayerIcon(layer: WhiteNoiseLayerId): ImageVector = when (layer) {
+    WhiteNoiseLayerId.WHITE -> AppIcons.GraphicEq
+    WhiteNoiseLayerId.PINK -> AppIcons.Waves
+    WhiteNoiseLayerId.BROWN -> AppIcons.Spa
+    WhiteNoiseLayerId.RAIN -> AppIcons.WaterDrop
+    WhiteNoiseLayerId.OCEAN -> AppIcons.Waves
+    WhiteNoiseLayerId.BREEZE -> AppIcons.Air
+    WhiteNoiseLayerId.FAN -> AppIcons.Radio
+    WhiteNoiseLayerId.DRONE -> AppIcons.NightsStay
 }

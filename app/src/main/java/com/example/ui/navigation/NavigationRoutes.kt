@@ -15,6 +15,7 @@ sealed interface CadenceRoute {
     @Serializable data object SmartViews : CadenceRoute
     @Serializable data class Library(val initialTab: String = "SONGS", val initialSmartView: String = "") : CadenceRoute
     @Serializable data object Search : CadenceRoute
+    @Serializable data object Bookmarks : CadenceRoute
     @Serializable data object Playlists : CadenceRoute
     @Serializable data class Settings(val initialCategory: String = "") : CadenceRoute
     @Serializable data object NowPlaying : CadenceRoute
@@ -26,12 +27,12 @@ sealed interface CadenceRoute {
     @Serializable data class Tools(val initialTab: Int = 0, val mergeTrackIdsCsv: String = "") : CadenceRoute
     @Serializable data object ToolsHub : CadenceRoute
     @Serializable data object ToolDeduplicator : CadenceRoute
-    @Serializable data class ToolTagFixer(val trackIdsCsv: String = "") : CadenceRoute
-    @Serializable data class ToolLyricFetcher(val trackIdsCsv: String = "") : CadenceRoute
+    @Serializable data object ToolTagFixer : CadenceRoute
+    @Serializable data object ToolLyricFetcher : CadenceRoute
     @Serializable data class ToolVocalRemover(val liveMode: Boolean = false) : CadenceRoute
-    @Serializable data object ToolWhiteNoise : CadenceRoute
     @Serializable data class ToolTrimmer(val trackId: Long = -1L, val externalUri: String = "") : CadenceRoute
     @Serializable data class ToolMerger(val trackIdsCsv: String = "", val externalUrisCsv: String = "") : CadenceRoute
+    @Serializable data object ToolWhiteNoise : CadenceRoute
     @Serializable data class AlbumDetail(val albumName: String, val albumArtist: String) : CadenceRoute
     @Serializable data class ArtistDetail(val artistName: String, val isAlbumArtist: Boolean = false) : CadenceRoute
     @Serializable data class PlaylistDetail(val playlistId: Long) : CadenceRoute

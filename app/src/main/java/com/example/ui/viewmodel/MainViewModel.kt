@@ -56,6 +56,7 @@ import com.example.core.model.NavDestinationKey
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
 import com.example.core.model.RatingSystemMode
+import com.example.core.model.RepeatModeOption
 import com.example.core.model.SearchFabAction
 import com.example.core.model.ReviewGenreStat
 import com.example.core.model.ReviewPeriodOption
@@ -83,6 +84,9 @@ import com.example.player.DownloadedModelInfo
 import com.example.player.LyricsOverlayService
 import com.example.player.ModelDownloadStatus
 import com.example.player.NeuralSeparationState
+import com.example.player.WhiteNoiseConfig
+import com.example.player.WhiteNoiseEngine
+import com.example.player.WhiteNoisePreset
 import com.example.ui.components.ArtworkBitmapMemoryCache
 import com.example.ui.components.ArtworkRevisionRegistry
 import com.example.ui.components.FailedArtworkUriCache
@@ -1750,24 +1754,230 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleFavoriteTracks(tracks: List<TrackEntity>) {
+    fun toggleFavoriteBatch(tracks: List<TrackEntity>, forceFavorite: Boolean? = null) {
         if (tracks.isEmpty()) return
-        val makeFavorite = tracks.any { !it.isFavorite }
+        val targetFav = forceFavorite ?: tracks.any { !it.isFavorite }
         viewModelScope.launch(Dispatchers.IO) {
-            tracks.forEach { t ->
-                if (t.isFavorite != makeFavorite) {
-                    db.trackDao().setFavorite(t.id, makeFavorite)
+            tracks.forEach { tr ->
+                if (tr.id > 0L) {
+                    db.trackDao().setFavorite(tr.id, targetFav)
                 }
             }
             container.playerConnection.refreshCurrentTrackFromDb()
-            val cur = playbackState.value.currentTrack
-            if (cur != null && tracks.any { it.id == cur.id }) {
-                CadenceWidgetUpdater.updateFavoriteState(getApplication(), cur.id, makeFavorite)
+            val curId = playbackState.value.currentTrack?.id
+            if (curId != null && tracks.any { it.id == curId }) {
+                CadenceWidgetUpdater.updateFavoriteState(getApplication(), curId, targetFav)
             }
             showMessage(
-                if (makeFavorite) "Added ${tracks.size} track(s) to Favorites."
+                if (targetFav) "Added ${tracks.size} track(s) to Favorites."
                 else "Removed ${tracks.size} track(s) from Favorites."
             )
+        }
+    }
+
+    fun exportTracksAsM3u8(tracks: List<TrackEntity>, targetUri: Uri) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val sb = StringBuilder()
+                sb.append("#EXTM3U\n")
+                tracks.forEach { t ->
+                    val sec = (t.durationMs / 1000L).coerceAtLeast(0L)
+                    sb.append("#EXTINF:$sec,${t.artist} - ${t.title}\n")
+                    sb.append(t.filePath.ifBlank { t.contentUri }).append('\n')
+                }
+                getApplication<Application>().contentResolver.openOutputStream(targetUri)?.use { out ->
+                    out.write(sb.toString().toByteArray(Charsets.UTF_8))
+                } ?: error("Cannot open destination URI")
+            }.onSuccess {
+                showMessage("Exported ${tracks.size} track(s) as M3U8 playlist.")
+            }.onFailure { err ->
+                showMessage("M3U8 export failed: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    private val _whiteNoiseConfig = MutableStateFlow(WhiteNoiseEngine.BuiltInPresets.first().config)
+    val whiteNoiseConfig = _whiteNoiseConfig.asStateFlow()
+
+    private val _selectedWhiteNoisePresetId = MutableStateFlow<String?>(WhiteNoiseEngine.BuiltInPresets.first().id)
+    val selectedWhiteNoisePresetId = _selectedWhiteNoisePresetId.asStateFlow()
+
+    private val _isWhiteNoiseGenerating = MutableStateFlow(false)
+    val isWhiteNoiseGenerating = _isWhiteNoiseGenerating.asStateFlow()
+
+    private val _isWhiteNoiseDirty = MutableStateFlow(true)
+    val isWhiteNoiseDirty = _isWhiteNoiseDirty.asStateFlow()
+
+    private var whiteNoiseGenJob: Job? = null
+
+    private fun buildWhiteNoisePresetSubtitle(config: WhiteNoiseConfig): String {
+        val active = config.layers.entries
+            .filter { it.value > 0.01f }
+            .sortedByDescending { it.value }
+        if (active.isEmpty()) return "Silent mix"
+        val topNames = active.take(2).joinToString(" + ") { it.key.title.substringBefore(" Noise") }
+        return if (active.size <= 2) {
+            "$topNames • ${active.size} layer(s)"
+        } else {
+            "$topNames +${active.size - 2} • ${active.size} layers"
+        }
+    }
+
+    fun updateWhiteNoiseConfig(transform: (WhiteNoiseConfig) -> WhiteNoiseConfig) {
+        _whiteNoiseConfig.value = transform(_whiteNoiseConfig.value)
+        _selectedWhiteNoisePresetId.value = null
+        _isWhiteNoiseDirty.value = true
+    }
+
+    fun applyWhiteNoisePreset(preset: WhiteNoisePreset, autoPlayIfActive: Boolean = true) {
+        _whiteNoiseConfig.value = preset.config.copy(presetName = preset.name)
+        _selectedWhiteNoisePresetId.value = preset.id
+        _isWhiteNoiseDirty.value = true
+        val isWhiteNoiseLoaded = playbackState.value.currentTrack?.id == WhiteNoiseEngine.PREVIEW_TRACK_ID
+        if (autoPlayIfActive && isWhiteNoiseLoaded && playbackState.value.isPlaying) {
+            playOrToggleWhiteNoise(forceRender = true)
+        }
+    }
+
+    fun saveCustomWhiteNoisePreset(
+        name: String,
+        sourceConfig: WhiteNoiseConfig = _whiteNoiseConfig.value
+    ) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        val cfg = sourceConfig.copy(presetName = clean)
+        val newPreset = WhiteNoisePreset(
+            id = "wn_custom_${System.currentTimeMillis()}",
+            name = clean,
+            subtitle = buildWhiteNoisePresetSubtitle(cfg),
+            config = cfg,
+            isCustom = true
+        )
+        _whiteNoiseConfig.value = cfg
+        _selectedWhiteNoisePresetId.value = newPreset.id
+        updateSettings { snap ->
+            snap.copy(savedWhiteNoisePresets = listOf(newPreset) + snap.savedWhiteNoisePresets)
+        }
+        showMessage("Saved preset \"$clean\".")
+    }
+
+    fun renameCustomWhiteNoisePreset(presetId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isBlank()) return
+        updateSettings { snap ->
+            snap.copy(
+                savedWhiteNoisePresets = snap.savedWhiteNoisePresets.map { item ->
+                    if (item.id == presetId) {
+                        item.copy(
+                            name = clean,
+                            config = item.config.copy(presetName = clean)
+                        )
+                    } else item
+                }
+            )
+        }
+        if (_selectedWhiteNoisePresetId.value == presetId) {
+            _whiteNoiseConfig.value = _whiteNoiseConfig.value.copy(presetName = clean)
+        }
+        showMessage("Renamed preset to \"$clean\".")
+    }
+
+    fun overwriteCustomWhiteNoisePreset(presetId: String) {
+        val existing = settings.value.savedWhiteNoisePresets.firstOrNull { it.id == presetId } ?: return
+        val updatedCfg = _whiteNoiseConfig.value.copy(presetName = existing.name)
+        val updatedSubtitle = buildWhiteNoisePresetSubtitle(updatedCfg)
+        updateSettings { snap ->
+            snap.copy(
+                savedWhiteNoisePresets = snap.savedWhiteNoisePresets.map { item ->
+                    if (item.id == presetId) {
+                        item.copy(subtitle = updatedSubtitle, config = updatedCfg)
+                    } else item
+                }
+            )
+        }
+        _whiteNoiseConfig.value = updatedCfg
+        _selectedWhiteNoisePresetId.value = presetId
+        showMessage("Updated \"${existing.name}\" with current mix.")
+    }
+
+    fun deleteCustomWhiteNoisePreset(presetId: String) {
+        val existing = settings.value.savedWhiteNoisePresets.firstOrNull { it.id == presetId }
+        updateSettings { snap ->
+            snap.copy(savedWhiteNoisePresets = snap.savedWhiteNoisePresets.filterNot { it.id == presetId })
+        }
+        if (_selectedWhiteNoisePresetId.value == presetId) {
+            _selectedWhiteNoisePresetId.value = null
+        }
+        if (existing != null) {
+            showMessage("Deleted preset \"${existing.name}\".")
+        }
+    }
+
+    fun playOrToggleWhiteNoise(forceRender: Boolean = false) {
+        val cfg = _whiteNoiseConfig.value
+        if (!WhiteNoiseEngine.hasActiveSound(cfg)) {
+            showMessage("Raise at least one noise layer above 0% first.")
+            return
+        }
+        val curPlayback = playbackState.value
+        val isWhiteNoiseLoaded = curPlayback.currentTrack?.id == WhiteNoiseEngine.PREVIEW_TRACK_ID
+        if (isWhiteNoiseLoaded && !forceRender && !_isWhiteNoiseDirty.value) {
+            container.playerConnection.togglePlayPause()
+            return
+        }
+        if (isWhiteNoiseLoaded && curPlayback.isPlaying && !forceRender) {
+            // Live mix changed while playing -> re-render and keep playing seamlessly
+        } else if (isWhiteNoiseLoaded && curPlayback.isPlaying && forceRender) {
+            // fall through to re-render
+        }
+        whiteNoiseGenJob?.cancel()
+        whiteNoiseGenJob = viewModelScope.launch {
+            _isWhiteNoiseGenerating.value = true
+            try {
+                val track = WhiteNoiseEngine.renderPreviewTrack(getApplication(), cfg)
+                _isWhiteNoiseDirty.value = false
+                container.playerConnection.playTracks(
+                    tracks = listOf(track),
+                    startIndex = 0,
+                    shuffle = false,
+                    repeatModeOverride = RepeatModeOption.ONE
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+            } catch (e: Throwable) {
+                showMessage("White noise render failed: ${e.localizedMessage ?: "Unknown error"}")
+            } finally {
+                _isWhiteNoiseGenerating.value = false
+            }
+        }
+    }
+
+    fun saveWhiteNoiseLoopTrack(customTitle: String, onSaved: (TrackEntity?) -> Unit = {}) {
+        val cfg = _whiteNoiseConfig.value
+        if (!WhiteNoiseEngine.hasActiveSound(cfg)) {
+            showMessage("Raise at least one noise layer before saving.")
+            onSaved(null)
+            return
+        }
+        viewModelScope.launch {
+            _isWhiteNoiseGenerating.value = true
+            val result = WhiteNoiseEngine.saveLoopTrackToLibrary(getApplication(), cfg, customTitle)
+            _isWhiteNoiseGenerating.value = false
+            result.onSuccess { entity ->
+                val rowId = withContext(Dispatchers.IO) {
+                    db.trackDao().upsertTrack(entity)
+                }
+                val savedEntity = if (rowId > 0L) {
+                    withContext(Dispatchers.IO) { db.trackDao().getTrackById(rowId) } ?: entity.copy(id = rowId)
+                } else {
+                    entity
+                }
+                showMessage("Saved \"${savedEntity.title}\" loop track to Library.")
+                onSaved(savedEntity)
+            }.onFailure { err ->
+                showMessage("Save loop failed: ${err.localizedMessage ?: "Storage permission required"}")
+                onSaved(null)
+            }
         }
     }
 
@@ -2618,31 +2828,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteTracksWithPermission(
-        tracks: List<TrackEntity>,
-        onNeedsPermission: (IntentSender, List<TrackEntity>) -> Unit
-    ) {
-        if (tracks.isEmpty()) return
-        viewModelScope.launch {
-            when (val out = container.libraryScanner.deleteTracksSmart(tracks)) {
-                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.Deleted -> {
-                    val msg = if (out.failedCount == 0) {
-                        "Deleted ${out.count} track(s)."
-                    } else {
-                        "Deleted ${out.count} track(s) (${out.failedCount} failed)."
-                    }
-                    showMessage(msg)
-                }
-                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.NeedsPermission -> {
-                    onNeedsPermission(out.intentSender, out.pendingTracks)
-                }
-                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.Failed -> {
-                    showMessage(out.reason)
-                }
-            }
-        }
-    }
-
     fun resetStatistics() {
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().resetListeningStatistics()
@@ -2994,10 +3179,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tracks.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             tracks.forEach { db.trackDao().deleteTrackById(it.id) }
-            showMessage("Deleted ${tracks.size} track(s).")
-            if (_deduplicatorState.value.hasScanned) {
-                scanDuplicates()
-            }
+            showMessage("Deleted ${tracks.size} duplicate file(s).")
+            scanDuplicates()
         }
     }
 
@@ -5440,74 +5623,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshGitHubInstallPermission() {
         container.githubUpdateManager.refreshInstallPermissionState()
-    }
-
-    fun saveWhiteNoiseMixToLibrary(
-        title: String,
-        durationSec: Int = 30,
-        playAfterSave: Boolean = true,
-        onComplete: (Result<TrackEntity>) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val cleanTitle = title.trim().ifBlank { container.whiteNoiseEngine.buildMixTitle() }
-            val safeDuration = durationSec.coerceIn(5, 300)
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val dir = File(getApplication<Application>().filesDir, "soundscapes").apply { mkdirs() }
-                    val slug = cleanTitle
-                        .lowercase()
-                        .replace(Regex("[^a-z0-9]+"), "_")
-                        .trim('_')
-                        .ifBlank { "soundscape" }
-                        .take(32)
-                    val outFile = File(dir, "${slug}_${System.currentTimeMillis()}.wav")
-                    container.whiteNoiseEngine.renderMixToWavFile(outFile, durationSec = safeDuration).getOrThrow()
-
-                    val nowSec = System.currentTimeMillis() / 1000L
-                    val contentUri = Uri.fromFile(outFile).toString()
-                    val entity = TrackEntity(
-                        contentUri = contentUri,
-                        filePath = outFile.absolutePath,
-                        fileName = outFile.name,
-                        folderPath = dir.absolutePath,
-                        folderName = "Cadence Soundscapes",
-                        title = cleanTitle,
-                        artist = "Cadence Studio",
-                        album = "Ambient Loops",
-                        albumArtist = "Cadence Studio",
-                        genre = "White Noise",
-                        durationMs = safeDuration * 1000L,
-                        fileSizeBytes = outFile.length(),
-                        dateAddedSec = nowSec,
-                        dateModifiedSec = nowSec,
-                        format = "WAV",
-                        codec = "PCM 16-bit",
-                        bitrateKbps = 1411,
-                        sampleRateHz = com.example.player.WhiteNoiseEngine.SAMPLE_RATE,
-                        bitDepth = 16,
-                        channels = 2,
-                        customTags = com.example.data.db.CADENCE_LOOP_TAG,
-                        normalizedSearch = TextNormalizer.normalizeForSearch(
-                            "$cleanTitle Cadence Studio Ambient Loops White Noise LOOP"
-                        ),
-                        isAvailable = true,
-                        lastScannedAt = System.currentTimeMillis()
-                    )
-                    val rowId = db.trackDao().upsertTrack(entity)
-                    db.trackDao().getTrackByUri(contentUri) ?: entity.copy(id = rowId)
-                }
-            }
-            result.onSuccess { savedTrack ->
-                if (playAfterSave) {
-                    container.whiteNoiseEngine.stop()
-                    container.playerConnection.playSoundscapeLoopTrack(savedTrack, enableRepeatOne = true)
-                }
-                showMessage("Saved \"$cleanTitle\" (${safeDuration}s loop) to Library.")
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Failed to save soundscape loop.")
-            }
-            onComplete(result)
-        }
     }
 }
 
