@@ -103,6 +103,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -765,7 +766,7 @@ fun CadenceApp(
     var pendingMergeTracks by remember { mutableStateOf<List<TrackEntity>?>(null) }
     var pendingMergeLabel by remember { mutableStateOf("Merged Album") }
     var showQuickCreatePlaylistDialog by remember { mutableStateOf(false) }
-    var activeBatchBar by remember { mutableStateOf<BatchActionBarOverlayConfig?>(null) }
+    val batchBarRegistry = remember { mutableStateMapOf<String, BatchActionBarOverlayConfig>() }
     var pendingBatchDeleteTracks by remember { mutableStateOf<Pair<List<TrackEntity>, () -> Unit>?>(null) }
     var pendingBatchM3uExport by remember { mutableStateOf<List<TrackEntity>?>(null) }
 
@@ -986,9 +987,6 @@ fun CadenceApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
-    LaunchedEffect(currentDest) {
-        activeBatchBar = null
-    }
     LaunchedEffect(isPlayerOverlayOpen) {
         viewModel.container.isInFullPagePlayer.value = isPlayerOverlayOpen
     }
@@ -1187,9 +1185,9 @@ fun CadenceApp(
             },
             LocalBatchActionBarSetter provides { ownerKey, cfg ->
                 if (cfg != null) {
-                    activeBatchBar = cfg
-                } else if (activeBatchBar?.key == ownerKey) {
-                    activeBatchBar = null
+                    batchBarRegistry[ownerKey] = cfg
+                } else {
+                    batchBarRegistry.remove(ownerKey)
                 }
             },
             LocalBatchActionTools provides BatchActionToolsHandler(
@@ -2206,24 +2204,36 @@ fun CadenceApp(
                                 topBar = {
                                     val showTopBar = isPrimaryTopLevel && !isNavSelected(NavDestinationKey.SETTINGS)
                                     if (showTopBar) {
-                                        val titleText = when {
-                                            isNavSelected(NavDestinationKey.HOME) -> "Home"
-                                            isLibraryDest -> activeLibraryTab.label
-                                            isNavSelected(NavDestinationKey.BOOKMARKS) -> "Bookmarks"
-                                            isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
-                                            isNavSelected(NavDestinationKey.SEARCH) -> "Search"
-                                            else -> "Cadence"
+                                        val batchBarNow = when {
+                                            isLibraryDest && activeLibraryTab == LibraryTabKey.PLAYLISTS -> batchBarRegistry["playlists_pane"]
+                                            isLibraryDest -> batchBarRegistry["library_screen"]
+                                            currentDest?.hasRoute<CadenceRoute.Search>() == true -> batchBarRegistry["search_screen"]
+                                            else -> null
                                         }
-                                        val topBg = ext.elevatedSurface
-                                        var appBarOverflow by remember { mutableStateOf(false) }
+                                        if (batchBarNow != null) {
+                                            CollectionBatchActionBar(
+                                                config = batchBarNow,
+                                                includeStatusBarPadding = true
+                                            )
+                                        } else {
+                                            val titleText = when {
+                                                isNavSelected(NavDestinationKey.HOME) -> "Home"
+                                                isLibraryDest -> activeLibraryTab.label
+                                                isNavSelected(NavDestinationKey.BOOKMARKS) -> "Bookmarks"
+                                                isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
+                                                isNavSelected(NavDestinationKey.SEARCH) -> "Search"
+                                                else -> "Cadence"
+                                            }
+                                            val topBg = ext.elevatedSurface
+                                            var appBarOverflow by remember { mutableStateOf(false) }
 
-                                        Surface(
-                                            color = topBg,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                Spacer(Modifier.statusBarsPadding())
-                                                TopAppBar(
+                                            Surface(
+                                                color = topBg,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    Spacer(Modifier.statusBarsPadding())
+                                                    TopAppBar(
                                                     backgroundColor = topBg,
                                                     contentColor = MaterialTheme.colors.onSurface,
                                                     elevation = 0.dp,
@@ -2364,6 +2374,7 @@ fun CadenceApp(
                                                 }
                                             }
                                         }
+                                        }
                                     }
                                 },
                                 bottomBar = {
@@ -2371,8 +2382,7 @@ fun CadenceApp(
                                     val showMini = activeTrack != null && !hideMiniPlayer
                                     val showPhoneBottomNav = isPrimaryTopLevel && !isWideScreen
                                     val showBackgroundMergeBar = mergeState.isMerging && mergeState.isInBackground
-                                    val batchBarNow = activeBatchBar
-                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav || batchBarNow != null) {
+                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav) {
                                         Surface(
                                             color = MaterialTheme.colors.surface,
                                             elevation = if (ext.isLiteSpeed) 0.dp else 2.dp,
@@ -2528,12 +2538,7 @@ fun CadenceApp(
                                                         }
                                                     )
                                                 }
-                                                if (batchBarNow != null) {
-                                                    if (ext.isLiteSpeed || showMini || showBackgroundMergeBar) {
-                                                        Divider(color = ext.dividerColor, thickness = 0.7.dp)
-                                                    }
-                                                    CollectionBatchActionBar(batchBarNow)
-                                                } else if (showPhoneBottomNav) {
+                                                if (showPhoneBottomNav) {
                                                     val visibleBottomItems = phoneNavItems.take(5)
                                                     val canHideAnyTab = phoneNavItems.size > 2
                                                     if (ext.isLiteSpeed || showMini || showBackgroundMergeBar) {

@@ -82,6 +82,7 @@ import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.EmptyStateView
@@ -89,7 +90,6 @@ import com.example.ui.components.FastScrollLazyListOverlay
 import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
-import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
@@ -243,9 +243,7 @@ fun AlbumDetailScreen(
 
     val albumBatchTools = LocalBatchActionTools.current
     val albumChosen = remember(sortedTracks, selectedIds) { sortedTracks.filter { it.id in selectedIds } }
-    RegisterBatchActionBarOverlay(
-        ownerKey = "album_detail",
-        config = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val albumBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
             key = "album_detail",
             selectedCount = selectedIds.size,
             onCancel = { selectedIds = emptySet() },
@@ -320,7 +318,6 @@ fun AlbumDetailScreen(
             } else null,
             showSelectAll = true
         )
-    )
 
     Column(
         modifier = Modifier
@@ -328,7 +325,10 @@ fun AlbumDetailScreen(
             .statusBarsPadding()
             .testTag("album_detail_screen")
     ) {
-        run {
+        if (albumBatchConfig != null) {
+            CollectionBatchActionBar(albumBatchConfig)
+            Divider(color = ext.dividerColor)
+        } else {
             CadenceAdaptiveTopBar(
                 title = {
                     Text(
@@ -924,9 +924,7 @@ fun ArtistDetailScreen(
 
     val artistBatchTools = LocalBatchActionTools.current
     val artistChosen = remember(displayedTracks, selectedIds) { displayedTracks.filter { it.id in selectedIds } }
-    RegisterBatchActionBarOverlay(
-        ownerKey = "artist_detail",
-        config = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val artistBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
             key = "artist_detail",
             selectedCount = selectedIds.size,
             onCancel = { selectedIds = emptySet() },
@@ -1001,7 +999,6 @@ fun ArtistDetailScreen(
             } else null,
             showSelectAll = true
         )
-    )
 
     Column(
         modifier = Modifier
@@ -1009,7 +1006,10 @@ fun ArtistDetailScreen(
             .statusBarsPadding()
             .testTag("artist_detail_screen")
     ) {
-        run {
+        if (artistBatchConfig != null) {
+            CollectionBatchActionBar(artistBatchConfig)
+            Divider(color = ext.dividerColor)
+        } else {
             CadenceAdaptiveTopBar(
                 title = {
                     Text(

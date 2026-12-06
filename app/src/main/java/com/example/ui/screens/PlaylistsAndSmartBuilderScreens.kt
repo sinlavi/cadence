@@ -152,6 +152,7 @@ import java.util.UUID
 fun PlaylistsLibraryPane(
     viewModel: MainViewModel,
     externalQuery: String? = null,
+    isActive: Boolean = true,
     hasOverlaySearchFab: Boolean = false,
     onPlayFabVisibleChange: (Boolean) -> Unit = {},
     onSelectionActiveChange: (Boolean) -> Unit = {},
@@ -182,8 +183,14 @@ fun PlaylistsLibraryPane(
     var creatingSmartPlaylist by remember { mutableStateOf(false) }
     var selectedPlaylistIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
-    LaunchedEffect(selectedPlaylistIds.isNotEmpty()) {
-        onSelectionActiveChange(selectedPlaylistIds.isNotEmpty())
+    LaunchedEffect(isActive) {
+        if (!isActive && selectedPlaylistIds.isNotEmpty()) {
+            selectedPlaylistIds = emptySet()
+        }
+    }
+
+    LaunchedEffect(isActive, selectedPlaylistIds.isNotEmpty()) {
+        onSelectionActiveChange(isActive && selectedPlaylistIds.isNotEmpty())
     }
 
     val indexedPlaylists = remember(playlists) {
@@ -214,7 +221,7 @@ fun PlaylistsLibraryPane(
         base.sortedWith(finalCmp)
     }
 
-    BackHandler(enabled = selectedPlaylistIds.isNotEmpty()) {
+    BackHandler(enabled = isActive && selectedPlaylistIds.isNotEmpty()) {
         selectedPlaylistIds = emptySet()
     }
 
@@ -274,7 +281,7 @@ fun PlaylistsLibraryPane(
 
     RegisterBatchActionBarOverlay(
         ownerKey = "playlists_pane",
-        config = if (selectedPlaylistIds.isEmpty()) null else BatchActionBarOverlayConfig(
+        config = if (!isActive || selectedPlaylistIds.isEmpty()) null else BatchActionBarOverlayConfig(
             key = "playlists_pane",
             selectedCount = selectedPlaylistIds.size,
             onCancel = { selectedPlaylistIds = emptySet() },

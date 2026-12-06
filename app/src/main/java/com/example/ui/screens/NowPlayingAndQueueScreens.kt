@@ -196,6 +196,7 @@ import com.example.ui.components.CadenceAnimatedTabIndicator
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CodecInfoDialog
+import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KaraokeCountdownCue
@@ -203,7 +204,6 @@ import com.example.ui.components.KaraokeSweepText
 import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalFocusZoomOverlayHost
 import com.example.ui.components.LocalGesturePrefs
-import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.RowSwipeAction
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SwipeableRowContainer
@@ -3188,9 +3188,7 @@ fun QueueScreen(
             trackById[q.trackId]
         }
     }
-    RegisterBatchActionBarOverlay(
-        ownerKey = "queue_screen",
-        config = if (selectedQueueIndices.isEmpty() || selectedTab != 0) null else BatchActionBarOverlayConfig(
+    val queueBatchConfig = if (selectedQueueIndices.isEmpty() || selectedTab != 0) null else BatchActionBarOverlayConfig(
             key = "queue_screen",
             selectedCount = selectedQueueIndices.size,
             onCancel = { selectedQueueIndices = emptySet() },
@@ -3266,7 +3264,6 @@ fun QueueScreen(
             removeLabel = "Remove from Queue",
             showSelectAll = true
         )
-    )
 
     Column(
         modifier = Modifier
@@ -3280,7 +3277,10 @@ fun QueueScreen(
             )
             .testTag("queue_screen")
     ) {
-        run {
+        if (queueBatchConfig != null) {
+            CollectionBatchActionBar(queueBatchConfig)
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        } else {
             CadenceAdaptiveTopBar(
                 elevation = 0.dp,
                 modifier = Modifier.cadenceDoubleTapHeaderToTop(

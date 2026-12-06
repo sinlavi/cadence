@@ -78,6 +78,7 @@ import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.LocalBatchActionTools
@@ -85,7 +86,6 @@ import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
-import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
@@ -397,9 +397,7 @@ fun SmartSearchScreen(
 
     val smartBatchTools = LocalBatchActionTools.current
     val smartChosen = remember(results, selectedIds) { results.filter { it.id in selectedIds } }
-    RegisterBatchActionBarOverlay(
-        ownerKey = "smart_search_screen",
-        config = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val smartBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
             key = "smart_search_screen",
             selectedCount = selectedIds.size,
             onCancel = { selectedIds = emptySet() },
@@ -474,7 +472,6 @@ fun SmartSearchScreen(
             } else null,
             showSelectAll = true
         )
-    )
 
     Column(
         modifier = Modifier
@@ -485,7 +482,9 @@ fun SmartSearchScreen(
             .imePadding()
             .testTag("smart_search_screen")
     ) {
-        run {
+        if (smartBatchConfig != null) {
+            CollectionBatchActionBar(smartBatchConfig)
+        } else {
             CadenceAdaptiveTopBar(
                 elevation = 0.dp,
                 modifier = Modifier.cadenceDoubleTapHeaderToTop(

@@ -1344,7 +1344,8 @@ fun CollectionBatchActionBar(
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
     onDelete: (() -> Unit)? = null,
-    showSelectAll: Boolean = true
+    showSelectAll: Boolean = true,
+    includeStatusBarPadding: Boolean = false
 ) {
     val ext = LocalCadenceTheme.current
     var overflowOpen by remember { mutableStateOf(false) }
@@ -1355,12 +1356,17 @@ fun CollectionBatchActionBar(
         elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
         modifier = Modifier.fillMaxWidth().testTag("collection_batch_action_bar")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CadenceSpacing.xs, vertical = CadenceSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (includeStatusBarPadding) {
+                Spacer(Modifier.statusBarsPadding())
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             IconButton(
                 onClick = onCancel,
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("batch_cancel_btn")
@@ -1532,11 +1538,15 @@ fun CollectionBatchActionBar(
                 }
             }
         }
+        }
     }
 }
 
 @Composable
-fun CollectionBatchActionBar(config: BatchActionBarOverlayConfig) {
+fun CollectionBatchActionBar(
+    config: BatchActionBarOverlayConfig,
+    includeStatusBarPadding: Boolean = false
+) {
     CollectionBatchActionBar(
         selectedCount = config.selectedCount,
         onCancel = config.onCancel,
@@ -1556,7 +1566,8 @@ fun CollectionBatchActionBar(config: BatchActionBarOverlayConfig) {
         onRemove = config.onRemove,
         removeLabel = config.removeLabel,
         onDelete = config.onDelete,
-        showSelectAll = config.showSelectAll
+        showSelectAll = config.showSelectAll,
+        includeStatusBarPadding = includeStatusBarPadding
     )
 }
 

@@ -117,6 +117,7 @@ import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceTopTabStrip
+import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.DragReorderHandle
@@ -1312,6 +1313,7 @@ fun LibraryScreen(
                 LibraryTabKey.PLAYLISTS -> PlaylistsLibraryPane(
                     viewModel = viewModel,
                     externalQuery = filterQuery,
+                    isActive = selectedTab == LibraryTabKey.PLAYLISTS,
                     hasOverlaySearchFab = showLibrarySearchFab,
                     onPlayFabVisibleChange = { playlistsTabFabVisible = it },
                     onSelectionActiveChange = { playlistsSelectionActive = it },
@@ -2437,9 +2439,7 @@ fun TrackCollectionDetailScreen(
 
     val detailBatchTools = LocalBatchActionTools.current
     val detailChosen = remember(tracks, selectedIds) { tracks.filter { it.id in selectedIds } }
-    RegisterBatchActionBarOverlay(
-        ownerKey = "collection_detail",
-        config = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val detailBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
             key = "collection_detail",
             selectedCount = selectedIds.size,
             onCancel = { selectedIds = emptySet() },
@@ -2518,7 +2518,6 @@ fun TrackCollectionDetailScreen(
             } else null,
             showSelectAll = true
         )
-    )
 
     Column(
         modifier = Modifier
@@ -2526,7 +2525,10 @@ fun TrackCollectionDetailScreen(
             .background(MaterialTheme.colors.background)
             .statusBarsPadding()
     ) {
-        run {
+        if (detailBatchConfig != null) {
+            CollectionBatchActionBar(detailBatchConfig)
+            Divider(color = ext.dividerColor)
+        } else {
             val detailGesturePrefs = LocalGesturePrefs.current
             val detailScope = rememberCoroutineScope()
             CadenceAdaptiveTopBar(
