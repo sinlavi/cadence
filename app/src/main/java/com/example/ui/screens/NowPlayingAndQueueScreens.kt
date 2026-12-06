@@ -2401,49 +2401,6 @@ internal fun NowPlayingSeekSection(
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
         }
-        if (bookmarks.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            androidx.compose.foundation.lazy.LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier.fillMaxWidth().testTag("np_bookmark_pills")
-            ) {
-                items(bookmarks, key = { "np_bm_${it.id}" }) { bm ->
-                    val isNear = nearestBookmark?.id == bm.id
-                    Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = if (isNear) accent.copy(alpha = 0.22f) else ext.tonalSurface,
-                        border = BorderStroke(0.5.dp, if (isNear) accent else ext.subtleBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .clickable {
-                                viewModel.container.playerConnection.seekTo(bm.positionMs)
-                            }
-                            .testTag("np_seek_mark_${bm.id}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = TextNormalizer.formatDuration(bm.positionMs),
-                                style = MaterialTheme.typography.overline.tabular(),
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isNear) accent else MaterialTheme.colors.onSurface
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = bm.label,
-                                style = MaterialTheme.typography.overline,
-                                color = if (isNear) accent else ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -2728,21 +2685,6 @@ fun MarksManagerContent(
                     )
                 }
             }
-        } else {
-            if (track != null && track.id > 0L) {
-                CadenceStringTabStrip(
-                    tabs = listOf(
-                        "Current Track (${trackBookmarks.size})",
-                        "All Marks (${allBookmarks.size})"
-                    ),
-                    selectedIndex = selectedTab,
-                    onSelectTab = { idx ->
-                        selectedTab = idx
-                        focusManager.clearFocus()
-                    },
-                    tabTags = listOf("marks_tab_current", "marks_tab_all")
-                )
-            }
         }
 
         // Inline search bar matching PlaylistTrackPicker
@@ -2757,6 +2699,21 @@ fun MarksManagerContent(
             resultCount = if (searchQuery.isNotBlank()) filteredMarks.size else null,
             inputTestTag = "marks_search_input"
         )
+
+        if (embeddedMode && track != null && track.id > 0L) {
+            CadenceStringTabStrip(
+                tabs = listOf(
+                    "Current Track (${trackBookmarks.size})",
+                    "All Marks (${allBookmarks.size})"
+                ),
+                selectedIndex = selectedTab,
+                onSelectTab = { idx ->
+                    selectedTab = idx
+                    focusManager.clearFocus()
+                },
+                tabTags = listOf("marks_tab_current", "marks_tab_all")
+            )
+        }
 
         // Flat inline quick-mark creation bar at current playback position
         if (track != null && track.id > 0L) {
