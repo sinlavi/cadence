@@ -404,8 +404,30 @@ class SettingsRepository(private val context: Context) {
             AppSettingsSnapshot.defaultHiddenNavItems()
         }
 
-        val normalizedLibraryOrder = (base.libraryTabOrder + LibraryTabKey.entries.filter { it !in base.libraryTabOrder })
-            .distinct()
+        val missingLibraryTabs = LibraryTabKey.entries.filter { it !in base.libraryTabOrder }
+        val normalizedLibraryOrder = if (missingLibraryTabs.isEmpty()) {
+            base.libraryTabOrder.distinct()
+        } else {
+            val anchorSet = setOf(
+                LibraryTabKey.SONGS,
+                LibraryTabKey.ALBUMS,
+                LibraryTabKey.ARTISTS,
+                LibraryTabKey.PLAYLISTS
+            )
+            val existingFiltered = base.libraryTabOrder.distinct()
+            val newQuickTabs = missingLibraryTabs.filter {
+                it == LibraryTabKey.BOOKMARKS || it == LibraryTabKey.TOOLS
+            }
+            val otherMissing = missingLibraryTabs - newQuickTabs.toSet()
+            val mutable = existingFiltered.toMutableList()
+            if (newQuickTabs.isNotEmpty()) {
+                val anchorIdx = mutable.indexOfLast { it in anchorSet }
+                val insertIdx = if (anchorIdx >= 0) anchorIdx + 1 else 0
+                mutable.addAll(insertIdx, newQuickTabs)
+            }
+            mutable.addAll(otherMissing)
+            mutable.distinct()
+        }
         val normalizedHiddenLibraryTabs = if ((normalizedLibraryOrder - base.hiddenLibraryTabs).isEmpty()) {
             emptySet()
         } else {

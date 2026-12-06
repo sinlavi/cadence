@@ -152,7 +152,6 @@ import com.example.ui.components.RegisterBatchActionBarOverlay
 import com.example.ui.components.SearchFilterEditableFab
 import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
-import com.example.ui.components.TopStripExtraTab
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
@@ -491,38 +490,11 @@ fun HomeScreen(
             .fillMaxSize()
             .testTag("home_screen")
     ) {
-        val homeExtraTabsInsertIndex = remember(visibleLibraryTabs) {
-            val primaryAnchors = setOf(
-                LibraryTabKey.SONGS,
-                LibraryTabKey.ALBUMS,
-                LibraryTabKey.ARTISTS,
-                LibraryTabKey.PLAYLISTS
-            )
-            val lastPrimaryIdx = visibleLibraryTabs.indexOfLast { it in primaryAnchors }
-            if (lastPrimaryIdx >= 0) lastPrimaryIdx + 1 else 0
-        }
-        val homeExtraTabs = remember(onOpenBookmarks, onOpenToolsHub, onOpenWhiteNoise) {
-            listOf(
-                TopStripExtraTab(
-                    id = "bookmarks",
-                    label = "Bookmarks",
-                    onClick = onOpenBookmarks
-                ),
-                TopStripExtraTab(
-                    id = "tools",
-                    label = "Tools",
-                    onClick = onOpenToolsHub,
-                    onLongClick = onOpenWhiteNoise
-                )
-            )
-        }
         CadenceTopTabStrip(
             tabs = visibleLibraryTabs,
             selectedTab = null,
             showSelectionIndicator = false,
             tagPrefix = "home_shortcut_",
-            extraTabs = homeExtraTabs,
-            extraTabsInsertIndex = homeExtraTabsInsertIndex,
             onSelectTab = onOpenLibraryTab,
             onMoveLeft = { tab -> viewModel.moveLibraryTab(tab, -1, visibleOnly = true) },
             onMoveRight = { tab -> viewModel.moveLibraryTab(tab, 1, visibleOnly = true) },

@@ -416,6 +416,8 @@ enum class LibraryTabKey(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     PLAYLISTS("Playlists"),
+    BOOKMARKS("Bookmarks"),
+    TOOLS("Tools"),
     FOLDERS("Files"),
     ALBUM_ARTISTS("Album Artists"),
     GENRES("Genres"),

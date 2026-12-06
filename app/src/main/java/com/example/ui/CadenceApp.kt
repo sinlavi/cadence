@@ -260,6 +260,8 @@ private fun NavDestinationKey.toLibraryTab(): LibraryTabKey? = when (this) {
     NavDestinationKey.ARTISTS -> LibraryTabKey.ARTISTS
     NavDestinationKey.ALBUMS -> LibraryTabKey.ALBUMS
     NavDestinationKey.PLAYLISTS -> LibraryTabKey.PLAYLISTS
+    NavDestinationKey.BOOKMARKS -> LibraryTabKey.BOOKMARKS
+    NavDestinationKey.TOOLS -> LibraryTabKey.TOOLS
     NavDestinationKey.FILES -> LibraryTabKey.FOLDERS
     NavDestinationKey.SONGS -> LibraryTabKey.SONGS
     NavDestinationKey.GENRES -> LibraryTabKey.GENRES
@@ -273,6 +275,8 @@ private fun LibraryTabKey.toNavDestination(): NavDestinationKey = when (this) {
     LibraryTabKey.ARTISTS, LibraryTabKey.ALBUM_ARTISTS -> NavDestinationKey.ARTISTS
     LibraryTabKey.ALBUMS -> NavDestinationKey.ALBUMS
     LibraryTabKey.PLAYLISTS -> NavDestinationKey.PLAYLISTS
+    LibraryTabKey.BOOKMARKS -> NavDestinationKey.BOOKMARKS
+    LibraryTabKey.TOOLS -> NavDestinationKey.TOOLS
     LibraryTabKey.FOLDERS -> NavDestinationKey.FILES
     LibraryTabKey.SONGS -> NavDestinationKey.SONGS
     LibraryTabKey.GENRES -> NavDestinationKey.GENRES
@@ -1910,8 +1914,10 @@ fun CadenceApp(
                                     (dest.hasRoute<CadenceRoute.Library>() && activeLibraryTab == LibraryTabKey.COMPOSERS)
                                 NavDestinationKey.SMART_VIEWS -> dest.hasRoute<CadenceRoute.SmartViews>() ||
                                     (dest.hasRoute<CadenceRoute.Library>() && activeLibraryTab == LibraryTabKey.COLLECTIONS)
-                                NavDestinationKey.BOOKMARKS -> dest.hasRoute<CadenceRoute.Bookmarks>()
+                                NavDestinationKey.BOOKMARKS -> dest.hasRoute<CadenceRoute.Bookmarks>() ||
+                                    (isLibraryLikeDestination(dest) && activeLibraryTab == LibraryTabKey.BOOKMARKS)
                                 NavDestinationKey.TOOLS -> dest.hasRoute<CadenceRoute.ToolsHub>() ||
+                                    (isLibraryLikeDestination(dest) && activeLibraryTab == LibraryTabKey.TOOLS) ||
                                     dest.hasRoute<CadenceRoute.Tools>() ||
                                     dest.hasRoute<CadenceRoute.ToolVocalRemover>() ||
                                     dest.hasRoute<CadenceRoute.ToolDeduplicator>() ||
@@ -1935,7 +1941,7 @@ fun CadenceApp(
                             }
                             activeLibraryTab = tab
                             val targetKey = tab.toNavDestination()
-                            val route: CadenceRoute = if (targetKey in visibleTopItems) {
+                            val route: CadenceRoute = if (tab != LibraryTabKey.BOOKMARKS && tab != LibraryTabKey.TOOLS && targetKey in visibleTopItems) {
                                 routeForNavKey(targetKey)
                             } else {
                                 CadenceRoute.Library(tab.name)
@@ -2656,6 +2662,32 @@ fun CadenceApp(
                                             },
                                             onOpenLyricFetcher = {
                                                 navController.navigate(CadenceRoute.ToolLyricFetcher)
+                                            },
+                                            onOpenVocalRemover = {
+                                                navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
+                                            },
+                                            onOpenTrimmer = {
+                                                navController.navigate(CadenceRoute.ToolTrimmer(-1L))
+                                            },
+                                            onOpenMerger = {
+                                                navController.navigate(CadenceRoute.ToolMerger(""))
+                                            },
+                                            onOpenWhiteNoise = {
+                                                navController.navigate(CadenceRoute.ToolWhiteNoise)
+                                            },
+                                            onOpenEqualizer = {
+                                                navController.navigate(CadenceRoute.Equalizer())
+                                            },
+                                            onOpenSettings = {
+                                                navController.navigate(CadenceRoute.Settings())
+                                            },
+                                            onOpenToolsSmartSearch = {
+                                                navController.navigate(
+                                                    CadenceRoute.SmartSearch(
+                                                        initialFieldName = SmartField.TITLE.name,
+                                                        autoFocusValue = true
+                                                    )
+                                                )
                                             }
                                         )
                                     }
@@ -2737,18 +2769,10 @@ fun CadenceApp(
                                                     }
                                                 },
                                                 onOpenToolsHub = {
-                                                    if (toolsPinnedInBar) {
-                                                        navigateToTopLevel(NavDestinationKey.TOOLS)
-                                                    } else {
-                                                        navController.navigate(CadenceRoute.ToolsHub) { launchSingleTop = true }
-                                                    }
+                                                    navigateToLibraryTab(LibraryTabKey.TOOLS)
                                                 },
                                                 onOpenBookmarks = {
-                                                    if (bookmarksPinnedInBar) {
-                                                        navigateToTopLevel(NavDestinationKey.BOOKMARKS)
-                                                    } else {
-                                                        navController.navigate(CadenceRoute.Bookmarks) { launchSingleTop = true }
-                                                    }
+                                                    navigateToLibraryTab(LibraryTabKey.BOOKMARKS)
                                                 },
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },

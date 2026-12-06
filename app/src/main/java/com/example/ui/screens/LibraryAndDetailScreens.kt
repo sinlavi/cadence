@@ -164,7 +164,7 @@ private fun LibraryTabKey.toSmartField(): SmartField = when (this) {
     LibraryTabKey.FOLDERS -> SmartField.FOLDER_PATH
     LibraryTabKey.GENRES -> SmartField.GENRE
     LibraryTabKey.YEARS -> SmartField.YEAR
-    LibraryTabKey.PLAYLISTS, LibraryTabKey.COLLECTIONS -> SmartField.TITLE
+    LibraryTabKey.PLAYLISTS, LibraryTabKey.BOOKMARKS, LibraryTabKey.TOOLS, LibraryTabKey.COLLECTIONS -> SmartField.TITLE
 }
 
 internal fun smartViewHeroIcon(category: SmartViewCategory): ImageVector = when (category) {
@@ -211,7 +211,14 @@ fun LibraryScreen(
     onOpenScanSettings: () -> Unit = {},
     onOpenDeduplicator: () -> Unit = {},
     onOpenTagFixer: () -> Unit = {},
-    onOpenLyricFetcher: () -> Unit = {}
+    onOpenLyricFetcher: () -> Unit = {},
+    onOpenVocalRemover: () -> Unit = {},
+    onOpenTrimmer: () -> Unit = {},
+    onOpenMerger: () -> Unit = {},
+    onOpenWhiteNoise: () -> Unit = {},
+    onOpenEqualizer: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenToolsSmartSearch: () -> Unit = { onOpenSmartSearch(SmartField.TITLE) }
 ) {
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
@@ -763,28 +770,34 @@ fun LibraryScreen(
             onResetTabs = { viewModel.resetDefaultLibraryTabs() }
         )
 
-        val searchPlaceholder = when (selectedTab) {
-            LibraryTabKey.SONGS -> "Filter songs, artists, albums..."
-            LibraryTabKey.ALBUMS -> "Filter albums or album artists..."
-            LibraryTabKey.ARTISTS -> "Filter artists..."
-            LibraryTabKey.PLAYLISTS -> "Filter playlists or smart rules..."
-            LibraryTabKey.FOLDERS -> "Filter music folders..."
-            LibraryTabKey.ALBUM_ARTISTS -> "Filter album artists..."
-            LibraryTabKey.GENRES -> "Filter genres..."
-            LibraryTabKey.COMPOSERS -> "Filter composers..."
-            LibraryTabKey.YEARS -> "Filter release years..."
-            LibraryTabKey.COLLECTIONS -> if (activeSmartView != null) "Filter ${activeSmartView!!.label}..." else "Filter smart views..."
+        if (selectedTab != LibraryTabKey.BOOKMARKS && selectedTab != LibraryTabKey.TOOLS) {
+            val searchPlaceholder = when (selectedTab) {
+                LibraryTabKey.SONGS -> "Filter songs, artists, albums..."
+                LibraryTabKey.ALBUMS -> "Filter albums or album artists..."
+                LibraryTabKey.ARTISTS -> "Filter artists..."
+                LibraryTabKey.PLAYLISTS -> "Filter playlists or smart rules..."
+                LibraryTabKey.BOOKMARKS -> "Search bookmarks..."
+                LibraryTabKey.TOOLS -> "Filter tools..."
+                LibraryTabKey.FOLDERS -> "Filter music folders..."
+                LibraryTabKey.ALBUM_ARTISTS -> "Filter album artists..."
+                LibraryTabKey.GENRES -> "Filter genres..."
+                LibraryTabKey.COMPOSERS -> "Filter composers..."
+                LibraryTabKey.YEARS -> "Filter release years..."
+                LibraryTabKey.COLLECTIONS -> if (activeSmartView != null) "Filter ${activeSmartView!!.label}..." else "Filter smart views..."
+            }
+            CadenceInlineSearchBar(
+                query = filterQuery,
+                onQueryChange = { filterQuery = it },
+                placeholder = searchPlaceholder
+            )
         }
-        CadenceInlineSearchBar(
-            query = filterQuery,
-            onQueryChange = { filterQuery = it },
-            placeholder = searchPlaceholder
-        )
 
         val gesturePrefs = LocalGesturePrefs.current
         var playlistsTabFabVisible by remember { mutableStateOf(false) }
         var playlistsSelectionActive by remember { mutableStateOf(false) }
-        val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
+        val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN &&
+            selectedTab != LibraryTabKey.BOOKMARKS &&
+            selectedTab != LibraryTabKey.TOOLS
 
         val activeSelectableTrackIds = when {
             selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
@@ -1932,6 +1945,26 @@ fun LibraryScreen(
                         }
                     }
                 }
+
+                LibraryTabKey.BOOKMARKS -> BookmarksScreen(
+                    viewModel = viewModel,
+                    showBackButton = false
+                )
+
+                LibraryTabKey.TOOLS -> ToolsHubScreen(
+                    viewModel = viewModel,
+                    showBackButton = false,
+                    onOpenDeduplicator = onOpenDeduplicator,
+                    onOpenTagFixer = onOpenTagFixer,
+                    onOpenLyricFetcher = onOpenLyricFetcher,
+                    onOpenVocalRemover = onOpenVocalRemover,
+                    onOpenTrimmer = onOpenTrimmer,
+                    onOpenMerger = onOpenMerger,
+                    onOpenWhiteNoise = onOpenWhiteNoise,
+                    onOpenSmartSearch = onOpenToolsSmartSearch,
+                    onOpenEqualizer = onOpenEqualizer,
+                    onOpenSettings = onOpenSettings
+                )
             }
         }
         if (showLibrarySearchFab || showLibrarySelectAllFab) {
