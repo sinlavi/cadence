@@ -152,3 +152,168 @@ jobs:
             release-assets/Cadence-*.apk.sha256
           fail_on_unmatched_files: true
           make_latest: true
+
+      - name: Send release to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          VERSION_CODE: ${{ github.run_number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHAT_ID" ]]; then
+            echo "::warning::TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID is not configured; skipping Telegram notification."
+            exit 0
+          fi
+
+          export COMMIT="$(git rev-parse --short HEAD)"
+          export NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          export MESSAGE_FILE="$RUNNER_TEMP/telegram-message.html"
+
+          # Changelog = the notes GitHub just generated for this release.
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > "$NOTES_FILE"
+
+          # Build the Telegram message (HTML parse mode, max 4096 chars).
+          python3 - <<'PY'
+          import html
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          version = os.environ["RELEASE_VERSION"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          server = os.environ["GITHUB_SERVER_URL"]
+          release_url = f"{server}/{repo}/releases/tag/{tag}"
+
+
+          def esc(text):
+              return html.escape(text, quote=False)
+
+
+          def link(match):
+              url = match.group(0)
+              if pr := re.search(r"/pull/(\d+)$", url):
+                  label = f"#{pr.group(1)}"
+              elif cmp := re.search(r"/compare/(.+)$", url):
+                  label = cmp.group(1)
+              else:
+                  label = url
+              return f'<a href="{url}">{label}</a>'
+
+
+          def convert(line):
+              """Turn one line of GitHub-flavoured markdown into Telegram HTML."""
+              line = line.strip()
+              if not line:
+                  return ""
+              line = esc(line)
+              if heading := re.match(r"^#{1,6}\s+(.*)$", line):
+                  return f"<b>{heading.group(1)}</b>"
+              line = re.sub(r"^[*-]\s+", "• ", line)
+              line = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", line)
+              line = re.sub(r"`([^`]+)`", r"<code>\1</code>", line)
+              return re.sub(r"https?://[^\s<>]+", link, line)
+
+
+          lines = []
+          for raw in Path(os.environ["NOTES_FILE"]).read_text(encoding="utf-8").splitlines():
+              converted = convert(raw)
+              if converted or (lines and lines[-1]):
+                  lines.append(converted)
+          while lines and not lines[-1]:
+              lines.pop()
+
+          header = "\n".join(
+              [
+                  f"📦 <b>Cadence {esc(version)}</b>",
+                  "",
+                  f"Tag: <code>{esc(tag)}</code>",
+                  f"Commit: <code>{esc(os.environ['COMMIT'])}</code>",
+                  f"Version code: <code>{esc(os.environ['VERSION_CODE'])}</code>",
+                  f'<a href="{release_url}">Open GitHub release</a>',
+                  "",
+                  "Most modern phones: <b>arm64-v8a</b>. Not sure? Use <b>universal</b>.",
+              ]
+          )
+
+          checksums = []
+          for sha_file in sorted(Path("release-assets").glob("Cadence-*.apk.sha256")):
+              digest, name = sha_file.read_text().split(maxsplit=1)
+              checksums.append(f"{esc(name.strip())}\n{digest}")
+          checksum_block = "<b>SHA-256</b>\n<pre>" + "\n\n".join(checksums) + "</pre>"
+
+          # Fit the changelog into whatever room is left (Telegram limit: 4096 chars).
+          budget = 4096 - len(header) - len(checksum_block) - 150
+          kept, used, truncated = [], 0, False
+          for line in lines:
+              if used + len(line) + 1 > budget:
+                  truncated = True
+                  break
+              kept.append(line)
+              used += len(line) + 1
+          if truncated:
+              kept.append(f'… <a href="{release_url}">full changelog on GitHub</a>')
+          changelog = "\n".join(kept) or "No changelog available."
+
+          message = f"{header}\n\n{changelog}\n\n{checksum_block}"
+          Path(os.environ["MESSAGE_FILE"]).write_text(message, encoding="utf-8")
+          PY
+
+          api="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}"
+
+          # 1) Details + changelog + checksums
+          curl -sS --fail-with-body --retry 3 -X POST "$api/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "parse_mode=HTML" \
+            --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text@${MESSAGE_FILE}"
+          echo
+
+          # 2) APK files (Telegram bots can upload at most 50 MB per file)
+          limit=$((50 * 1000 * 1000))
+          files=()
+          for abi in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            apk="release-assets/Cadence-$abi.apk"
+            size=$(stat -c %s "$apk")
+            if (( size > limit )); then
+              echo "::warning::$apk is $size bytes, over Telegram's 50 MB bot upload limit; skipping upload."
+            else
+              files+=("$apk")
+            fi
+          done
+
+          caption="Cadence ${RELEASE_VERSION}"
+
+          if (( ${#files[@]} == 0 )); then
+            echo "::warning::No APK is small enough to upload to Telegram."
+          elif (( ${#files[@]} == 1 )); then
+            curl -sS --fail-with-body --retry 3 --max-time 900 -X POST "$api/sendDocument" \
+              --form-string "chat_id=${TELEGRAM_CHAT_ID}" \
+              --form-string "caption=${caption}" \
+              -F "document=@${files[0]}"
+            echo
+          else
+            media='[]'
+            form_args=()
+            last=$(( ${#files[@]} - 1 ))
+            for i in "${!files[@]}"; do
+              form_args+=(-F "file$i=@${files[$i]}")
+              if (( i == last )); then
+                media=$(jq -c --arg m "attach://file$i" --arg c "$caption" \
+                  '. + [{type: "document", media: $m, caption: $c}]' <<<"$media")
+              else
+                media=$(jq -c --arg m "attach://file$i" \
+                  '. + [{type: "document", media: $m}]' <<<"$media")
+              fi
+            done
+            curl -sS --fail-with-body --retry 3 --max-time 900 -X POST "$api/sendMediaGroup" \
+              --form-string "chat_id=${TELEGRAM_CHAT_ID}" \
+              --form-string "media=${media}" \
+              "${form_args[@]}"
+            echo
+          fi
