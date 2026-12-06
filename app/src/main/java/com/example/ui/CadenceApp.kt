@@ -2522,6 +2522,7 @@ fun CadenceApp(
                                                         showPlayPause = settings.miniPlayerShowPlayPause,
                                                         showNext = settings.miniPlayerShowNext,
                                                         showQueue = settings.miniPlayerShowQueue,
+                                                        canSkip = !(com.example.player.WhiteNoiseEngine.isWhiteNoiseTrack(activeTrack) && playback.queueSize <= 1),
                                                         modifier = Modifier.onGloballyPositioned { coords ->
                                                             miniTopYInContainer = (coords.positionInRoot().y - containerTopYInRoot).coerceIn(0f, rootHeightPx)
                                                         }

@@ -1922,6 +1922,7 @@ fun PersistentMiniPlayer(
     showPlayPause: Boolean = true,
     showNext: Boolean = true,
     showQueue: Boolean = false,
+    canSkip: Boolean = true,
     sleepTimerState: SleepTimerState? = null,
     bufferingLabel: String? = null,
     modifier: Modifier = Modifier
@@ -1970,6 +1971,7 @@ fun PersistentMiniPlayer(
     }
 
     val miniBgColor = if (style == MiniPlayerStyle.ELEVATED_CARD) ext.surfaceHigh else ext.tonalSurface
+    val effectiveSwipeHorizontalToSkip = swipeHorizontalToSkip && canSkip
     val swipeUpEnabled = onSwipeUp != null || onSwipeUpDragDelta != null
     val swipeDownEnabled = gesturePrefs.miniPlayerSwipeDownQueue && swipeDownQueueAction != null
 
@@ -1988,7 +1990,7 @@ fun PersistentMiniPlayer(
                 .pointerInput(
                     swipeUpEnabled,
                     swipeDownEnabled,
-                    swipeHorizontalToSkip,
+                    effectiveSwipeHorizontalToSkip,
                     gesturePrefs.hapticFeedback,
                     swipeAnimationsEnabled,
                     horizontalThresholdPx,
@@ -2101,7 +2103,7 @@ fun PersistentMiniPlayer(
                                     if (event.changes.count { it.pressed } >= 2) {
                                         continue
                                     }
-                                    val wantsHorizontal = swipeHorizontalToSkip &&
+                                    val wantsHorizontal = effectiveSwipeHorizontalToSkip &&
                                         abs(totalDx) > touchSlop &&
                                         abs(totalDx) > abs(totalDy) * 1.1f &&
                                         (totalDx < 0f || curOnPrevious != null)
@@ -2572,6 +2574,7 @@ fun PersistentMiniPlayer(
                                     lastSwipeDir = -1
                                     onPrevious()
                                 },
+                                enabled = canSkip,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("mini_previous")
@@ -2579,6 +2582,7 @@ fun PersistentMiniPlayer(
                                 Icon(
                                     imageVector = AppIcons.SkipPrevious,
                                     contentDescription = "Previous Track",
+                                    tint = if (canSkip) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -2634,6 +2638,7 @@ fun PersistentMiniPlayer(
                                     lastSwipeDir = 1
                                     onNext()
                                 },
+                                enabled = canSkip,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("mini_next")
@@ -2641,6 +2646,7 @@ fun PersistentMiniPlayer(
                                 Icon(
                                     imageVector = AppIcons.SkipNext,
                                     contentDescription = "Next Track",
+                                    tint = if (canSkip) MaterialTheme.colors.onSurface else ext.subtleText.copy(alpha = 0.35f),
                                     modifier = Modifier.size(21.dp)
                                 )
                             }

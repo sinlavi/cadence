@@ -168,6 +168,9 @@ object WhiteNoiseEngine {
         if (track == null) return false
         return track.id == PREVIEW_TRACK_ID ||
             track.customTags.contains("white_noise", ignoreCase = true) ||
+            track.customTags.contains("cadence_loop", ignoreCase = true) ||
+            track.folderName.equals("Cadence Loops", ignoreCase = true) ||
+            track.folderPath.endsWith("/Cadence Loops", ignoreCase = true) ||
             (track.artist.equals("Cadence Ambient", ignoreCase = true) &&
                 (track.album.equals("White Noise Studio", ignoreCase = true) ||
                     track.album.equals("Cadence Loops", ignoreCase = true))) ||

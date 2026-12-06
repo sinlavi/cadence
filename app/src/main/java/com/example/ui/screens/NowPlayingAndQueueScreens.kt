@@ -733,6 +733,8 @@ fun NowPlayingScreen(
         val trackPosLabel = if (playback.queueSize > 0) {
             "${playback.currentMediaIndex + 1} / ${playback.queueSize}"
         } else ""
+        val isWhiteNoiseLoop = remember(track) { WhiteNoiseEngine.isWhiteNoiseTrack(track) }
+        val canSkipTrack = !(isWhiteNoiseLoop && playback.queueSize <= 1)
         val showAmbientBackdrop = !ext.isLiteSpeed && settings.themeConfig.useArtworkColors && artworkPalette != null
 
         var showInlineLyrics by remember(track.id) {
@@ -766,7 +768,7 @@ fun NowPlayingScreen(
                             maxPanPx = coverMaxPanPx,
                             allowInLiteSpeed = true
                         )
-                        .pointerInput(track.id, settings.doubleTapCoverAction, settings.seekIntervalSec, gesturePrefs.playerCoverEdgeDoubleTapSeek) {
+                        .pointerInput(track.id, settings.doubleTapCoverAction, settings.seekIntervalSec, gesturePrefs.playerCoverEdgeDoubleTapSeek, isWhiteNoiseLoop) {
                             detectTapGestures(
                                 onTap = { showInlineLyrics = true },
                                 onDoubleTap = { tapOffset ->
@@ -775,9 +777,9 @@ fun NowPlayingScreen(
                                     }
                                     val w = size.width.toFloat().coerceAtLeast(1f)
                                     val seekMs = settings.seekIntervalSec.coerceAtLeast(5) * 1000L
-                                    if (gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x < w * 0.25f) {
+                                    if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x < w * 0.25f) {
                                         viewModel.container.playerConnection.seekBy(-seekMs)
-                                    } else if (gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x > w * 0.75f) {
+                                    } else if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x > w * 0.75f) {
                                         viewModel.container.playerConnection.seekBy(seekMs)
                                     } else {
                                         when (settings.doubleTapCoverAction) {
@@ -794,8 +796,8 @@ fun NowPlayingScreen(
                                 }
                             )
                         }
-                        .pointerInput(track.id, settings.swipeArtworkToSkip) {
-                            if (settings.swipeArtworkToSkip) {
+                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
+                            if (settings.swipeArtworkToSkip && canSkipTrack) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { swipeX = 0f },
                                     onHorizontalDrag = { _, delta -> swipeX += delta },
@@ -951,8 +953,8 @@ fun NowPlayingScreen(
                 }
                 Box(
                     modifier = lyricsBoxModifier
-                        .pointerInput(track.id, settings.swipeArtworkToSkip) {
-                            if (settings.swipeArtworkToSkip) {
+                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
+                            if (settings.swipeArtworkToSkip && canSkipTrack) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { swipeX = 0f },
                                     onHorizontalDrag = { _, delta -> swipeX += delta },
@@ -1518,21 +1520,23 @@ fun NowPlayingScreen(
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
 
-                // Isolated high-frequency progress slider (or endless loop mode banner for White Noise)
-                NowPlayingSeekSection(
-                    viewModel = viewModel,
-                    accent = accentColor,
-                    isWhiteNoiseLoop = WhiteNoiseEngine.isWhiteNoiseTrack(track),
-                    isPlaying = playback.isPlaying,
-                    hasBookmarks = trackBookmarks.isNotEmpty(),
-                    bookmarks = trackBookmarks,
-                    onOpenBookmarks = { showBookmarksDialog = true },
-                    onQuickAddBookmark = { posMs ->
-                        viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
-                    }
-                )
+                // Isolated high-frequency progress slider (hidden during white noise loop)
+                if (!isWhiteNoiseLoop) {
+                    NowPlayingSeekSection(
+                        viewModel = viewModel,
+                        accent = accentColor,
+                        isWhiteNoiseLoop = false,
+                        isPlaying = playback.isPlaying,
+                        hasBookmarks = trackBookmarks.isNotEmpty(),
+                        bookmarks = trackBookmarks,
+                        onOpenBookmarks = { showBookmarksDialog = true },
+                        onQuickAddBookmark = { posMs ->
+                            viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
+                        }
+                    )
 
-                Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
+                    Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
+                }
 
                 // Transport buttons
                 Row(
@@ -1545,7 +1549,10 @@ fun NowPlayingScreen(
                         reducedMotion = settings.themeConfig.reducedMotion
                     )
                     val controlsAnimEnabled = controlMotionTier == com.example.ui.theme.MotionTier.FULL
-                    val shuffleTint = if (controlsAnimEnabled) {
+                    val disabledControlTint = ext.subtleText.copy(alpha = 0.35f)
+                    val shuffleTint = if (isWhiteNoiseLoop) {
+                        disabledControlTint
+                    } else if (controlsAnimEnabled) {
                         animateColorAsState(
                             targetValue = if (playback.shuffleEnabled) accentColor else ext.subtleText,
                             animationSpec = com.example.ui.theme.CadenceMotion.microSpec(controlMotionTier),
@@ -1554,7 +1561,9 @@ fun NowPlayingScreen(
                     } else {
                         if (playback.shuffleEnabled) accentColor else ext.subtleText
                     }
-                    val repeatTint = if (controlsAnimEnabled) {
+                    val repeatTint = if (isWhiteNoiseLoop) {
+                        disabledControlTint
+                    } else if (controlsAnimEnabled) {
                         animateColorAsState(
                             targetValue = if (playback.repeatMode != RepeatModeOption.OFF) accentColor else ext.subtleText,
                             animationSpec = com.example.ui.theme.CadenceMotion.microSpec(controlMotionTier),
@@ -1568,9 +1577,10 @@ fun NowPlayingScreen(
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .combinedClickable(
+                                enabled = !isWhiteNoiseLoop,
                                 onClick = { viewModel.container.playerConnection.toggleShuffle() },
                                 onLongClick = {
-                                    if (metaGesturePrefs.playerMetadataGestures) {
+                                    if (!isWhiteNoiseLoop && metaGesturePrefs.playerMetadataGestures) {
                                         if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onOpenQueue()
                                     }
@@ -1592,19 +1602,27 @@ fun NowPlayingScreen(
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .combinedClickable(
+                                enabled = canSkipTrack,
                                 onClick = { viewModel.container.playerConnection.previous() },
-                                onLongClick = {
-                                    if (metaGesturePrefs.playerMetadataGestures) {
-                                        if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.container.playerConnection.seekBy(-settings.seekIntervalSec * 1000L)
+                                onLongClick = if (!isWhiteNoiseLoop) {
+                                    {
+                                        if (metaGesturePrefs.playerMetadataGestures) {
+                                            if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.container.playerConnection.seekBy(-settings.seekIntervalSec * 1000L)
+                                        }
                                     }
-                                }
+                                } else null
                             )
                             .padding(8.dp)
                             .testTag("np_prev"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(AppIcons.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(32.dp))
+                        Icon(
+                            AppIcons.SkipPrevious,
+                            contentDescription = "Previous",
+                            tint = if (canSkipTrack) MaterialTheme.colors.onBackground else disabledControlTint,
+                            modifier = Modifier.size(32.dp)
+                        )
                     }
                     val fabAnimEnabled = !(ext.isLiteSpeed || ext.config.reducedMotion)
                     val fabScale = if (fabAnimEnabled) {
@@ -1653,27 +1671,36 @@ fun NowPlayingScreen(
                             .minimumInteractiveComponentSize()
                             .clip(CircleShape)
                             .combinedClickable(
+                                enabled = canSkipTrack,
                                 onClick = { viewModel.container.playerConnection.next() },
-                                onLongClick = {
-                                    if (metaGesturePrefs.playerMetadataGestures) {
-                                        if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        viewModel.container.playerConnection.seekBy(settings.seekIntervalSec * 1000L)
+                                onLongClick = if (!isWhiteNoiseLoop) {
+                                    {
+                                        if (metaGesturePrefs.playerMetadataGestures) {
+                                            if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.container.playerConnection.seekBy(settings.seekIntervalSec * 1000L)
+                                        }
                                     }
-                                }
+                                } else null
                             )
                             .padding(8.dp)
                             .testTag("np_next"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(AppIcons.SkipNext, contentDescription = "Next", modifier = Modifier.size(32.dp))
+                        Icon(
+                            AppIcons.SkipNext,
+                            contentDescription = "Next",
+                            tint = if (canSkipTrack) MaterialTheme.colors.onBackground else disabledControlTint,
+                            modifier = Modifier.size(32.dp)
+                        )
                     }
                     IconButton(
                         onClick = { viewModel.container.playerConnection.cycleRepeatMode() },
+                        enabled = !isWhiteNoiseLoop,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .cadencePressScale()
+                            .cadencePressScale(enabled = !isWhiteNoiseLoop)
                             .cadenceHoldToInspect(
-                                enabled = metaGesturePrefs.playerMetadataGestures && playback.repeatMode != RepeatModeOption.OFF,
+                                enabled = !isWhiteNoiseLoop && metaGesturePrefs.playerMetadataGestures && playback.repeatMode != RepeatModeOption.OFF,
                                 hapticEnabled = metaGesturePrefs.hapticFeedback
                             ) {
                                 viewModel.container.playerConnection.setRepeatMode(RepeatModeOption.OFF)
@@ -1695,6 +1722,7 @@ fun NowPlayingScreen(
                 val abActive = playback.abLoopStartMs != null && playback.abLoopEndMs != null
                 val effectiveSeekBackSec = settings.seekIntervalSec
                 val effectiveSeekForwardSec = settings.seekIntervalSec
+                val disabledSecondaryColor = ext.subtleText.copy(alpha = 0.35f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
@@ -1702,11 +1730,15 @@ fun NowPlayingScreen(
                 ) {
                     TextButton(
                         onClick = { viewModel.container.playerConnection.seekBy(-effectiveSeekBackSec * 1000L) },
+                        enabled = !isWhiteNoiseLoop,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = ext.subtleText),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = ext.subtleText,
+                            disabledContentColor = disabledSecondaryColor
+                        ),
                         modifier = Modifier
                             .weight(1f)
-                            .cadencePressScale()
+                            .cadencePressScale(enabled = !isWhiteNoiseLoop)
                             .testTag("np_seek_back_btn")
                     ) {
                         Icon(AppIcons.Replay10, contentDescription = "Seek back $effectiveSeekBackSec seconds", modifier = Modifier.size(15.dp))
@@ -1739,11 +1771,13 @@ fun NowPlayingScreen(
                     }
                     TextButton(
                         onClick = { showAbLoopBar = !showAbLoopBar },
+                        enabled = !isWhiteNoiseLoop,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                         colors = ButtonDefaults.textButtonColors(
-                            contentColor = if (abActive) accentColor else ext.subtleText
+                            contentColor = if (abActive) accentColor else ext.subtleText,
+                            disabledContentColor = disabledSecondaryColor
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("np_ab_loop_btn")
                     ) {
                         SingleLineButtonLabel(if (abActive) "A-B ON" else "A-B", style = MaterialTheme.typography.caption)
                     }
@@ -1767,10 +1801,15 @@ fun NowPlayingScreen(
                     }
                     TextButton(
                         onClick = { viewModel.container.playerConnection.seekBy(effectiveSeekForwardSec * 1000L) },
+                        enabled = !isWhiteNoiseLoop,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.textButtonColors(contentColor = ext.subtleText),
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = ext.subtleText,
+                            disabledContentColor = disabledSecondaryColor
+                        ),
                         modifier = Modifier
                             .weight(1f)
+                            .cadencePressScale(enabled = !isWhiteNoiseLoop)
                             .testTag("np_seek_forward_btn")
                     ) {
                         Icon(AppIcons.Forward10, contentDescription = "Seek forward $effectiveSeekForwardSec seconds", modifier = Modifier.size(15.dp))
@@ -1779,7 +1818,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                if (showAbLoopBar || playback.abLoopStartMs != null) {
+                if (!isWhiteNoiseLoop && (showAbLoopBar || playback.abLoopStartMs != null)) {
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Divider(color = ext.dividerColor)
                         Row(
@@ -1943,10 +1982,13 @@ fun NowPlayingScreen(
                                         showOverflowMenu = false
                                         showDeviceManagerDialog = true
                                     }) { Text("Bluetooth & Audio Output Manager") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        showBookmarksDialog = true
-                                    }) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showBookmarksDialog = true
+                                        },
+                                        enabled = !isWhiteNoiseLoop
+                                    ) {
                                         Text(
                                             if (trackBookmarks.isNotEmpty()) "Track Marks (${trackBookmarks.size})"
                                             else "Track Marks"
@@ -2219,62 +2261,6 @@ internal fun NowPlayingSeekSection(
 ) {
     val ext = LocalCadenceTheme.current
     if (isWhiteNoiseLoop) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = accent.copy(alpha = 0.10f),
-            border = BorderStroke(0.8.dp, accent.copy(alpha = 0.28f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp)
-                .testTag("np_white_noise_loop_mode")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.RepeatOne,
-                    contentDescription = "Endless Loop Mode",
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Loop Mode Active",
-                        style = MaterialTheme.typography.subtitle2,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colors.onSurface
-                    )
-                    Text(
-                        text = if (isPlaying) {
-                            "Seamless continuous ambient soundscape"
-                        } else {
-                            "Ambient soundscape loop paused"
-                        },
-                        style = MaterialTheme.typography.caption,
-                        color = ext.subtleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = "∞ LOOP",
-                        style = MaterialTheme.typography.overline.tabular(),
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-        }
         return
     }
 

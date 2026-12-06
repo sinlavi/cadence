@@ -393,17 +393,23 @@ private fun PopupPlayerContent(
 
                 Spacer(Modifier.height(CadenceSpacing.md))
 
-                PopupSeekSection(
-                    progressFlow = progressFlow,
-                    fallbackDurationMs = fallbackDurationMs,
-                    isWhiteNoiseLoop = WhiteNoiseEngine.isWhiteNoiseTrack(track),
-                    isPlaying = isPlaying,
-                    onSeekTo = onSeekTo
-                )
+                val isWhiteNoiseLoop = remember(track) { WhiteNoiseEngine.isWhiteNoiseTrack(track) }
+                if (!isWhiteNoiseLoop) {
+                    PopupSeekSection(
+                        progressFlow = progressFlow,
+                        fallbackDurationMs = fallbackDurationMs,
+                        isWhiteNoiseLoop = false,
+                        isPlaying = isPlaying,
+                        onSeekTo = onSeekTo
+                    )
 
-                Spacer(Modifier.height(CadenceSpacing.sm))
+                    Spacer(Modifier.height(CadenceSpacing.sm))
+                } else {
+                    Spacer(Modifier.height(CadenceSpacing.xs))
+                }
 
                 // Playback controls
+                val disabledControlTint = ext.subtleText.copy(alpha = 0.35f)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -411,17 +417,29 @@ private fun PopupPlayerContent(
                 ) {
                     IconButton(
                         onClick = onCycleRepeat,
+                        enabled = !isWhiteNoiseLoop,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         val icon = if (repeatMode == RepeatModeOption.ONE) AppIcons.RepeatOne else AppIcons.Repeat
-                        val tint = if (repeatMode == RepeatModeOption.OFF) ext.subtleText else MaterialTheme.colors.primary
+                        val tint = if (isWhiteNoiseLoop) {
+                            disabledControlTint
+                        } else if (repeatMode == RepeatModeOption.OFF) {
+                            ext.subtleText
+                        } else {
+                            MaterialTheme.colors.primary
+                        }
                         Icon(icon, contentDescription = "Toggle repeat", tint = tint)
                     }
                     IconButton(
                         onClick = { onSeekRelative(-10_000L) },
+                        enabled = !isWhiteNoiseLoop,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Icon(AppIcons.Replay10, contentDescription = "Rewind 10 seconds")
+                        Icon(
+                            AppIcons.Replay10,
+                            contentDescription = "Rewind 10 seconds",
+                            tint = if (isWhiteNoiseLoop) disabledControlTint else MaterialTheme.colors.onSurface
+                        )
                     }
                     FloatingActionButton(
                         onClick = onTogglePlayPause,
@@ -451,9 +469,14 @@ private fun PopupPlayerContent(
                     }
                     IconButton(
                         onClick = { onSeekRelative(10_000L) },
+                        enabled = !isWhiteNoiseLoop,
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
-                        Icon(AppIcons.Forward10, contentDescription = "Forward 10 seconds")
+                        Icon(
+                            AppIcons.Forward10,
+                            contentDescription = "Forward 10 seconds",
+                            tint = if (isWhiteNoiseLoop) disabledControlTint else MaterialTheme.colors.onSurface
+                        )
                     }
                     IconButton(
                         onClick = {
@@ -512,40 +535,6 @@ private fun PopupSeekSection(
 ) {
     val ext = LocalCadenceTheme.current
     if (isWhiteNoiseLoop) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = ext.primaryContainer.copy(alpha = 0.55f),
-            border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.28f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("popup_white_noise_loop_mode")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.RepeatOne,
-                    contentDescription = "Loop mode",
-                    tint = MaterialTheme.colors.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (isPlaying) "Loop Mode • Seamless Ambient" else "Loop Mode • Paused",
-                    style = MaterialTheme.typography.caption,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colors.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "∞ LOOP",
-                    style = MaterialTheme.typography.overline.tabular(),
-                    color = MaterialTheme.colors.primary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
         return
     }
     val progress by progressFlow.collectAsStateWithLifecycle()

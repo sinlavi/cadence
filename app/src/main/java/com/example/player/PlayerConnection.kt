@@ -633,6 +633,7 @@ class PlayerConnection(
     }
 
     fun seekBy(deltaMs: Long) {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
         val mc = controller ?: return
         val rawDur = mc.duration
         val maxDur = if (rawDur > 0L && rawDur != androidx.media3.common.C.TIME_UNSET) {
@@ -719,6 +720,7 @@ class PlayerConnection(
     }
 
     fun toggleShuffle() {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
         val mc = controller ?: return
         val next = !mc.shuffleModeEnabled
         mc.shuffleModeEnabled = next
@@ -726,6 +728,7 @@ class PlayerConnection(
     }
 
     fun cycleRepeatMode() {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
         val nextOption = when (_uiState.value.repeatMode) {
             RepeatModeOption.OFF -> RepeatModeOption.ALL
             RepeatModeOption.ALL -> RepeatModeOption.ONE
@@ -735,6 +738,7 @@ class PlayerConnection(
     }
 
     fun setRepeatMode(mode: RepeatModeOption) {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack) && mode != RepeatModeOption.ONE) return
         val mc = controller ?: return
         mc.repeatMode = when (mode) {
             RepeatModeOption.OFF -> Player.REPEAT_MODE_OFF
@@ -762,6 +766,7 @@ class PlayerConnection(
     }
 
     fun setAbLoopPoint(isStart: Boolean) {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
         val pos = _progressState.value.positionMs
         val cur = _uiState.value
         _uiState.value = if (isStart) {
