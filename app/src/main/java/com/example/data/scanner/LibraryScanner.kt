@@ -490,6 +490,15 @@ class LibraryScanner(
 
             flushBatches()
 
+            // Keep saved app-internal soundscape loops visible as long as their WAV file exists
+            val soundscapesDir = File(context.filesDir, "soundscapes")
+            val soundscapesPrefix = soundscapesDir.absolutePath
+            allExisting.forEach { existing ->
+                if (existing.filePath.startsWith(soundscapesPrefix) && File(existing.filePath).exists()) {
+                    seenUris += existing.contentUri
+                }
+            }
+
             // Chunk-safe missing marking (never crashes past 999 SQLite parameters)
             if (seenUris.isNotEmpty() || allExisting.isNotEmpty()) {
                 val missingIds = allExisting
@@ -1542,11 +1551,14 @@ class LibraryScanner(
         val uri = Uri.parse(track.contentUri)
         val file = track.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
         val permStatus = StorageAccessHelper.detect(context)
+        val isAppInternalFile = file != null && file.absolutePath.startsWith(context.filesDir.absolutePath)
 
-        // 1. Direct filesystem delete when legacy direct write is supported
-        if (permStatus.hasDirectFileWrite && file != null && file.exists() && runCatching { file.delete() }.getOrDefault(false)) {
+        // 1. Direct filesystem delete when app-internal or legacy direct write is supported
+        if ((isAppInternalFile || permStatus.hasDirectFileWrite) && file != null && file.exists() && runCatching { file.delete() }.getOrDefault(false)) {
             db.trackDao().deleteTrackById(track.id)
-            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+            if (!isAppInternalFile) {
+                MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+            }
             return@withContext TrackDeleteOutcome.Deleted
         }
 
@@ -1599,6 +1611,93 @@ class LibraryScanner(
             is TrackDeleteOutcome.Deleted -> Result.success(Unit)
             is TrackDeleteOutcome.NeedsPermission -> Result.failure(IllegalStateException("System confirmation required to delete file."))
             is TrackDeleteOutcome.Failed -> Result.failure(IllegalStateException(out.reason))
+        }
+    }
+
+    sealed class TrackBatchDeleteOutcome {
+        data class Deleted(val count: Int, val failedCount: Int) : TrackBatchDeleteOutcome()
+        data class NeedsPermission(
+            val intentSender: IntentSender,
+            val pendingTracks: List<TrackEntity>,
+            val alreadyDeletedCount: Int
+        ) : TrackBatchDeleteOutcome()
+        data class Failed(val reason: String) : TrackBatchDeleteOutcome()
+    }
+
+    suspend fun deleteTracksSmart(tracks: List<TrackEntity>): TrackBatchDeleteOutcome = withContext(Dispatchers.IO) {
+        if (tracks.isEmpty()) return@withContext TrackBatchDeleteOutcome.Deleted(0, 0)
+        val permStatus = StorageAccessHelper.detect(context)
+        var deletedCount = 0
+        val remaining = mutableListOf<TrackEntity>()
+
+        for (track in tracks) {
+            val file = track.filePath.takeIf { it.isNotBlank() }?.let { File(it) }
+            val isAppInternalFile = file != null && file.absolutePath.startsWith(context.filesDir.absolutePath)
+            val directOk = (isAppInternalFile || permStatus.hasDirectFileWrite) &&
+                file != null &&
+                file.exists() &&
+                runCatching { file.delete() }.getOrDefault(false)
+            if (directOk) {
+                db.trackDao().deleteTrackById(track.id)
+                if (!isAppInternalFile) {
+                    MediaScannerConnection.scanFile(context, arrayOf(file!!.absolutePath), null, null)
+                }
+                deletedCount++
+                continue
+            }
+            val safDoc = tagEditorEngine.findPersistedSafDocument(track)
+            if (safDoc != null && runCatching { safDoc.delete() }.getOrDefault(false)) {
+                db.trackDao().deleteTrackById(track.id)
+                if (track.filePath.isNotBlank()) {
+                    MediaScannerConnection.scanFile(context, arrayOf(track.filePath), null, null)
+                }
+                deletedCount++
+                continue
+            }
+            remaining += track
+        }
+
+        if (remaining.isEmpty()) {
+            return@withContext TrackBatchDeleteOutcome.Deleted(deletedCount, 0)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val contentUris = remaining.mapNotNull { t ->
+                val parsed = runCatching { Uri.parse(t.contentUri) }.getOrNull()
+                if (parsed?.scheme == ContentResolver.SCHEME_CONTENT) parsed else null
+            }
+            if (contentUris.isNotEmpty()) {
+                val pi = runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, contentUris)
+                }.getOrNull()
+                if (pi != null) {
+                    return@withContext TrackBatchDeleteOutcome.NeedsPermission(
+                        intentSender = pi.intentSender,
+                        pendingTracks = remaining,
+                        alreadyDeletedCount = deletedCount
+                    )
+                }
+            }
+        }
+
+        var failedCount = 0
+        for (track in remaining) {
+            when (val out = deleteTrackSmart(track)) {
+                is TrackDeleteOutcome.Deleted -> deletedCount++
+                is TrackDeleteOutcome.NeedsPermission -> {
+                    return@withContext TrackBatchDeleteOutcome.NeedsPermission(
+                        intentSender = out.intentSender,
+                        pendingTracks = listOf(track),
+                        alreadyDeletedCount = deletedCount
+                    )
+                }
+                is TrackDeleteOutcome.Failed -> failedCount++
+            }
+        }
+        if (deletedCount == 0 && failedCount > 0) {
+            TrackBatchDeleteOutcome.Failed("Storage write permission needed to delete files.")
+        } else {
+            TrackBatchDeleteOutcome.Deleted(deletedCount, failedCount)
         }
     }
 

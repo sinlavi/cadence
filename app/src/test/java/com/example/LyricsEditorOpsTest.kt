@@ -146,4 +146,22 @@ class LyricsEditorOpsTest {
             LyricsEditorOps.stripTimestampsAndCleanPlainText(dirty)
         )
     }
+
+    @Test
+    fun moveLine_reordersSingleLineAndIgnoresInvalidIndices() {
+        val lines = listOf(
+            LrcLine("id1", 1_000L, "First"),
+            LrcLine("id2", 2_000L, "Second"),
+            LrcLine("id3", 3_000L, "Third")
+        )
+        val movedDown = LyricsEditorOps.moveLine(lines, fromIndex = 0, toIndex = 2)
+        assertEquals(listOf("Second", "Third", "First"), movedDown.map { it.text })
+
+        val movedUp = LyricsEditorOps.moveLine(movedDown, fromIndex = 2, toIndex = 0)
+        assertEquals(listOf("First", "Second", "Third"), movedUp.map { it.text })
+
+        assertEquals(lines, LyricsEditorOps.moveLine(lines, fromIndex = 1, toIndex = 1))
+        assertEquals(lines, LyricsEditorOps.moveLine(lines, fromIndex = -1, toIndex = 2))
+        assertEquals(lines, LyricsEditorOps.moveLine(lines, fromIndex = 0, toIndex = 9))
+    }
 }

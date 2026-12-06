@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -42,6 +46,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
@@ -55,6 +60,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.TopAppBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -108,6 +114,7 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
 import com.example.data.preferences.ScreenSortPreference
+import com.example.ui.components.AdaptiveSelectionBatchActionBar
 import com.example.ui.components.ArtistCardGridItem
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -116,7 +123,6 @@ import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceTopTabStrip
-import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.DragReorderHandle
@@ -161,7 +167,7 @@ private fun LibraryTabKey.toSmartField(): SmartField = when (this) {
     LibraryTabKey.FOLDERS -> SmartField.FOLDER_PATH
     LibraryTabKey.GENRES -> SmartField.GENRE
     LibraryTabKey.YEARS -> SmartField.YEAR
-    LibraryTabKey.PLAYLISTS, LibraryTabKey.COLLECTIONS -> SmartField.TITLE
+    LibraryTabKey.PLAYLISTS, LibraryTabKey.BOOKMARKS, LibraryTabKey.TOOLS, LibraryTabKey.COLLECTIONS -> SmartField.TITLE
 }
 
 internal fun smartViewHeroIcon(category: SmartViewCategory): ImageVector = when (category) {
@@ -208,7 +214,15 @@ fun LibraryScreen(
     onOpenScanSettings: () -> Unit = {},
     onOpenDeduplicator: () -> Unit = {},
     onOpenTagFixer: () -> Unit = {},
-    onOpenLyricFetcher: () -> Unit = {}
+    onOpenLyricFetcher: () -> Unit = {},
+    onOpenTagFixerWithIds: (List<Long>) -> Unit = { onOpenTagFixer() },
+    onOpenLyricFetcherWithIds: (List<Long>) -> Unit = { onOpenLyricFetcher() },
+    onOpenMergerWithIds: (List<Long>) -> Unit = {},
+    onOpenVocalRemover: () -> Unit = {},
+    onOpenWhiteNoise: () -> Unit = {},
+    onOpenTrimmer: () -> Unit = {},
+    onOpenMerger: () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
@@ -250,6 +264,7 @@ fun LibraryScreen(
 
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedPlaylistIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     val tgTabEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     suspend fun switchPagerTabSmooth(targetIdx: Int) {
@@ -273,6 +288,7 @@ fun LibraryScreen(
         if (selectedIndex in 0 until tabs.size && pagerState.currentPage != selectedIndex) {
             selectedTrackIds = emptySet()
             selectedCollectionKeys = emptySet()
+            selectedPlaylistIds = emptySet()
             if (tabs[selectedIndex] != LibraryTabKey.COLLECTIONS) {
                 activeSmartView = null
             }
@@ -288,6 +304,7 @@ fun LibraryScreen(
                 if (pageTab != selectedTab) {
                     selectedTrackIds = emptySet()
                     selectedCollectionKeys = emptySet()
+                    selectedPlaylistIds = emptySet()
                     activeSmartView = null
                     onTabSelected(pageTab)
                 }
@@ -501,108 +518,265 @@ fun LibraryScreen(
         return list.distinctBy { it.id }
     }
 
+    var showLibraryDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingLibraryDeleteBatch by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
+    val libraryBatchDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val pending = pendingLibraryDeleteBatch
+        pendingLibraryDeleteBatch = emptyList()
+        if (res.resultCode == Activity.RESULT_OK && pending.isNotEmpty()) {
+            viewModel.finalizeDeletedTracks(pending)
+        }
+    }
+
+    val activeTrackListForBar = if (selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null) {
+        filteredSmartViewTracks
+    } else {
+        filteredSongs
+    }
+
+    if (showLibraryDeleteConfirm) {
+        val trackCountLabel = if (selectedTrackIds.isNotEmpty()) {
+            "${selectedTrackIds.size} Track(s)"
+        } else {
+            "Tracks in ${selectedCollectionKeys.size} Selected Item(s)"
+        }
+        AlertDialog(
+            onDismissRequest = { showLibraryDeleteConfirm = false },
+            title = { Text("Delete $trackCountLabel?") },
+            text = { Text("Delete selected audio track(s) permanently from device storage?") },
+            confirmButton = {
+                Button(onClick = {
+                    showLibraryDeleteConfirm = false
+                    if (selectedTrackIds.isNotEmpty()) {
+                        val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                        selectedTrackIds = emptySet()
+                        if (chosen.isNotEmpty()) {
+                            viewModel.deleteTracksWithPermission(chosen) { intentSender, remaining ->
+                                pendingLibraryDeleteBatch = remaining
+                                libraryBatchDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                            }
+                        }
+                    } else {
+                        scope.launch {
+                            val chosen = resolveSelectedCollectionTracks()
+                            selectedCollectionKeys = emptySet()
+                            if (chosen.isNotEmpty()) {
+                                viewModel.deleteTracksWithPermission(chosen) { intentSender, remaining ->
+                                    pendingLibraryDeleteBatch = remaining
+                                    libraryBatchDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                                }
+                            }
+                        }
+                    }
+                }) { SingleLineButtonLabel("DELETE") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLibraryDeleteConfirm = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("library_screen")
     ) {
-        if (selectedTrackIds.isNotEmpty()) {
-            val activeTrackList = if (selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null) {
-                filteredSmartViewTracks
-            } else {
-                filteredSongs
-            }
-            CollectionBatchActionBar(
-                selectedCount = selectedTrackIds.size,
-                onCancel = { selectedTrackIds = emptySet() },
-                onSelectAll = { selectedTrackIds = activeTrackList.map { it.id }.toSet() },
-                onPlayNext = {
-                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
-                    viewModel.container.playerConnection.addPlayNext(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
-                    selectedTrackIds = emptySet()
-                },
-                onAddToQueue = {
-                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
-                    viewModel.container.playerConnection.addToEnd(chosen)
-                    viewModel.showMessage("Added ${chosen.size} track(s) to queue.")
-                    selectedTrackIds = emptySet()
-                },
-                onAddToPlaylist = {
-                    onAddTracksToPlaylist(selectedTrackIds.toList())
-                    selectedTrackIds = emptySet()
-                },
-                onBatchTagEdit = {
-                    onOpenBatchTagEditor(selectedTrackIds.toList())
-                    selectedTrackIds = emptySet()
-                },
-                onShare = {
-                    val chosen = activeTrackList.filter { it.id in selectedTrackIds }
-                    viewModel.shareTracks(chosen)
-                    selectedTrackIds = emptySet()
-                },
-                showSelectAll = false
-            )
-        } else if (selectedCollectionKeys.isNotEmpty()) {
-            CollectionBatchActionBar(
-                selectedCount = selectedCollectionKeys.size,
-                onCancel = { selectedCollectionKeys = emptySet() },
-                onSelectAll = {
-                    selectedCollectionKeys = when (selectedTab) {
-                        LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }.toSet()
-                        LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }.toSet()
-                        LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }.toSet()
-                        LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }.toSet()
-                        LibraryTabKey.GENRES -> filteredGenres.map { it.genre }.toSet()
-                        LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }.toSet()
-                        LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }.toSet()
-                        else -> emptySet()
+        AdaptiveSelectionBatchActionBar(
+            active = selectedTrackIds.isNotEmpty(),
+            ownerKey = "library_tracks",
+            selectedCount = selectedTrackIds.size,
+            onCancel = { selectedTrackIds = emptySet() },
+            onSelectAll = { selectedTrackIds = activeTrackListForBar.map { it.id }.toSet() },
+            onPlayNow = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
+                selectedTrackIds = emptySet()
+            },
+            onShufflePlay = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen.shuffled(), 0, shuffle = true)
+                selectedTrackIds = emptySet()
+            },
+            onPlayNext = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                viewModel.container.playerConnection.addPlayNext(chosen)
+                viewModel.showMessage("Queued ${chosen.size} track(s) next.")
+                selectedTrackIds = emptySet()
+            },
+            onAddToQueue = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                viewModel.container.playerConnection.addToEnd(chosen)
+                viewModel.showMessage("Added ${chosen.size} track(s) to queue.")
+                selectedTrackIds = emptySet()
+            },
+            onAddToPlaylist = {
+                onAddTracksToPlaylist(selectedTrackIds.toList())
+                selectedTrackIds = emptySet()
+            },
+            onToggleFavoriteSelected = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                viewModel.toggleFavoriteTracks(chosen)
+                selectedTrackIds = emptySet()
+            },
+            onInvertSelection = {
+                selectedTrackIds = activeTrackListForBar.map { it.id }.toSet() - selectedTrackIds
+            },
+            onBatchTagEdit = {
+                onOpenBatchTagEditor(selectedTrackIds.toList())
+                selectedTrackIds = emptySet()
+            },
+            onAutoTagFixSelected = {
+                onOpenTagFixerWithIds(selectedTrackIds.toList())
+                selectedTrackIds = emptySet()
+            },
+            onFetchLyricsSelected = {
+                onOpenLyricFetcherWithIds(selectedTrackIds.toList())
+                selectedTrackIds = emptySet()
+            },
+            onMergeSelected = {
+                onOpenMergerWithIds(selectedTrackIds.toList())
+                selectedTrackIds = emptySet()
+            },
+            onShare = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                viewModel.shareTracks(chosen)
+                selectedTrackIds = emptySet()
+            },
+            onShareTracklist = {
+                val chosen = activeTrackListForBar.filter { it.id in selectedTrackIds }
+                viewModel.shareTracklistAsText("${selectedTab.label} (Selected)", chosen)
+                selectedTrackIds = emptySet()
+            },
+            onDelete = { showLibraryDeleteConfirm = true },
+            showSelectAll = false
+        )
+        AdaptiveSelectionBatchActionBar(
+            active = selectedTrackIds.isEmpty() && selectedCollectionKeys.isNotEmpty(),
+            ownerKey = "library_collections",
+            selectedCount = selectedCollectionKeys.size,
+            onCancel = { selectedCollectionKeys = emptySet() },
+            onSelectAll = {
+                selectedCollectionKeys = when (selectedTab) {
+                    LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }.toSet()
+                    LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }.toSet()
+                    LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }.toSet()
+                    LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }.toSet()
+                    LibraryTabKey.GENRES -> filteredGenres.map { it.genre }.toSet()
+                    LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }.toSet()
+                    LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }.toSet()
+                    else -> emptySet()
+                }
+            },
+            onPlayNow = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) viewModel.container.playerConnection.playTracks(tracks, 0)
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onShufflePlay = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) viewModel.container.playerConnection.playTracks(tracks.shuffled(), 0, shuffle = true)
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onPlayNext = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) {
+                        viewModel.container.playerConnection.addPlayNext(tracks)
+                        viewModel.showMessage("Queued ${tracks.size} track(s) next.")
                     }
-                },
-                onPlayNext = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) {
-                            viewModel.container.playerConnection.addPlayNext(tracks)
-                            viewModel.showMessage("Queued ${tracks.size} track(s) next.")
-                        }
-                        selectedCollectionKeys = emptySet()
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onAddToQueue = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) {
+                        viewModel.container.playerConnection.addToEnd(tracks)
+                        viewModel.showMessage("Added ${tracks.size} track(s) to queue.")
                     }
-                },
-                onAddToQueue = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) {
-                            viewModel.container.playerConnection.addToEnd(tracks)
-                            viewModel.showMessage("Added ${tracks.size} track(s) to queue.")
-                        }
-                        selectedCollectionKeys = emptySet()
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onAddToPlaylist = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) onAddTracksToPlaylist(tracks.map { it.id })
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onToggleFavoriteSelected = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) viewModel.toggleFavoriteTracks(tracks)
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onInvertSelection = {
+                val allKeys = when (selectedTab) {
+                    LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }.toSet()
+                    LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }.toSet()
+                    LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }.toSet()
+                    LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }.toSet()
+                    LibraryTabKey.GENRES -> filteredGenres.map { it.genre }.toSet()
+                    LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }.toSet()
+                    LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }.toSet()
+                    else -> emptySet()
+                }
+                selectedCollectionKeys = allKeys - selectedCollectionKeys
+            },
+            onBatchTagEdit = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) onOpenBatchTagEditor(tracks.map { it.id })
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onAutoTagFixSelected = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) onOpenTagFixerWithIds(tracks.map { it.id })
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onFetchLyricsSelected = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) onOpenLyricFetcherWithIds(tracks.map { it.id })
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onMergeSelected = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) onOpenMergerWithIds(tracks.map { it.id })
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onShare = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) viewModel.shareTracks(tracks)
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onShareTracklist = {
+                scope.launch {
+                    val tracks = resolveSelectedCollectionTracks()
+                    if (tracks.isNotEmpty()) {
+                        viewModel.shareTracklistAsText("${selectedTab.label} (Selected)", tracks)
                     }
-                },
-                onAddToPlaylist = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) onAddTracksToPlaylist(tracks.map { it.id })
-                        selectedCollectionKeys = emptySet()
-                    }
-                },
-                onBatchTagEdit = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) onOpenBatchTagEditor(tracks.map { it.id })
-                        selectedCollectionKeys = emptySet()
-                    }
-                },
-                onShare = {
-                    scope.launch {
-                        val tracks = resolveSelectedCollectionTracks()
-                        if (tracks.isNotEmpty()) viewModel.shareTracks(tracks)
-                        selectedCollectionKeys = emptySet()
-                    }
-                },
-                showSelectAll = false
-            )
-        }
+                    selectedCollectionKeys = emptySet()
+                }
+            },
+            onDelete = { showLibraryDeleteConfirm = true },
+            showSelectAll = false
+        )
 
         CadenceTopTabStrip(
             tabs = tabs,
@@ -613,6 +787,7 @@ fun LibraryScreen(
                 val idx = tabs.indexOf(tab)
                 selectedTrackIds = emptySet()
                 selectedCollectionKeys = emptySet()
+                selectedPlaylistIds = emptySet()
                 activeSmartView = null
                 onTabSelected(tab)
                 if (idx >= 0) {
@@ -639,6 +814,8 @@ fun LibraryScreen(
             LibraryTabKey.ALBUMS -> "Filter albums or album artists..."
             LibraryTabKey.ARTISTS -> "Filter artists..."
             LibraryTabKey.PLAYLISTS -> "Filter playlists or smart rules..."
+            LibraryTabKey.BOOKMARKS -> "Filter bookmarks & notes..."
+            LibraryTabKey.TOOLS -> "Filter tools & settings..."
             LibraryTabKey.FOLDERS -> "Filter music folders..."
             LibraryTabKey.ALBUM_ARTISTS -> "Filter album artists..."
             LibraryTabKey.GENRES -> "Filter genres..."
@@ -655,11 +832,16 @@ fun LibraryScreen(
         val gesturePrefs = LocalGesturePrefs.current
         var playlistsTabFabVisible by remember { mutableStateOf(false) }
         var playlistsSelectionActive by remember { mutableStateOf(false) }
-        val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN &&
-            selectedTrackIds.isEmpty() &&
-            selectedCollectionKeys.isEmpty() &&
-            !(selectedTab == LibraryTabKey.PLAYLISTS && playlistsSelectionActive)
+        val showLibrarySearchFab = settings.searchSmartFabAction != SearchFabAction.HIDDEN
 
+        val allPlaylistsForSelect by viewModel.playlists.collectAsStateWithLifecycle()
+        val filteredPlaylistIdsForSelect = remember(allPlaylistsForSelect, normFilter) {
+            val base = if (normFilter.isBlank()) allPlaylistsForSelect
+            else allPlaylistsForSelect.filter {
+                TextNormalizer.normalizeForSearch("${it.name} ${it.description}").contains(normFilter)
+            }
+            base.map { it.id }
+        }
         val activeSelectableTrackIds = when {
             selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
             selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks.map { it.id }
@@ -686,9 +868,11 @@ fun LibraryScreen(
             LibraryTabKey.YEARS,
             LibraryTabKey.FOLDERS
         )
+        val isPlaylistSelectableTab = selectedTab == LibraryTabKey.PLAYLISTS
         val showLibrarySelectAllFab = when {
             isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() || selectedTrackIds.isNotEmpty()
             isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() || selectedCollectionKeys.isNotEmpty()
+            isPlaylistSelectableTab -> filteredPlaylistIdsForSelect.isNotEmpty() || selectedPlaylistIds.isNotEmpty()
             else -> false
         }
         val libraryAllSelected = when {
@@ -696,6 +880,8 @@ fun LibraryScreen(
                 activeSelectableTrackIds.all { it in selectedTrackIds }
             isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() &&
                 activeSelectableCollectionKeys.all { it in selectedCollectionKeys }
+            isPlaylistSelectableTab -> filteredPlaylistIdsForSelect.isNotEmpty() &&
+                filteredPlaylistIdsForSelect.all { it in selectedPlaylistIds }
             else -> false
         }
         val fabOverlayBottomPad = when {
@@ -1190,10 +1376,16 @@ fun LibraryScreen(
                     hasOverlaySearchFab = showLibrarySearchFab,
                     onPlayFabVisibleChange = { playlistsTabFabVisible = it },
                     onSelectionActiveChange = { playlistsSelectionActive = it },
+                    selectedPlaylistIdsExternal = selectedPlaylistIds,
+                    onSelectedPlaylistIdsChange = { selectedPlaylistIds = it },
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenSmartPlaylist = onOpenSmartPlaylist,
                     onPlaylistMore = onPlaylistMore,
                     onSmartPlaylistMore = onSmartPlaylistMore,
+                    onOpenBatchTagEditor = onOpenBatchTagEditor,
+                    onOpenTagFixer = onOpenTagFixerWithIds,
+                    onOpenLyricFetcher = onOpenLyricFetcherWithIds,
+                    onOpenMerger = onOpenMergerWithIds,
                     onOpenShortcut = onOpenShortcut
                 )
 
@@ -1536,6 +1728,30 @@ fun LibraryScreen(
                     }
                 }
 
+                LibraryTabKey.BOOKMARKS -> MarksPageContent(
+                    viewModel = viewModel,
+                    currentTrack = playback.currentTrack,
+                    externalQuery = filterQuery,
+                    extraBottomPad = listFabBottomPad,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                LibraryTabKey.TOOLS -> ToolsHubScreen(
+                    viewModel = viewModel,
+                    showBackButton = false,
+                    onOpenDeduplicator = onOpenDeduplicator,
+                    onOpenTagFixer = onOpenTagFixer,
+                    onOpenLyricFetcher = onOpenLyricFetcher,
+                    onOpenVocalRemover = onOpenVocalRemover,
+                    onOpenWhiteNoise = onOpenWhiteNoise,
+                    onOpenTrimmer = onOpenTrimmer,
+                    onOpenMerger = onOpenMerger,
+                    onOpenSmartSearch = { onOpenSmartSearch(SmartField.TITLE) },
+                    onOpenSettings = onOpenSettings,
+                    externalQuery = filterQuery,
+                    extraBottomPad = listFabBottomPad
+                )
+
                 LibraryTabKey.COLLECTIONS -> {
                     if (activeSmartView == null) {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -1835,6 +2051,12 @@ fun LibraryScreen(
                                     activeSelectableCollectionKeys.isEmpty() -> emptySet()
                                     libraryAllSelected -> selectedCollectionKeys - activeSelectableCollectionKeys.toSet()
                                     else -> selectedCollectionKeys + activeSelectableCollectionKeys
+                                }
+                            } else if (isPlaylistSelectableTab) {
+                                selectedPlaylistIds = when {
+                                    filteredPlaylistIdsForSelect.isEmpty() -> emptySet()
+                                    libraryAllSelected -> selectedPlaylistIds - filteredPlaylistIdsForSelect.toSet()
+                                    else -> selectedPlaylistIds + filteredPlaylistIdsForSelect
                                 }
                             }
                         },
@@ -2310,49 +2532,117 @@ fun TrackCollectionDetailScreen(
         }
     }
 
+    var showDetailDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingDetailDeleteBatch by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
+    val detailDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val pending = pendingDetailDeleteBatch
+        pendingDetailDeleteBatch = emptyList()
+        if (res.resultCode == Activity.RESULT_OK && pending.isNotEmpty()) {
+            viewModel?.finalizeDeletedTracks(pending)
+        }
+    }
+
+    if (showDetailDeleteConfirm && viewModel != null) {
+        val chosen = tracks.filter { it.id in selectedIds }
+        AlertDialog(
+            onDismissRequest = { showDetailDeleteConfirm = false },
+            title = { Text("Delete ${chosen.size} Track(s)?") },
+            text = { Text("Delete selected tracks permanently from device storage?") },
+            confirmButton = {
+                Button(onClick = {
+                    showDetailDeleteConfirm = false
+                    selectedIds = emptySet()
+                    viewModel.deleteTracksWithPermission(chosen) { intentSender, remaining ->
+                        pendingDetailDeleteBatch = remaining
+                        detailDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }
+                }) { SingleLineButtonLabel("DELETE") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDetailDeleteConfirm = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colors.background)
             .statusBarsPadding()
     ) {
-        if (selectedIds.isNotEmpty()) {
-            CollectionBatchActionBar(
-                selectedCount = selectedIds.size,
-                onCancel = { selectedIds = emptySet() },
-                onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
-                onPlayNext = {
-                    onPlayNext(tracks.filter { it.id in selectedIds })
+        AdaptiveSelectionBatchActionBar(
+            active = selectedIds.isNotEmpty(),
+            ownerKey = "collection_detail_$title",
+            selectedCount = selectedIds.size,
+            onCancel = { selectedIds = emptySet() },
+            onSelectAll = { selectedIds = tracks.map { it.id }.toSet() },
+            onPlayNow = if (viewModel != null) {
+                {
+                    val chosen = tracks.filter { it.id in selectedIds }
+                    if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
                     selectedIds = emptySet()
-                },
-                onAddToQueue = {
-                    onQueueTracks(tracks.filter { it.id in selectedIds })
+                }
+            } else null,
+            onShufflePlay = if (viewModel != null) {
+                {
+                    val chosen = tracks.filter { it.id in selectedIds }
+                    if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen.shuffled(), 0, shuffle = true)
                     selectedIds = emptySet()
-                },
-                onAddToPlaylist = {
-                    onAddToPlaylist(selectedIds.toList())
+                }
+            } else null,
+            onPlayNext = {
+                onPlayNext(tracks.filter { it.id in selectedIds })
+                selectedIds = emptySet()
+            },
+            onAddToQueue = {
+                onQueueTracks(tracks.filter { it.id in selectedIds })
+                selectedIds = emptySet()
+            },
+            onAddToPlaylist = {
+                onAddToPlaylist(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onToggleFavoriteSelected = if (viewModel != null) {
+                {
+                    val chosen = tracks.filter { it.id in selectedIds }
+                    viewModel.toggleFavoriteTracks(chosen)
                     selectedIds = emptySet()
-                },
-                onBatchTagEdit = {
-                    onBatchTagEdit(selectedIds.toList())
+                }
+            } else null,
+            onInvertSelection = {
+                selectedIds = tracks.map { it.id }.toSet() - selectedIds
+            },
+            onBatchTagEdit = {
+                onBatchTagEdit(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onShare = {
+                onShareTracks(tracks.filter { it.id in selectedIds })
+                selectedIds = emptySet()
+            },
+            onShareTracklist = if (onShareTracklist != null) {
+                {
+                    val chosen = tracks.filter { it.id in selectedIds }
+                    onShareTracklist("$title (Selected)", chosen)
                     selectedIds = emptySet()
-                },
-                onShare = {
-                    onShareTracks(tracks.filter { it.id in selectedIds })
+                }
+            } else null,
+            onRemove = if (onRemoveSelectedFromCollection != null) {
+                {
+                    onRemoveSelectedFromCollection(selectedIds)
                     selectedIds = emptySet()
-                },
-                onRemove = if (onRemoveSelectedFromCollection != null) {
-                    {
-                        onRemoveSelectedFromCollection(selectedIds)
-                        selectedIds = emptySet()
-                    }
-                } else null,
-                removeLabel = "Remove from Playlist"
-            )
-        } else {
-            val detailGesturePrefs = LocalGesturePrefs.current
-            val detailScope = rememberCoroutineScope()
-            CadenceAdaptiveTopBar(
+                }
+            } else null,
+            removeLabel = "Remove from Playlist",
+            onDelete = if (viewModel != null) {
+                { showDetailDeleteConfirm = true }
+            } else null
+        )
+        val detailGesturePrefs = LocalGesturePrefs.current
+        val detailScope = rememberCoroutineScope()
+        CadenceAdaptiveTopBar(
                 elevation = 0.dp,
                 title = {
                     Text(
@@ -2514,7 +2804,6 @@ fun TrackCollectionDetailScreen(
                 }
             )
             Divider(color = ext.dividerColor)
-        }
 
         if (showFilterBar && tracks.isNotEmpty()) {
             CadenceInlineSearchBar(

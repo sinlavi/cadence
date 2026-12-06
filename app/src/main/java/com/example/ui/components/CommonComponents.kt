@@ -173,6 +173,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -256,6 +257,7 @@ import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
+import com.example.data.db.isCadenceLoopTrack
 import com.example.data.db.YearSummary
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.preferences.ScreenSortPreference
@@ -603,18 +605,28 @@ fun TrackListItem(
                 }
             }
             Spacer(Modifier.width(CadenceSpacing.sm))
-            if (!statusBadge.isNullOrBlank()) {
-                val isLive = statusBadge.equals("LIVE", ignoreCase = true)
+            val effectiveStatusBadge = statusBadge ?: if (track.isCadenceLoopTrack()) "LOOP" else null
+            if (!effectiveStatusBadge.isNullOrBlank()) {
+                val isLive = effectiveStatusBadge.equals("LIVE", ignoreCase = true)
+                val isLoop = effectiveStatusBadge.equals("LOOP", ignoreCase = true)
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = if (isLive && isPlayingCurrent) MaterialTheme.colors.primary else ext.tonalSurface,
-                    border = if (isLive && isPlayingCurrent) null else BorderStroke(0.5.dp, ext.subtleBorder)
+                    color = when {
+                        isLive && isPlayingCurrent -> MaterialTheme.colors.primary
+                        isLoop -> ext.primaryContainer
+                        else -> ext.tonalSurface
+                    },
+                    border = if ((isLive && isPlayingCurrent) || isLoop) null else BorderStroke(0.5.dp, ext.subtleBorder)
                 ) {
                     Text(
-                        text = statusBadge,
+                        text = effectiveStatusBadge,
                         style = MaterialTheme.typography.overline,
-                        fontWeight = if (isLive) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isLive && isPlayingCurrent) MaterialTheme.colors.onPrimary else MaterialTheme.colors.primary,
+                        fontWeight = if (isLive || isLoop) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            isLive && isPlayingCurrent -> MaterialTheme.colors.onPrimary
+                            isLoop -> ext.onPrimaryContainer
+                            else -> MaterialTheme.colors.primary
+                        },
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                     )
                 }
@@ -1271,16 +1283,184 @@ fun CollectionListRow(
     }
 }
 
+data class SelectionBottomBarSpec(
+    val selectedCount: Int,
+    val onCancel: () -> Unit,
+    val onSelectAll: () -> Unit,
+    val onPlayNow: (() -> Unit)? = null,
+    val onShufflePlay: (() -> Unit)? = null,
+    val onPlayNext: () -> Unit,
+    val onAddToQueue: () -> Unit,
+    val onAddToPlaylist: (() -> Unit)? = null,
+    val onToggleFavoriteSelected: (() -> Unit)? = null,
+    val onInvertSelection: (() -> Unit)? = null,
+    val onBatchTagEdit: (() -> Unit)? = null,
+    val onAutoTagFixSelected: (() -> Unit)? = null,
+    val onFetchLyricsSelected: (() -> Unit)? = null,
+    val onMergeSelected: (() -> Unit)? = null,
+    val onShare: (() -> Unit)? = null,
+    val onShareTracklist: (() -> Unit)? = null,
+    val onRemove: (() -> Unit)? = null,
+    val removeLabel: String = "Remove",
+    val onDelete: (() -> Unit)? = null,
+    val showSelectAll: Boolean = true
+)
+
+class SelectionBottomBarController {
+    var activeOwnerKey by mutableStateOf<Any?>(null)
+        private set
+    var activeSpec by mutableStateOf<SelectionBottomBarSpec?>(null)
+        private set
+
+    fun publish(ownerKey: Any, spec: SelectionBottomBarSpec) {
+        activeOwnerKey = ownerKey
+        activeSpec = spec
+    }
+
+    fun clearIfOwner(ownerKey: Any) {
+        if (activeOwnerKey == ownerKey) {
+            activeOwnerKey = null
+            activeSpec = null
+        }
+    }
+}
+
+val LocalSelectionBottomBarController = staticCompositionLocalOf<SelectionBottomBarController?> { null }
+
+@Composable
+fun AdaptiveSelectionBatchActionBar(
+    active: Boolean,
+    ownerKey: Any,
+    selectedCount: Int,
+    onCancel: () -> Unit,
+    onSelectAll: () -> Unit,
+    onPlayNow: (() -> Unit)? = null,
+    onShufflePlay: (() -> Unit)? = null,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onAddToPlaylist: (() -> Unit)? = null,
+    onToggleFavoriteSelected: (() -> Unit)? = null,
+    onInvertSelection: (() -> Unit)? = null,
+    onBatchTagEdit: (() -> Unit)? = null,
+    onAutoTagFixSelected: (() -> Unit)? = null,
+    onFetchLyricsSelected: (() -> Unit)? = null,
+    onMergeSelected: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onShareTracklist: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    removeLabel: String = "Remove",
+    onDelete: (() -> Unit)? = null,
+    showSelectAll: Boolean = true
+) {
+    val host = LocalSelectionBottomBarController.current
+    val spec = SelectionBottomBarSpec(
+        selectedCount = selectedCount,
+        onCancel = onCancel,
+        onSelectAll = onSelectAll,
+        onPlayNow = onPlayNow,
+        onShufflePlay = onShufflePlay,
+        onPlayNext = onPlayNext,
+        onAddToQueue = onAddToQueue,
+        onAddToPlaylist = onAddToPlaylist,
+        onToggleFavoriteSelected = onToggleFavoriteSelected,
+        onInvertSelection = onInvertSelection,
+        onBatchTagEdit = onBatchTagEdit,
+        onAutoTagFixSelected = onAutoTagFixSelected,
+        onFetchLyricsSelected = onFetchLyricsSelected,
+        onMergeSelected = onMergeSelected,
+        onShare = onShare,
+        onShareTracklist = onShareTracklist,
+        onRemove = onRemove,
+        removeLabel = removeLabel,
+        onDelete = onDelete,
+        showSelectAll = showSelectAll
+    )
+    if (host != null) {
+        DisposableEffect(host, active, ownerKey) {
+            if (active) {
+                host.publish(ownerKey, spec)
+            } else {
+                host.clearIfOwner(ownerKey)
+            }
+            onDispose {
+                host.clearIfOwner(ownerKey)
+            }
+        }
+        SideEffect {
+            if (active) {
+                host.publish(ownerKey, spec)
+            }
+        }
+    } else if (active) {
+        CollectionBatchActionBar(
+            selectedCount = spec.selectedCount,
+            onCancel = spec.onCancel,
+            onSelectAll = spec.onSelectAll,
+            onPlayNow = spec.onPlayNow,
+            onShufflePlay = spec.onShufflePlay,
+            onPlayNext = spec.onPlayNext,
+            onAddToQueue = spec.onAddToQueue,
+            onAddToPlaylist = spec.onAddToPlaylist,
+            onToggleFavoriteSelected = spec.onToggleFavoriteSelected,
+            onInvertSelection = spec.onInvertSelection,
+            onBatchTagEdit = spec.onBatchTagEdit,
+            onAutoTagFixSelected = spec.onAutoTagFixSelected,
+            onFetchLyricsSelected = spec.onFetchLyricsSelected,
+            onMergeSelected = spec.onMergeSelected,
+            onShare = spec.onShare,
+            onShareTracklist = spec.onShareTracklist,
+            onRemove = spec.onRemove,
+            removeLabel = spec.removeLabel,
+            onDelete = spec.onDelete,
+            showSelectAll = spec.showSelectAll
+        )
+    }
+}
+
+@Composable
+private fun BatchOverflowMenuItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color = MaterialTheme.colors.onSurface,
+    textColor: Color = MaterialTheme.colors.onSurface,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(onClick = onClick) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(CadenceSpacing.md))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.body2,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
 @Composable
 fun CollectionBatchActionBar(
     selectedCount: Int,
     onCancel: () -> Unit,
     onSelectAll: () -> Unit,
+    onPlayNow: (() -> Unit)? = null,
+    onShufflePlay: (() -> Unit)? = null,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onToggleFavoriteSelected: (() -> Unit)? = null,
+    onInvertSelection: (() -> Unit)? = null,
     onBatchTagEdit: (() -> Unit)? = null,
+    onAutoTagFixSelected: (() -> Unit)? = null,
+    onFetchLyricsSelected: (() -> Unit)? = null,
+    onMergeSelected: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
+    onShareTracklist: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
     onDelete: (() -> Unit)? = null,
@@ -1293,7 +1473,9 @@ fun CollectionBatchActionBar(
         color = ext.primaryContainer,
         contentColor = ext.onPrimaryContainer,
         elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("selection_batch_action_bar")
     ) {
         Row(
             modifier = Modifier
@@ -1301,55 +1483,171 @@ fun CollectionBatchActionBar(
                 .padding(horizontal = CadenceSpacing.xs, vertical = CadenceSpacing.xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onCancel, modifier = Modifier.minimumInteractiveComponentSize()) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("selection_bar_close_btn")
+            ) {
                 Icon(Icons.Default.Close, contentDescription = "Exit Selection", tint = ext.onPrimaryContainer)
             }
             Text(
                 text = "$selectedCount selected",
                 style = MaterialTheme.typography.subtitle1.tabular(),
                 color = ext.onPrimaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (showSelectAll) {
-                IconButton(onClick = onSelectAll, modifier = Modifier.minimumInteractiveComponentSize()) {
+                IconButton(
+                    onClick = onSelectAll,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_bar_select_all_btn")
+                ) {
                     Icon(AppIcons.SelectAll, contentDescription = "Select All", tint = ext.onPrimaryContainer)
                 }
             }
-            IconButton(onClick = onAddToQueue, modifier = Modifier.minimumInteractiveComponentSize()) {
+            IconButton(
+                onClick = onAddToQueue,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("selection_bar_queue_btn")
+            ) {
                 Icon(AppIcons.QueueMusic, contentDescription = "Add to Queue", tint = ext.onPrimaryContainer)
             }
             if (onAddToPlaylist != null) {
-                IconButton(onClick = onAddToPlaylist, modifier = Modifier.minimumInteractiveComponentSize()) {
+                IconButton(
+                    onClick = onAddToPlaylist,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_bar_playlist_btn")
+                ) {
                     Icon(AppIcons.PlaylistAdd, contentDescription = "Add to Playlist", tint = ext.onPrimaryContainer)
                 }
             }
             if (onRemove != null) {
-                IconButton(onClick = onRemove, modifier = Modifier.minimumInteractiveComponentSize()) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_bar_remove_btn")
+                ) {
                     Icon(AppIcons.PlaylistRemove, contentDescription = removeLabel, tint = ext.onPrimaryContainer)
                 }
             }
             Box {
-                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
+                IconButton(
+                    onClick = { overflowOpen = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("selection_bar_more_btn")
+                ) {
                     Icon(Icons.Default.MoreVert, contentDescription = "More batch actions", tint = ext.onPrimaryContainer)
                 }
                 DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
-                    DropdownMenuItem(onClick = { overflowOpen = false; onPlayNext() }) {
-                        Text("Play Next")
+                    if (onPlayNow != null) {
+                        BatchOverflowMenuItem(
+                            label = "Play Selected",
+                            icon = Icons.Default.PlayArrow,
+                            onClick = { overflowOpen = false; onPlayNow() }
+                        )
+                    }
+                    if (onShufflePlay != null) {
+                        BatchOverflowMenuItem(
+                            label = "Shuffle Selected",
+                            icon = AppIcons.Shuffle,
+                            onClick = { overflowOpen = false; onShufflePlay() }
+                        )
+                    }
+                    BatchOverflowMenuItem(
+                        label = "Play Next",
+                        icon = AppIcons.PlaylistPlay,
+                        onClick = { overflowOpen = false; onPlayNext() }
+                    )
+                    if (onToggleFavoriteSelected != null) {
+                        BatchOverflowMenuItem(
+                            label = "Toggle Favorite",
+                            icon = Icons.Default.Favorite,
+                            tint = MaterialTheme.colors.primary,
+                            onClick = { overflowOpen = false; onToggleFavoriteSelected() }
+                        )
+                    }
+                    if (onInvertSelection != null) {
+                        BatchOverflowMenuItem(
+                            label = "Invert Selection",
+                            icon = AppIcons.SwapVert,
+                            onClick = { overflowOpen = false; onInvertSelection() }
+                        )
+                    }
+                    val hasToolsGroup = onBatchTagEdit != null || onAutoTagFixSelected != null ||
+                        onFetchLyricsSelected != null || onMergeSelected != null
+                    if (hasToolsGroup) {
+                        Divider(color = ext.dividerColor)
                     }
                     if (onBatchTagEdit != null) {
-                        DropdownMenuItem(onClick = { overflowOpen = false; onBatchTagEdit() }) {
-                            Text("Batch Edit Tags")
-                        }
+                        BatchOverflowMenuItem(
+                            label = "Batch Edit Tags",
+                            icon = AppIcons.Label,
+                            onClick = { overflowOpen = false; onBatchTagEdit() }
+                        )
+                    }
+                    if (onAutoTagFixSelected != null) {
+                        BatchOverflowMenuItem(
+                            label = "Auto Tag Fixer",
+                            icon = AppIcons.AutoFixHigh,
+                            onClick = { overflowOpen = false; onAutoTagFixSelected() }
+                        )
+                    }
+                    if (onFetchLyricsSelected != null) {
+                        BatchOverflowMenuItem(
+                            label = "Fetch Lyrics",
+                            icon = AppIcons.Lyrics,
+                            onClick = { overflowOpen = false; onFetchLyricsSelected() }
+                        )
+                    }
+                    if (onMergeSelected != null) {
+                        BatchOverflowMenuItem(
+                            label = "Open in Audio Merger",
+                            icon = AppIcons.MergeType,
+                            onClick = { overflowOpen = false; onMergeSelected() }
+                        )
+                    }
+                    val hasShareOrDestructive = onShare != null || onShareTracklist != null ||
+                        onRemove != null || onDelete != null
+                    if (hasShareOrDestructive) {
+                        Divider(color = ext.dividerColor)
                     }
                     if (onShare != null) {
-                        DropdownMenuItem(onClick = { overflowOpen = false; onShare() }) {
-                            Text("Share Audio")
-                        }
+                        BatchOverflowMenuItem(
+                            label = "Share Audio",
+                            icon = Icons.Default.Share,
+                            onClick = { overflowOpen = false; onShare() }
+                        )
+                    }
+                    if (onShareTracklist != null) {
+                        BatchOverflowMenuItem(
+                            label = "Share Tracklist",
+                            icon = AppIcons.ContentCopy,
+                            onClick = { overflowOpen = false; onShareTracklist() }
+                        )
+                    }
+                    if (onRemove != null) {
+                        BatchOverflowMenuItem(
+                            label = removeLabel,
+                            icon = AppIcons.PlaylistRemove,
+                            onClick = { overflowOpen = false; onRemove() }
+                        )
                     }
                     if (onDelete != null) {
-                        DropdownMenuItem(onClick = { overflowOpen = false; onDelete() }) {
-                            Text("Delete", color = MaterialTheme.colors.error)
-                        }
+                        BatchOverflowMenuItem(
+                            label = "Delete from Device",
+                            icon = Icons.Default.Delete,
+                            tint = MaterialTheme.colors.error,
+                            textColor = MaterialTheme.colors.error,
+                            onClick = { overflowOpen = false; onDelete() }
+                        )
                     }
                 }
             }
@@ -2209,6 +2507,21 @@ fun PersistentMiniPlayer(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (track.isCadenceLoopTrack()) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = ext.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "LOOP",
+                                                    style = MaterialTheme.typography.overline,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = ext.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                         if (sleepTimerState != null && sleepTimerState.mode != SleepTimerMode.OFF) {
                                             Spacer(Modifier.width(6.dp))
                                             Surface(
@@ -2243,7 +2556,7 @@ fun PersistentMiniPlayer(
                             trackContent(Modifier.weight(1f))
                         } else {
                             AnimatedContent(
-                                targetState = track.id,
+                                targetState = track.contentUri,
                                 transitionSpec = {
                                     fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing))
                                         .togetherWith(
@@ -8088,6 +8401,8 @@ fun ChromeBookmarkShortcutChip(
             "merger" -> "Join tracks"
             "eq" -> "Audio DSP"
             "insights" -> "Listening stats"
+            "vocal_remover" -> "AI vocal split"
+            "white_noise" -> "Ambient soundscape"
             else -> "Audio tool"
         }
         HomeShortcutKind.ACTION -> when (item.targetKey) {
@@ -8194,6 +8509,8 @@ fun ChromeBookmarkShortcutChip(
                             "merger" -> AppIcons.MergeType
                             "eq" -> AppIcons.Equalizer
                             "insights" -> AppIcons.BarChart
+                            "vocal_remover" -> AppIcons.Mic
+                            "white_noise" -> AppIcons.GraphicEq
                             else -> AppIcons.Build
                         }
                         Icon(icon, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(18.dp))

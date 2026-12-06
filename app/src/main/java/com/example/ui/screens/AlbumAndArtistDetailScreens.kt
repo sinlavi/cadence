@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
@@ -42,6 +45,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -75,13 +79,13 @@ import com.example.core.util.StorageAccessHelper
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.data.tagger.TagWriteOutcome
+import com.example.ui.components.AdaptiveSelectionBatchActionBar
 import com.example.ui.components.ArtistArtworkSearchDialog
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceFilterChip
-import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
 import com.example.ui.components.EmptyStateView
@@ -239,44 +243,106 @@ fun AlbumDetailScreen(
         onMessage = { viewModel.showMessage(it) }
     )
 
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteBatch by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
+    val batchDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val pending = pendingDeleteBatch
+        pendingDeleteBatch = emptyList()
+        if (res.resultCode == Activity.RESULT_OK && pending.isNotEmpty()) {
+            viewModel.finalizeDeletedTracks(pending)
+        }
+    }
+
+    if (showDeleteConfirm) {
+        val chosen = sortedTracks.filter { it.id in selectedIds }
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete ${chosen.size} Track(s)?") },
+            text = { Text("Delete selected tracks permanently from device storage?") },
+            confirmButton = {
+                Button(onClick = {
+                    showDeleteConfirm = false
+                    selectedIds = emptySet()
+                    viewModel.deleteTracksWithPermission(chosen) { intentSender, remaining ->
+                        pendingDeleteBatch = remaining
+                        batchDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }
+                }) { SingleLineButtonLabel("DELETE") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .testTag("album_detail_screen")
     ) {
-        if (selectedIds.isNotEmpty()) {
-            CollectionBatchActionBar(
-                selectedCount = selectedIds.size,
-                onCancel = { selectedIds = emptySet() },
-                onSelectAll = { selectedIds = sortedTracks.map { it.id }.toSet() },
-                onPlayNext = {
-                    val chosen = sortedTracks.filter { it.id in selectedIds }
-                    viewModel.container.playerConnection.addPlayNext(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
-                    selectedIds = emptySet()
-                },
-                onAddToQueue = {
-                    val chosen = sortedTracks.filter { it.id in selectedIds }
-                    viewModel.container.playerConnection.addToEnd(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s).")
-                    selectedIds = emptySet()
-                },
-                onAddToPlaylist = {
-                    onAddToPlaylist(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onBatchTagEdit = {
-                    onBatchTagEdit(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onShare = {
-                    viewModel.shareTracks(sortedTracks.filter { it.id in selectedIds })
-                    selectedIds = emptySet()
-                }
-            )
-        } else {
-            CadenceAdaptiveTopBar(
+        AdaptiveSelectionBatchActionBar(
+            active = selectedIds.isNotEmpty(),
+            ownerKey = "album_detail_$albumName",
+            selectedCount = selectedIds.size,
+            onCancel = { selectedIds = emptySet() },
+            onSelectAll = { selectedIds = sortedTracks.map { it.id }.toSet() },
+            onPlayNow = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
+                selectedIds = emptySet()
+            },
+            onShufflePlay = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen.shuffled(), 0, shuffle = true)
+                selectedIds = emptySet()
+            },
+            onPlayNext = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                viewModel.container.playerConnection.addPlayNext(chosen)
+                viewModel.showMessage("Queued ${chosen.size} track(s) next.")
+                selectedIds = emptySet()
+            },
+            onAddToQueue = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                viewModel.container.playerConnection.addToEnd(chosen)
+                viewModel.showMessage("Queued ${chosen.size} track(s).")
+                selectedIds = emptySet()
+            },
+            onAddToPlaylist = {
+                onAddToPlaylist(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onToggleFavoriteSelected = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                viewModel.toggleFavoriteTracks(chosen)
+                selectedIds = emptySet()
+            },
+            onInvertSelection = {
+                selectedIds = sortedTracks.map { it.id }.toSet() - selectedIds
+            },
+            onBatchTagEdit = {
+                onBatchTagEdit(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onMergeSelected = {
+                onOpenTrimAndMerge(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onShare = {
+                viewModel.shareTracks(sortedTracks.filter { it.id in selectedIds })
+                selectedIds = emptySet()
+            },
+            onShareTracklist = {
+                val chosen = sortedTracks.filter { it.id in selectedIds }
+                viewModel.shareTracklistAsText("$albumName (Selected)", chosen)
+                selectedIds = emptySet()
+            },
+            onDelete = { showDeleteConfirm = true }
+        )
+        CadenceAdaptiveTopBar(
                 title = {
                     Text(
                         cleanUiTag(albumName),
@@ -387,7 +453,6 @@ fun AlbumDetailScreen(
                 }
             )
             Divider(color = ext.dividerColor)
-        }
 
         if (sortedTracks.isEmpty()) {
             EmptyStateView(
@@ -869,44 +934,102 @@ fun ArtistDetailScreen(
     val artistScope = rememberCoroutineScope()
     val artistListState = rememberLazyListState()
 
+    var showArtistDeleteConfirm by remember { mutableStateOf(false) }
+    var pendingArtistDeleteBatch by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
+    val artistDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { res ->
+        val pending = pendingArtistDeleteBatch
+        pendingArtistDeleteBatch = emptyList()
+        if (res.resultCode == Activity.RESULT_OK && pending.isNotEmpty()) {
+            viewModel.finalizeDeletedTracks(pending)
+        }
+    }
+
+    if (showArtistDeleteConfirm) {
+        val chosen = displayedTracks.filter { it.id in selectedIds }
+        AlertDialog(
+            onDismissRequest = { showArtistDeleteConfirm = false },
+            title = { Text("Delete ${chosen.size} Track(s)?") },
+            text = { Text("Delete selected tracks permanently from device storage?") },
+            confirmButton = {
+                Button(onClick = {
+                    showArtistDeleteConfirm = false
+                    selectedIds = emptySet()
+                    viewModel.deleteTracksWithPermission(chosen) { intentSender, remaining ->
+                        pendingArtistDeleteBatch = remaining
+                        artistDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }
+                }) { SingleLineButtonLabel("DELETE") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showArtistDeleteConfirm = false }) { SingleLineButtonLabel("CANCEL") }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .testTag("artist_detail_screen")
     ) {
-        if (selectedIds.isNotEmpty()) {
-            CollectionBatchActionBar(
-                selectedCount = selectedIds.size,
-                onCancel = { selectedIds = emptySet() },
-                onSelectAll = { selectedIds = displayedTracks.map { it.id }.toSet() },
-                onPlayNext = {
-                    val chosen = displayedTracks.filter { it.id in selectedIds }
-                    viewModel.container.playerConnection.addPlayNext(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s) next.")
-                    selectedIds = emptySet()
-                },
-                onAddToQueue = {
-                    val chosen = displayedTracks.filter { it.id in selectedIds }
-                    viewModel.container.playerConnection.addToEnd(chosen)
-                    viewModel.showMessage("Queued ${chosen.size} track(s).")
-                    selectedIds = emptySet()
-                },
-                onAddToPlaylist = {
-                    onAddToPlaylist(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onBatchTagEdit = {
-                    onBatchTagEdit(selectedIds.toList())
-                    selectedIds = emptySet()
-                },
-                onShare = {
-                    viewModel.shareTracks(displayedTracks.filter { it.id in selectedIds })
-                    selectedIds = emptySet()
-                }
-            )
-        } else {
-            CadenceAdaptiveTopBar(
+        AdaptiveSelectionBatchActionBar(
+            active = selectedIds.isNotEmpty(),
+            ownerKey = "artist_detail_$artistName",
+            selectedCount = selectedIds.size,
+            onCancel = { selectedIds = emptySet() },
+            onSelectAll = { selectedIds = displayedTracks.map { it.id }.toSet() },
+            onPlayNow = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen, 0)
+                selectedIds = emptySet()
+            },
+            onShufflePlay = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                if (chosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(chosen.shuffled(), 0, shuffle = true)
+                selectedIds = emptySet()
+            },
+            onPlayNext = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                viewModel.container.playerConnection.addPlayNext(chosen)
+                viewModel.showMessage("Queued ${chosen.size} track(s) next.")
+                selectedIds = emptySet()
+            },
+            onAddToQueue = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                viewModel.container.playerConnection.addToEnd(chosen)
+                viewModel.showMessage("Queued ${chosen.size} track(s).")
+                selectedIds = emptySet()
+            },
+            onAddToPlaylist = {
+                onAddToPlaylist(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onToggleFavoriteSelected = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                viewModel.toggleFavoriteTracks(chosen)
+                selectedIds = emptySet()
+            },
+            onInvertSelection = {
+                selectedIds = displayedTracks.map { it.id }.toSet() - selectedIds
+            },
+            onBatchTagEdit = {
+                onBatchTagEdit(selectedIds.toList())
+                selectedIds = emptySet()
+            },
+            onShare = {
+                viewModel.shareTracks(displayedTracks.filter { it.id in selectedIds })
+                selectedIds = emptySet()
+            },
+            onShareTracklist = {
+                val chosen = displayedTracks.filter { it.id in selectedIds }
+                viewModel.shareTracklistAsText("$artistName (Selected)", chosen)
+                selectedIds = emptySet()
+            },
+            onDelete = { showArtistDeleteConfirm = true }
+        )
+        CadenceAdaptiveTopBar(
                 title = {
                     Text(
                         cleanUiTag(artistName),
@@ -1006,7 +1129,6 @@ fun ArtistDetailScreen(
                 }
             )
             Divider(color = ext.dividerColor)
-        }
 
         if (tracks.isEmpty()) {
             EmptyStateView(

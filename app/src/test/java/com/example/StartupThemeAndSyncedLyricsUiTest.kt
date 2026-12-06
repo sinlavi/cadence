@@ -184,6 +184,14 @@ class StartupThemeAndSyncedLyricsUiTest {
             }
         }
 
+        // Trimmer-style transport button, drag handle, and focused tools strip render in timeline mode
+        composeRule.onNodeWithTag("sync_play_pause_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("sync_line_drag_handle_0").assertExists()
+        println("SYNC_ROW_0 bounds=" + composeRule.onNodeWithTag("sync_line_row_0").getUnclippedBoundsInRoot())
+        println("DRAG_HANDLE_0 bounds=" + composeRule.onNodeWithTag("sync_line_drag_handle_0").getUnclippedBoundsInRoot())
+        composeRule.onNodeWithTag("sync_line_drag_handle_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("sync_focused_tools_0").assertIsDisplayed()
+
         // Dedicated top-bar multi-select toggle button is removed; multi-select uses long press
         composeRule.onNodeWithTag("sync_multi_select_toggle_btn").assertDoesNotExist()
         composeRule.onNodeWithTag("sync_selection_done_fab").assertDoesNotExist()

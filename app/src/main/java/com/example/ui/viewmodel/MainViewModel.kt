@@ -1750,6 +1750,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleFavoriteTracks(tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) return
+        val makeFavorite = tracks.any { !it.isFavorite }
+        viewModelScope.launch(Dispatchers.IO) {
+            tracks.forEach { t ->
+                if (t.isFavorite != makeFavorite) {
+                    db.trackDao().setFavorite(t.id, makeFavorite)
+                }
+            }
+            container.playerConnection.refreshCurrentTrackFromDb()
+            val cur = playbackState.value.currentTrack
+            if (cur != null && tracks.any { it.id == cur.id }) {
+                CadenceWidgetUpdater.updateFavoriteState(getApplication(), cur.id, makeFavorite)
+            }
+            showMessage(
+                if (makeFavorite) "Added ${tracks.size} track(s) to Favorites."
+                else "Removed ${tracks.size} track(s) from Favorites."
+            )
+        }
+    }
+
     fun setTrackRating(trackId: Long, rating: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().setRating(trackId, rating.coerceIn(0, 5))
@@ -2597,6 +2618,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteTracksWithPermission(
+        tracks: List<TrackEntity>,
+        onNeedsPermission: (IntentSender, List<TrackEntity>) -> Unit
+    ) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            when (val out = container.libraryScanner.deleteTracksSmart(tracks)) {
+                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.Deleted -> {
+                    val msg = if (out.failedCount == 0) {
+                        "Deleted ${out.count} track(s)."
+                    } else {
+                        "Deleted ${out.count} track(s) (${out.failedCount} failed)."
+                    }
+                    showMessage(msg)
+                }
+                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.NeedsPermission -> {
+                    onNeedsPermission(out.intentSender, out.pendingTracks)
+                }
+                is com.example.data.scanner.LibraryScanner.TrackBatchDeleteOutcome.Failed -> {
+                    showMessage(out.reason)
+                }
+            }
+        }
+    }
+
     fun resetStatistics() {
         viewModelScope.launch(Dispatchers.IO) {
             db.trackDao().resetListeningStatistics()
@@ -2948,8 +2994,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (tracks.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             tracks.forEach { db.trackDao().deleteTrackById(it.id) }
-            showMessage("Deleted ${tracks.size} duplicate file(s).")
-            scanDuplicates()
+            showMessage("Deleted ${tracks.size} track(s).")
+            if (_deduplicatorState.value.hasScanned) {
+                scanDuplicates()
+            }
         }
     }
 
@@ -5392,6 +5440,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshGitHubInstallPermission() {
         container.githubUpdateManager.refreshInstallPermissionState()
+    }
+
+    fun saveWhiteNoiseMixToLibrary(
+        title: String,
+        durationSec: Int = 30,
+        playAfterSave: Boolean = true,
+        onComplete: (Result<TrackEntity>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val cleanTitle = title.trim().ifBlank { container.whiteNoiseEngine.buildMixTitle() }
+            val safeDuration = durationSec.coerceIn(5, 300)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(getApplication<Application>().filesDir, "soundscapes").apply { mkdirs() }
+                    val slug = cleanTitle
+                        .lowercase()
+                        .replace(Regex("[^a-z0-9]+"), "_")
+                        .trim('_')
+                        .ifBlank { "soundscape" }
+                        .take(32)
+                    val outFile = File(dir, "${slug}_${System.currentTimeMillis()}.wav")
+                    container.whiteNoiseEngine.renderMixToWavFile(outFile, durationSec = safeDuration).getOrThrow()
+
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val contentUri = Uri.fromFile(outFile).toString()
+                    val entity = TrackEntity(
+                        contentUri = contentUri,
+                        filePath = outFile.absolutePath,
+                        fileName = outFile.name,
+                        folderPath = dir.absolutePath,
+                        folderName = "Cadence Soundscapes",
+                        title = cleanTitle,
+                        artist = "Cadence Studio",
+                        album = "Ambient Loops",
+                        albumArtist = "Cadence Studio",
+                        genre = "White Noise",
+                        durationMs = safeDuration * 1000L,
+                        fileSizeBytes = outFile.length(),
+                        dateAddedSec = nowSec,
+                        dateModifiedSec = nowSec,
+                        format = "WAV",
+                        codec = "PCM 16-bit",
+                        bitrateKbps = 1411,
+                        sampleRateHz = com.example.player.WhiteNoiseEngine.SAMPLE_RATE,
+                        bitDepth = 16,
+                        channels = 2,
+                        customTags = com.example.data.db.CADENCE_LOOP_TAG,
+                        normalizedSearch = TextNormalizer.normalizeForSearch(
+                            "$cleanTitle Cadence Studio Ambient Loops White Noise LOOP"
+                        ),
+                        isAvailable = true,
+                        lastScannedAt = System.currentTimeMillis()
+                    )
+                    val rowId = db.trackDao().upsertTrack(entity)
+                    db.trackDao().getTrackByUri(contentUri) ?: entity.copy(id = rowId)
+                }
+            }
+            result.onSuccess { savedTrack ->
+                if (playAfterSave) {
+                    container.whiteNoiseEngine.stop()
+                    container.playerConnection.playSoundscapeLoopTrack(savedTrack, enableRepeatOne = true)
+                }
+                showMessage("Saved \"$cleanTitle\" (${safeDuration}s loop) to Library.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to save soundscape loop.")
+            }
+            onComplete(result)
+        }
     }
 }
 

@@ -123,9 +123,13 @@ fun ToolsHubScreen(
     onOpenTagFixer: () -> Unit,
     onOpenLyricFetcher: () -> Unit,
     onOpenVocalRemover: () -> Unit = {},
+    onOpenWhiteNoise: () -> Unit = {},
     onOpenTrimmer: () -> Unit,
     onOpenMerger: () -> Unit,
     onOpenSmartSearch: () -> Unit = {},
+    onOpenSettings: (() -> Unit)? = null,
+    externalQuery: String = "",
+    extraBottomPad: Dp = CadenceSpacing.xxl,
     @Suppress("UNUSED_PARAMETER") onOpenGestureSettings: (() -> Unit)? = null
 ) {
     val ext = LocalCadenceTheme.current
@@ -136,9 +140,139 @@ fun ToolsHubScreen(
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val stats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val mergeState by viewModel.mergeState.collectAsStateWithLifecycle()
+    val normQuery = remember(externalQuery) { TextNormalizer.normalizeForSearch(externalQuery.trim()) }
 
     if (showBackButton) {
         BackHandler(onBack = onBack)
+    }
+
+    data class ToolRowEntry(
+        val key: String,
+        val title: String,
+        val subtitle: String,
+        val icon: androidx.compose.ui.graphics.vector.ImageVector,
+        val enabled: Boolean = true,
+        val testTag: String,
+        val onClick: () -> Unit
+    )
+
+    val allToolEntries = remember(
+        vocalRemoverSupported,
+        onOpenVocalRemover,
+        onOpenWhiteNoise,
+        onOpenSmartSearch,
+        onOpenTrimmer,
+        onOpenMerger,
+        onOpenDeduplicator,
+        onOpenTagFixer,
+        onOpenLyricFetcher,
+        onOpenSettings
+    ) {
+        buildList {
+            add(
+                ToolRowEntry(
+                    key = "vocal_remover",
+                    title = "Vocal Remover",
+                    subtitle = if (vocalRemoverSupported) {
+                        "Offline Neural AI vocal removal, downloadable MDX-Net models & key transpose"
+                    } else {
+                        "Disabled on low-end devices (requires Android 10+ & > 3.5 GB RAM)"
+                    },
+                    icon = AppIcons.Mic,
+                    enabled = vocalRemoverSupported,
+                    testTag = "tools_hub_vocal_remover",
+                    onClick = onOpenVocalRemover
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "white_noise",
+                    title = "White Noise & Soundscapes",
+                    subtitle = "Studio stereo synthesizer with Rain, Ocean, Pink/Brown noise, 40Hz Focus & Sleep Timer",
+                    icon = AppIcons.GraphicEq,
+                    testTag = "tools_hub_white_noise",
+                    onClick = onOpenWhiteNoise
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "smart_search",
+                    title = "Smart Rule Search",
+                    subtitle = "Filter your library dynamically with multi-condition metadata & audio rules",
+                    icon = Icons.Default.Search,
+                    testTag = "tools_hub_smart_search",
+                    onClick = onOpenSmartSearch
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "trimmer",
+                    title = "Audio Trimmer",
+                    subtitle = "Cut ringtones & lossless clips with interactive waveform & millisecond nudge controls",
+                    icon = AppIcons.ContentCut,
+                    testTag = "tools_hub_trimmer",
+                    onClick = onOpenTrimmer
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "merger",
+                    title = "Audio Merger",
+                    subtitle = "Join multiple songs, playlists, or full albums into a single continuous track",
+                    icon = AppIcons.MergeType,
+                    testTag = "tools_hub_merger",
+                    onClick = onOpenMerger
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "dedup",
+                    title = "Track Deduplicator",
+                    subtitle = "Detect exact or re-encoded duplicate audio files and keep the highest quality copy",
+                    icon = AppIcons.ContentCopy,
+                    testTag = "tools_hub_dedup",
+                    onClick = onOpenDeduplicator
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "tag_fixer",
+                    title = "Auto Tag Fixer & Fetcher",
+                    subtitle = "Clean noisy filenames offline or match missing tags & covers from online databases",
+                    icon = AppIcons.AutoFixHigh,
+                    testTag = "tools_hub_tag_fixer",
+                    onClick = onOpenTagFixer
+                )
+            )
+            add(
+                ToolRowEntry(
+                    key = "lyric_fetcher",
+                    title = "Batch Lyric Fetcher",
+                    subtitle = "Download and save time-synced LRC or plain lyrics across your whole library",
+                    icon = AppIcons.Lyrics,
+                    testTag = "tools_hub_lyric_fetcher",
+                    onClick = onOpenLyricFetcher
+                )
+            )
+            if (onOpenSettings != null) {
+                add(
+                    ToolRowEntry(
+                        key = "settings",
+                        title = "Settings & Preferences",
+                        subtitle = "Appearance, audio engine, gestures, library scanning, lyrics providers & backup",
+                        icon = Icons.Default.Settings,
+                        testTag = "tools_hub_settings",
+                        onClick = onOpenSettings
+                    )
+                )
+            }
+        }
+    }
+    val visibleTools = remember(allToolEntries, normQuery) {
+        if (normQuery.isBlank()) allToolEntries
+        else allToolEntries.filter {
+            TextNormalizer.normalizeForSearch("${it.title} ${it.subtitle}").contains(normQuery)
+        }
     }
 
     Column(
@@ -169,37 +303,39 @@ fun ToolsHubScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
+            contentPadding = PaddingValues(bottom = extraBottomPad)
         ) {
-            item(key = "tools_hub_intro") {
-                Surface(
-                    color = ext.elevatedSurface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+            if (normQuery.isBlank()) {
+                item(key = "tools_hub_intro") {
+                    Surface(
+                        color = ext.elevatedSurface,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "LIBRARY & AUDIO UTILITIES",
-                            style = MaterialTheme.typography.overline,
-                            color = MaterialTheme.colors.primary
-                        )
-                        Text(
-                            text = "Real-time AI vocal remover, smart search rules, metadata cleanup, duplicate scanner, lyric fetcher, audio trimmer, and track merger.",
-                            style = MaterialTheme.typography.body2,
-                            color = ext.subtleText
-                        )
-                        stats?.let { st ->
+                        Column(
+                            modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = "${st.totalTracks} tracks • ${st.tracksWithLyrics} with lyrics • ${st.tracksWithArtwork} with cover art",
-                                style = MaterialTheme.typography.caption.tabular(),
+                                text = "LIBRARY & AUDIO UTILITIES",
+                                style = MaterialTheme.typography.overline,
                                 color = MaterialTheme.colors.primary
                             )
+                            Text(
+                                text = "Real-time AI vocal remover, ambient white noise mixer, smart search rules, metadata cleanup, duplicate scanner, lyric fetcher, audio trimmer, and track merger.",
+                                style = MaterialTheme.typography.body2,
+                                color = ext.subtleText
+                            )
+                            stats?.let { st ->
+                                Text(
+                                    text = "${st.totalTracks} tracks • ${st.tracksWithLyrics} with lyrics • ${st.tracksWithArtwork} with cover art",
+                                    style = MaterialTheme.typography.caption.tabular(),
+                                    color = MaterialTheme.colors.primary
+                                )
+                            }
                         }
                     }
+                    Divider(color = ext.dividerColor)
                 }
-                Divider(color = ext.dividerColor)
             }
 
             if (mergeState.isMerging) {
@@ -236,72 +372,35 @@ fun ToolsHubScreen(
                 }
             }
 
-            item(key = "tools_list") {
-                Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
-                    Column {
-                        SettingsActionRow(
-                            title = "Vocal Remover",
-                            subtitle = if (vocalRemoverSupported) {
-                                "Offline Neural AI vocal removal, downloadable MDX-Net models & key transpose"
-                            } else {
-                                "Disabled on low-end devices (requires Android 10+ & > 3.5 GB RAM)"
-                            },
-                            icon = AppIcons.Mic,
-                            onClick = onOpenVocalRemover,
-                            enabled = vocalRemoverSupported,
-                            modifier = Modifier.cadencePressScale(enabled = vocalRemoverSupported).testTag("tools_hub_vocal_remover")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Smart Rule Search",
-                            subtitle = "Filter your library dynamically with multi-condition metadata & audio rules",
-                            icon = Icons.Default.Search,
-                            onClick = onOpenSmartSearch,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_smart_search")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Audio Trimmer",
-                            subtitle = "Cut ringtones & lossless clips with interactive waveform & millisecond nudge controls",
-                            icon = AppIcons.ContentCut,
-                            onClick = onOpenTrimmer,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_trimmer")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Audio Merger",
-                            subtitle = "Join multiple songs, playlists, or full albums into a single continuous track",
-                            icon = AppIcons.MergeType,
-                            onClick = onOpenMerger,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_merger")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Track Deduplicator",
-                            subtitle = "Detect exact or re-encoded duplicate audio files and keep the highest quality copy",
-                            icon = AppIcons.ContentCopy,
-                            onClick = onOpenDeduplicator,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_dedup")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Auto Tag Fixer & Fetcher",
-                            subtitle = "Clean noisy filenames offline or match missing tags & covers from online databases",
-                            icon = AppIcons.AutoFixHigh,
-                            onClick = onOpenTagFixer,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_tag_fixer")
-                        )
-                        Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                        SettingsActionRow(
-                            title = "Batch Lyric Fetcher",
-                            subtitle = "Download and save time-synced LRC or plain lyrics across your whole library",
-                            icon = AppIcons.Lyrics,
-                            onClick = onOpenLyricFetcher,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_lyric_fetcher")
-                        )
-                    }
+            if (visibleTools.isEmpty()) {
+                item(key = "tools_empty") {
+                    EmptyStateView(
+                        title = "No matching tools",
+                        subtitle = "No utilities match \"$externalQuery\".",
+                        icon = Icons.Default.Search
+                    )
                 }
-                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            } else {
+                item(key = "tools_list") {
+                    Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            visibleTools.forEachIndexed { idx, entry ->
+                                SettingsActionRow(
+                                    title = entry.title,
+                                    subtitle = entry.subtitle,
+                                    icon = entry.icon,
+                                    onClick = entry.onClick,
+                                    enabled = entry.enabled,
+                                    modifier = Modifier.cadencePressScale(enabled = entry.enabled).testTag(entry.testTag)
+                                )
+                                if (idx < visibleTools.lastIndex) {
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                }
+                            }
+                        }
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
             }
         }
     }
@@ -342,10 +441,11 @@ fun DeduplicatorScreen(
 fun TagFixerScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onOpenSettings: (String) -> Unit = {}
+    onOpenSettings: (String) -> Unit = {},
+    initialTrackIds: List<Long> = emptyList()
 ) {
     var showTrackPicker by rememberSaveable { mutableStateOf(false) }
-    var selectedBatchTrackIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var selectedBatchTrackIds by rememberSaveable(initialTrackIds) { mutableStateOf(initialTrackIds) }
 
     BackHandler(enabled = !showTrackPicker, onBack = onBack)
 
@@ -407,10 +507,11 @@ fun TagFixerScreen(
 fun LyricFetcherScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit,
-    onOpenSettings: (String) -> Unit = {}
+    onOpenSettings: (String) -> Unit = {},
+    initialTrackIds: List<Long> = emptyList()
 ) {
     var showTrackPicker by rememberSaveable { mutableStateOf(false) }
-    var selectedBatchTrackIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+    var selectedBatchTrackIds by rememberSaveable(initialTrackIds) { mutableStateOf(initialTrackIds) }
 
     BackHandler(enabled = !showTrackPicker, onBack = onBack)
 

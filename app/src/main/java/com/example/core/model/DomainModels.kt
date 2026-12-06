@@ -415,6 +415,8 @@ enum class LibraryTabKey(val label: String) {
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     PLAYLISTS("Playlists"),
+    BOOKMARKS("Bookmarks"),
+    TOOLS("Tools"),
     FOLDERS("Files"),
     ALBUM_ARTISTS("Album Artists"),
     GENRES("Genres"),
@@ -824,6 +826,12 @@ object HomeShortcutSorter {
             kind = HomeShortcutKind.TOOL,
             title = "Vocal Remover",
             targetKey = "vocal_remover"
+        ),
+        HomeShortcutItem(
+            id = shortcutId(HomeShortcutKind.TOOL, "white_noise"),
+            kind = HomeShortcutKind.TOOL,
+            title = "White Noise",
+            targetKey = "white_noise"
         ),
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.TOOL, "tools_hub"),

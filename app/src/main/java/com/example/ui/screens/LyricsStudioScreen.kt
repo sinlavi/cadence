@@ -643,12 +643,6 @@ fun LyricsScreen(
         }
     }
 
-    LaunchedEffect(selectedLineIdx, editorMode) {
-        if (editorMode == 2 && selectedLineIdx >= 0 && selectedLineIdx < lines.size) {
-            syncListState.scrollToItem((selectedLineIdx - 2).coerceAtLeast(0))
-        }
-    }
-
     val bgColor = MaterialTheme.colors.background
     val onBgColor = MaterialTheme.colors.onBackground
     val primaryColor = MaterialTheme.colors.primary
@@ -1339,7 +1333,20 @@ fun LyricsScreen(
                             editorMode = 2
                         },
                         onSaveLyrics = { saveCurrentLyrics(returnToViewer = !startInEditor) },
-                        onShowMessage = { msg -> viewModel.showMessage(msg) }
+                        onShowMessage = { msg -> viewModel.showMessage(msg) },
+                        progressFlow = viewModel.playbackProgress,
+                        isCurrentPlayingTrack = isCurrentPlayingTrack,
+                        isPlaying = playback.isPlaying,
+                        isBufferingForActiveTrack = isBufferingForActiveTrack,
+                        onTogglePlayPause = {
+                            val t = track
+                            if (!isCurrentPlayingTrack && t != null) {
+                                viewModel.container.playerConnection.playTracks(listOf(t), 0)
+                            } else {
+                                viewModel.container.playerConnection.togglePlayPause()
+                            }
+                        },
+                        onSeekBy = { delta -> viewModel.container.playerConnection.seekBy(delta) }
                     )
                 }
 
