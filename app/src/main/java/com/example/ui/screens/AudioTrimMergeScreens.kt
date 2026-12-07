@@ -198,6 +198,7 @@ fun AudioTrimmerScreen(
     }
 
     if (showTrackPicker) {
+        val pickerScanState by viewModel.scanState.collectAsStateWithLifecycle()
         CadenceLibraryPickerScreen(
             title = "Choose Track to Trim",
             subtitle = "Browse Songs, Albums, Artists & Playlists",
@@ -207,6 +208,8 @@ fun AudioTrimmerScreen(
             onLoadPlaylistTracks = { plId ->
                 viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
+            isScanning = pickerScanState.isScanning,
+            onPullToScan = { viewModel.pullToScanLibrary() },
             multiSelect = false,
             initialSelectedTrackIds = listOfNotNull(selectedTrack?.id),
             onSelectSingle = { tr ->
@@ -952,6 +955,7 @@ fun AudioMergerScreen(
     }
 
     if (showTrackPicker) {
+        val pickerScanState by viewModel.scanState.collectAsStateWithLifecycle()
         CadenceLibraryPickerScreen(
             title = "Add Tracks to Merge",
             subtitle = if (mergeQueue.isEmpty()) {
@@ -965,6 +969,8 @@ fun AudioMergerScreen(
             onLoadPlaylistTracks = { plId ->
                 viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
+            isScanning = pickerScanState.isScanning,
+            onPullToScan = { viewModel.pullToScanLibrary() },
             multiSelect = true,
             initialSelectedTrackIds = emptyList(),
             onConfirmMulti = { pickedIds ->

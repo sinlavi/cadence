@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
@@ -535,6 +537,13 @@ fun SmartSearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = if (showSmartSearchSelectAllFab) 80.dp else CadenceSpacing.xxl)
             ) {
+                item(key = "smart_search_quick_filters", contentType = "quick_filters") {
+                    SmartSearchQuickFilterStrip(
+                        definition = def,
+                        onDefinitionChange = { viewModel.updateSmartSearchDefinition(it) }
+                    )
+                }
+
                 item(key = "smart_search_rules", contentType = "rules") {
                     RuleGroupEditorCard(
                         group = def.rootGroup,
@@ -619,6 +628,21 @@ fun SmartSearchScreen(
                                         },
                                         label = if (primarySort.direction == SortDirection.DESC) "Desc" else "Asc"
                                     )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
+                                ) {
+                                    listOf(50, 100, 250, 500, 1000).forEach { limitVal ->
+                                        CadenceFilterChip(
+                                            selected = def.maxResults == limitVal,
+                                            onClick = { viewModel.updateSmartSearchDefinition(def.copy(maxResults = limitVal)) },
+                                            label = "Max $limitVal"
+                                        )
+                                    }
                                 }
                             }
                         }

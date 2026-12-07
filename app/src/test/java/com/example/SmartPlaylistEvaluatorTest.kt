@@ -71,4 +71,167 @@ class SmartPlaylistEvaluatorTest {
         val reparsed = SmartPlaylistEvaluator.parseDefinition(reEncoded)
         assertEquals(parsed, reparsed)
     }
+
+    @Test
+    fun buildSmartPlaylistQuery_compilesNewFieldsAndListOperators() {
+        val definition = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "new_fields",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition("f1", SmartField.CONDUCTOR, SmartOperator.CONTAINS, "Bernstein"),
+                    SmartCondition("f2", SmartField.GROUPING, SmartOperator.EQUALS, "Symphonies"),
+                    SmartCondition("f3", SmartField.SUBTITLE, SmartOperator.CONTAINS, "Live"),
+                    SmartCondition("f4", SmartField.LANGUAGE, SmartOperator.IS_ANY_OF, "en, fa ; de"),
+                    SmartCondition("f5", SmartField.MUSICAL_KEY, SmartOperator.IS_NONE_OF, "C#m, F#"),
+                    SmartCondition("f6", SmartField.ISRC, SmartOperator.STARTS_WITH, "US"),
+                    SmartCondition("f7", SmartField.COPYRIGHT, SmartOperator.CONTAINS, "2024"),
+                    SmartCondition("f8", SmartField.ENCODER, SmartOperator.CONTAINS, "LAME"),
+                    SmartCondition("f9", SmartField.CUSTOM_TAGS, SmartOperator.CONTAINS, "chill"),
+                    SmartCondition("f10", SmartField.FILE_NAME, SmartOperator.ENDS_WITH, ".flac"),
+                    SmartCondition("f11", SmartField.FOLDER_NAME, SmartOperator.EQUALS, "Lossless"),
+                    SmartCondition("f12", SmartField.CODEC, SmartOperator.EQUALS, "FLAC"),
+                    SmartCondition("f13", SmartField.HAS_REPLAY_GAIN, SmartOperator.IS_TRUE),
+                    SmartCondition("f14", SmartField.HAS_CUSTOM_SPEED, SmartOperator.IS_TRUE),
+                    SmartCondition("f15", SmartField.IS_LOSSLESS, SmartOperator.IS_TRUE),
+                    SmartCondition("f16", SmartField.IN_PROGRESS, SmartOperator.IS_TRUE),
+                    SmartCondition("f17", SmartField.TOTAL_LISTEN_MIN, SmartOperator.GREATER_EQUAL, "12.5"),
+                    SmartCondition("f18", SmartField.CHANNELS, SmartOperator.EQUALS, "2"),
+                    SmartCondition("f19", SmartField.DATE_MODIFIED_DAYS_AGO, SmartOperator.LESS_EQUAL, "14")
+                )
+            ),
+            maxResults = 250
+        )
+
+        val query = SmartPlaylistEvaluator.buildSmartPlaylistQuery(definition, nowMs = 1_750_000_000_000L)
+        val sql = query.sql
+
+        assertTrue(sql.contains("conductor LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("grouping = ? COLLATE NOCASE"))
+        assertTrue(sql.contains("subtitle LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("LOWER(TRIM(language)) IN (?,?,?)"))
+        assertTrue(sql.contains("LOWER(TRIM(musicalKey)) NOT IN (?,?)"))
+        assertTrue(sql.contains("isrc LIKE ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("copyright LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("encoder LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("customTags LIKE '%' || ? || '%' COLLATE NOCASE"))
+        assertTrue(sql.contains("fileName LIKE '%' || ? COLLATE NOCASE"))
+        assertTrue(sql.contains("folderName = ? COLLATE NOCASE"))
+        assertTrue(sql.contains("codec = ? COLLATE NOCASE"))
+        assertTrue(sql.contains("replayGainTrackDb IS NOT NULL OR replayGainAlbumDb IS NOT NULL"))
+        assertTrue(sql.contains("perTrackSpeed IS NOT NULL AND ABS(perTrackSpeed - 1.0) > 0.01"))
+        assertTrue(sql.contains("UPPER(TRIM(format)) IN ('FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WV', 'DSD', 'DSF', 'DFF')"))
+        assertTrue(sql.contains("lastResumePosMs > 0"))
+        assertTrue(sql.contains("(totalListenMs / 60000.0) >= ?"))
+        assertTrue(sql.contains("channels = ?"))
+        assertTrue(sql.contains("dateModifiedSec) / 86400.0) <= ?"))
+        assertTrue(sql.contains("LIMIT 250"))
+    }
+
+    @Test
+    fun evaluateInMemory_supportsIsAnyOfIsNoneOfEmptyTokensAndNewFields() {
+        val nowMs = 1_750_000_000_000L
+        val nowSec = nowMs / 1000L
+        val losslessHit = com.example.data.db.TrackEntity(
+            id = 1L,
+            contentUri = "content://media/1",
+            fileName = "01_nocturne.flac",
+            folderName = "Studio Masters",
+            title = "Nocturne",
+            artist = "Chopin",
+            conductor = "Leonard Bernstein",
+            grouping = "Classical",
+            subtitle = "Remastered",
+            language = "Instrumental",
+            musicalKey = "Cm",
+            isrc = "USABC2400001",
+            copyright = "2024 Label",
+            encoder = "libFLAC 1.4",
+            customTags = "night, focus",
+            format = "FLAC",
+            codec = "FLAC",
+            replayGainTrackDb = -4.2f,
+            perTrackSpeed = 1.15f,
+            lastResumePosMs = 45_000L,
+            totalListenMs = 900_000L,
+            channels = 2,
+            bitDepth = 24,
+            sampleRateHz = 96_000,
+            dateModifiedSec = nowSec - (3 * 86_400L)
+        )
+        val mp3Miss = com.example.data.db.TrackEntity(
+            id = 2L,
+            contentUri = "content://media/2",
+            fileName = "podcast.mp3",
+            folderName = "Talks",
+            title = "Episode 1",
+            artist = "Host",
+            language = "fr",
+            musicalKey = "F#",
+            format = "MP3",
+            codec = "MP3",
+            replayGainTrackDb = null,
+            perTrackSpeed = 1.0f,
+            lastResumePosMs = 0L,
+            totalListenMs = 60_000L,
+            channels = 1,
+            bitDepth = 16,
+            sampleRateHz = 44_100,
+            dateModifiedSec = nowSec - (40 * 86_400L)
+        )
+
+        val tracks = listOf(losslessHit, mp3Miss)
+
+        // IS_ANY_OF with mixed separators & spacing
+        val anyDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "any_group",
+                conditions = listOf(
+                    SmartCondition("a1", SmartField.LANGUAGE, SmartOperator.IS_ANY_OF, " en ; instrumental , EN "),
+                    SmartCondition("a2", SmartField.MUSICAL_KEY, SmartOperator.IS_NONE_OF, "F#, G#")
+                )
+            )
+        )
+        val anyMatches = SmartPlaylistEvaluator.evaluateInMemory(tracks, anyDef, nowMs)
+        assertEquals(listOf(1L), anyMatches.map { it.id })
+
+        // Empty token list for IS_ANY_OF / IS_NONE_OF is treated as unconstrained (true)
+        val emptyTokensDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "empty_tokens_group",
+                conditions = listOf(
+                    SmartCondition("e1", SmartField.LANGUAGE, SmartOperator.IS_ANY_OF, " , ; "),
+                    SmartCondition("e2", SmartField.MUSICAL_KEY, SmartOperator.IS_NONE_OF, "")
+                )
+            )
+        )
+        assertEquals(listOf(1L, 2L), SmartPlaylistEvaluator.evaluateInMemory(tracks, emptyTokensDef, nowMs).map { it.id })
+
+        // Verify all boolean, presence, numeric, and tag fields on losslessHit vs mp3Miss
+        val allNewDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "all_new_group",
+                conditions = listOf(
+                    SmartCondition("n1", SmartField.CONDUCTOR, SmartOperator.CONTAINS, "bernstein"),
+                    SmartCondition("n2", SmartField.GROUPING, SmartOperator.EQUALS, "classical"),
+                    SmartCondition("n3", SmartField.SUBTITLE, SmartOperator.EQUALS, "remastered"),
+                    SmartCondition("n4", SmartField.ISRC, SmartOperator.STARTS_WITH, "USABC"),
+                    SmartCondition("n5", SmartField.COPYRIGHT, SmartOperator.CONTAINS, "2024"),
+                    SmartCondition("n6", SmartField.ENCODER, SmartOperator.CONTAINS, "libFLAC"),
+                    SmartCondition("n7", SmartField.CUSTOM_TAGS, SmartOperator.CONTAINS, "focus"),
+                    SmartCondition("n8", SmartField.FILE_NAME, SmartOperator.ENDS_WITH, ".flac"),
+                    SmartCondition("n9", SmartField.FOLDER_NAME, SmartOperator.EQUALS, "Studio Masters"),
+                    SmartCondition("n10", SmartField.CODEC, SmartOperator.EQUALS, "FLAC"),
+                    SmartCondition("n11", SmartField.HAS_REPLAY_GAIN, SmartOperator.IS_TRUE),
+                    SmartCondition("n12", SmartField.HAS_CUSTOM_SPEED, SmartOperator.IS_TRUE),
+                    SmartCondition("n13", SmartField.IS_LOSSLESS, SmartOperator.IS_TRUE),
+                    SmartCondition("n14", SmartField.IN_PROGRESS, SmartOperator.IS_TRUE),
+                    SmartCondition("n15", SmartField.TOTAL_LISTEN_MIN, SmartOperator.GREATER_EQUAL, "10.0"),
+                    SmartCondition("n16", SmartField.CHANNELS, SmartOperator.EQUALS, "2"),
+                    SmartCondition("n17", SmartField.DATE_MODIFIED_DAYS_AGO, SmartOperator.LESS_EQUAL, "5")
+                )
+            )
+        )
+        assertEquals(listOf(1L), SmartPlaylistEvaluator.evaluateInMemory(tracks, allNewDef, nowMs).map { it.id })
+    }
 }

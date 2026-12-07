@@ -21,9 +21,16 @@ import android.text.TextPaint
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -116,6 +123,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -639,7 +647,12 @@ fun LyricsScreen(
 
     LaunchedEffect(activeLineIdx, autoScroll, syncState.manualScrollPaused, editorMode) {
         if (editorMode == 0 && autoScroll && !syncState.manualScrollPaused && activeLineIdx >= 0) {
-            listState.scrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+            val targetIdx = (activeLineIdx - 2).coerceAtLeast(0)
+            if (ext.isLiteSpeed || ext.config.reducedMotion) {
+                listState.scrollToItem(targetIdx)
+            } else {
+                listState.animateScrollToItem(targetIdx)
+            }
         }
     }
 
@@ -1254,16 +1267,43 @@ fun LyricsScreen(
                                 val isPassed = activeLineIdx >= 0 && idx < activeLineIdx
                                 val isSharePicked = idx in selectedShareIndices
                                 val isSearchMatch = trimmedLyricQ.isNotBlank() && line.text.contains(trimmedLyricQ, ignoreCase = true)
+                                val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
+                                val targetCardColor = when {
+                                    isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.24f)
+                                    isSearchMatch -> highlightColor.copy(alpha = 0.24f)
+                                    isActive -> highlightColor.copy(alpha = 0.14f)
+                                    else -> Color.Transparent
+                                }
+                                val animatedCardColor by animateColorAsState(
+                                    targetValue = targetCardColor,
+                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = FastOutSlowInEasing),
+                                    label = "studio_lyric_card_bg"
+                                )
+                                val targetTextColor = when {
+                                    isSharePicked -> primaryTextColor
+                                    isActive -> highlightColor
+                                    isPassed -> primaryTextColor.copy(alpha = 0.45f)
+                                    else -> primaryTextColor.copy(alpha = 0.82f)
+                                }
+                                val animatedTextColor by animateColorAsState(
+                                    targetValue = targetTextColor,
+                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = FastOutSlowInEasing),
+                                    label = "studio_lyric_text_color"
+                                )
+                                val lineScale by animateFloatAsState(
+                                    targetValue = if (isActive && !shareSelectionMode) 1.025f else 1f,
+                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                                    label = "studio_lyric_scale"
+                                )
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
-                                    color = when {
-                                        isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.24f)
-                                        isSearchMatch -> highlightColor.copy(alpha = 0.24f)
-                                        isActive -> highlightColor.copy(alpha = 0.14f)
-                                        else -> Color.Transparent
-                                    },
+                                    color = animatedCardColor,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = lineScale
+                                            scaleY = lineScale
+                                        }
                                         .combinedClickable(
                                             onClick = {
                                                 if (shareSelectionMode) {
@@ -1281,14 +1321,22 @@ fun LyricsScreen(
                                             .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        if (line.timeMs != null && isActive && !shareSelectionMode) {
-                                            Text(
-                                                text = LrcParser.formatTimestamp(line.timeMs),
-                                                fontFamily = JetBrainsMonoFamily,
-                                                style = MaterialTheme.typography.overline.tabular(),
-                                                color = highlightColor
-                                            )
-                                            Spacer(Modifier.height(2.dp))
+                                        AnimatedVisibility(
+                                            visible = line.timeMs != null && isActive && !shareSelectionMode,
+                                            enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(180)),
+                                            exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(tween(140))
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                line.timeMs?.let { ts ->
+                                                    Text(
+                                                        text = LrcParser.formatTimestamp(ts),
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        style = MaterialTheme.typography.overline.tabular(),
+                                                        color = highlightColor
+                                                    )
+                                                    Spacer(Modifier.height(2.dp))
+                                                }
+                                            }
                                         }
 
                                         if (isActive && settings.karaokeEnabled && syncState.isSynced && isCurrentPlayingTrack && !shareSelectionMode && line.text.isNotBlank()) {
@@ -1331,24 +1379,25 @@ fun LyricsScreen(
                                                 fontSize = if (isActive) (fontSizeSp + 2f).sp else fontSizeSp.sp,
                                                 lineHeight = (fontSizeSp * settings.lyricsLineSpacingMultiplier).sp,
                                                 fontWeight = if (isActive || isSharePicked) FontWeight.Bold else FontWeight.Normal,
-                                                color = when {
-                                                    isSharePicked -> primaryTextColor
-                                                    isActive -> highlightColor
-                                                    isPassed -> primaryTextColor.copy(alpha = 0.45f)
-                                                    else -> primaryTextColor.copy(alpha = 0.82f)
-                                                },
+                                                color = animatedTextColor,
                                                 textAlign = TextAlign.Center
                                             )
                                         }
 
-                                        if (isActive && syncState.isSynced && !shareSelectionMode) {
-                                            Spacer(Modifier.height(6.dp))
-                                            LinearProgressIndicator(
-                                                progress = syncState.lineProgress,
-                                                color = highlightColor,
-                                                backgroundColor = highlightColor.copy(alpha = 0.18f),
-                                                modifier = Modifier.fillMaxWidth(0.55f).height(2.dp)
-                                            )
+                                        AnimatedVisibility(
+                                            visible = isActive && syncState.isSynced && !shareSelectionMode,
+                                            enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else fadeIn(tween(180)) + expandVertically(tween(180)),
+                                            exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else fadeOut(tween(140)) + shrinkVertically(tween(140))
+                                        ) {
+                                            Column {
+                                                Spacer(Modifier.height(6.dp))
+                                                LinearProgressIndicator(
+                                                    progress = syncState.lineProgress,
+                                                    color = highlightColor,
+                                                    backgroundColor = highlightColor.copy(alpha = 0.18f),
+                                                    modifier = Modifier.fillMaxWidth(0.55f).height(2.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

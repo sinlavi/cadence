@@ -1,11 +1,12 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import com.example.data.db.CADENCE_LOOP_TAG
 import com.example.data.db.TrackEntity
-import com.example.data.db.isCadenceLoopTrack
+import com.example.player.WhiteNoiseConfig
 import com.example.player.WhiteNoiseEngine
+import com.example.player.WhiteNoiseLayerId
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,14 +24,17 @@ import java.nio.ByteOrder
 class WhiteNoiseLoopTest {
 
     @Test
-    fun `renderMixToWavFile writes valid 16-bit 44kHz stereo PCM WAV with non-zero audio`() = runBlocking {
+    fun `renderPreviewTrack writes valid 16-bit 44kHz stereo PCM WAV with non-zero audio`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val engine = WhiteNoiseEngine(context)
-        val outFile = File(context.cacheDir, "test_loop_${System.currentTimeMillis()}.wav")
+        val durationSec = 12
+        val config = WhiteNoiseConfig(
+            presetName = "Test Rain",
+            layers = mapOf(WhiteNoiseLayerId.PINK to 0.7f, WhiteNoiseLayerId.RAIN to 0.4f),
+            loopDurationSec = durationSec
+        )
+        val previewTrack = WhiteNoiseEngine.renderPreviewTrack(context, config)
+        val outFile = File(Uri.parse(previewTrack.contentUri).path!!)
         try {
-            val durationSec = 2
-            val res = engine.renderMixToWavFile(outFile, durationSec = durationSec)
-            assertTrue("Expected WAV render to succeed", res.isSuccess)
             assertTrue("Expected WAV output file to exist", outFile.exists())
 
             val expectedDataBytes = durationSec * WhiteNoiseEngine.SAMPLE_RATE * 4
@@ -69,36 +73,36 @@ class WhiteNoiseLoopTest {
     }
 
     @Test
-    fun `buildMixTitle uses active preset name or top enabled channels`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val engine = WhiteNoiseEngine(context)
-
-        // Default state has preset "rainy_study" ("Rainy Study")
-        assertEquals("Rainy Study", engine.buildMixTitle())
-
-        // Toggling a channel clears preset and formats channel blend title
-        engine.clearAllChannels()
-        assertEquals("Custom Soundscape", engine.buildMixTitle())
-
-        engine.setChannelVolume("pink", 0.7f)
-        assertEquals("Pink Noise", engine.buildMixTitle())
-
-        engine.setChannelVolume("ocean", 0.85f)
-        assertEquals("Ocean Surf & Pink Noise", engine.buildMixTitle())
+    fun `hasActiveSound checks master gain and active layers`() {
+        assertTrue(
+            WhiteNoiseEngine.hasActiveSound(
+                WhiteNoiseConfig(layers = mapOf(WhiteNoiseLayerId.BROWN to 0.5f), masterGain = 0.8f)
+            )
+        )
+        assertFalse(
+            WhiteNoiseEngine.hasActiveSound(
+                WhiteNoiseConfig(layers = emptyMap(), masterGain = 0.8f)
+            )
+        )
+        assertFalse(
+            WhiteNoiseEngine.hasActiveSound(
+                WhiteNoiseConfig(layers = mapOf(WhiteNoiseLayerId.BROWN to 0.5f), masterGain = 0.0f)
+            )
+        )
     }
 
     @Test
-    fun `isCadenceLoopTrack matches CADENCE_LOOP custom tag case-insensitively`() {
+    fun `isWhiteNoiseTrack matches cadence_loop custom tag case-insensitively`() {
         val loopTrack = TrackEntity(
             contentUri = "file:///data/user/0/com.example/files/soundscapes/rain.wav",
             title = "Rainy Study",
-            customTags = "ambient, $CADENCE_LOOP_TAG"
+            customTags = "ambient, CADENCE_LOOP"
         )
         val lowercaseLoop = loopTrack.copy(customTags = "cadence_loop")
         val regularTrack = loopTrack.copy(customTags = "workout, rock")
 
-        assertTrue(loopTrack.isCadenceLoopTrack())
-        assertTrue(lowercaseLoop.isCadenceLoopTrack())
-        assertFalse(regularTrack.isCadenceLoopTrack())
+        assertTrue(WhiteNoiseEngine.isWhiteNoiseTrack(loopTrack))
+        assertTrue(WhiteNoiseEngine.isWhiteNoiseTrack(lowercaseLoop))
+        assertFalse(WhiteNoiseEngine.isWhiteNoiseTrack(regularTrack))
     }
 }

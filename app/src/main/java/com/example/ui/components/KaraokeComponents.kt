@@ -1,6 +1,15 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -180,12 +189,26 @@ fun KaraokeCountdownCue(
                         tint = accentColor,
                         modifier = Modifier.size(15.dp)
                     )
-                    Text(
-                        text = if (cue.isIntro) "Vocals in ${cue.secondsRemaining}" else "Back in ${cue.secondsRemaining}",
-                        style = MaterialTheme.typography.caption.tabular().copy(fontWeight = FontWeight.Bold),
-                        color = accentColor,
-                        maxLines = 1
-                    )
+                    val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
+                    AnimatedContent(
+                        targetState = cue.secondsRemaining,
+                        transitionSpec = {
+                            if (reduceMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                (fadeIn(tween(150)) + slideInVertically { it / 3 })
+                                    .togetherWith(fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                            }
+                        },
+                        label = "karaoke_countdown_tick"
+                    ) { secs ->
+                        Text(
+                            text = if (cue.isIntro) "Vocals in $secs" else "Back in $secs",
+                            style = MaterialTheme.typography.caption.tabular().copy(fontWeight = FontWeight.Bold),
+                            color = accentColor,
+                            maxLines = 1
+                        )
+                    }
                     if (cue.nextLinePreview.isNotBlank()) {
                         Text(
                             text = "• ${cue.nextLinePreview}",

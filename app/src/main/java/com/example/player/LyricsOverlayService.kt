@@ -1,5 +1,6 @@
 package com.example.player
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,6 +27,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
@@ -48,6 +50,7 @@ import com.example.data.lyrics.LyricsSyncState
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.ui.components.ArtworkRevisionRegistry
 import com.example.ui.components.loadTrackArtworkBitmap
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.ArtworkPaletteColors
 import com.example.ui.theme.calibrateAccentColor
 import com.example.ui.theme.contrastOnColor
@@ -894,17 +897,44 @@ class LyricsOverlayService : Service() {
             desiredShowNext = false
         }
 
+        val shouldAnimateLyrics = !settings.themeConfig.reducedMotion &&
+            (!AdaptivePerformanceMonitor.shouldCapLowModePerformance(this) ||
+                AdaptivePerformanceMonitor.isFullGraphicsForced())
+
         if (lastAppliedActiveText != desiredActive) {
+            val hadPrevious = lastAppliedActiveText != null
             lastAppliedActiveText = desiredActive
-            activeLineView.text = desiredActive
+            animateOverlayLineTextChange(
+                tv = activeLineView,
+                newText = desiredActive,
+                animate = shouldAnimateLyrics && hadPrevious
+            )
         }
         if (lastAppliedShowNext != desiredShowNext) {
             lastAppliedShowNext = desiredShowNext
-            nextLineView.visibility = if (desiredShowNext) View.VISIBLE else View.GONE
+            if (shouldAnimateLyrics) {
+                if (desiredShowNext) {
+                    nextLineView.animate().cancel()
+                    nextLineView.alpha = 0f
+                    nextLineView.visibility = View.VISIBLE
+                    nextLineView.animate().alpha(1f).setDuration(170L).start()
+                } else {
+                    nextLineView.animate().cancel()
+                    nextLineView.visibility = View.GONE
+                    nextLineView.alpha = 1f
+                }
+            } else {
+                nextLineView.visibility = if (desiredShowNext) View.VISIBLE else View.GONE
+            }
         }
         if (desiredShowNext && lastAppliedNextText != desiredNext) {
+            val hadPreviousNext = lastAppliedNextText != null
             lastAppliedNextText = desiredNext
-            nextLineView.text = desiredNext
+            animateOverlayLineTextChange(
+                tv = nextLineView,
+                newText = desiredNext,
+                animate = shouldAnimateLyrics && hadPreviousNext
+            )
         }
 
         // Expanded scrollable lyrics list (rebuild when track/raw LRC changes, recolor on highlight/theme change)
@@ -914,11 +944,51 @@ class LyricsOverlayService : Service() {
             lastHighlightedIndex = -2
             rebuildExpandedLines(lyrics, sp, track)
         } else if (themeChanged || lastHighlightedIndex != lyrics.activeLineIndex) {
-            highlightExpandedLine(lyrics.activeLineIndex, settings)
+            highlightExpandedLine(lyrics.activeLineIndex, settings, shouldAnimateLyrics)
         }
     }
 
+    private fun animateOverlayLineTextChange(tv: TextView, newText: String, animate: Boolean) {
+        tv.animate().cancel()
+        if (!animate) {
+            tv.alpha = 1f
+            tv.translationY = 0f
+            tv.text = newText
+            return
+        }
+        tv.alpha = 0.25f
+        tv.translationY = dp(6f).toFloat()
+        tv.text = newText
+        tv.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(190L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    private fun animateTextColor(tv: TextView, targetColor: Int, animate: Boolean) {
+        (tv.tag as? ValueAnimator)?.cancel()
+        if (!animate) {
+            tv.setTextColor(targetColor)
+            tv.tag = null
+            return
+        }
+        val startColor = tv.currentTextColor
+        if (startColor == targetColor) return
+        val anim = ValueAnimator.ofArgb(startColor, targetColor).apply {
+            duration = 210L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                tv.setTextColor(va.animatedValue as Int)
+            }
+        }
+        tv.tag = anim
+        anim.start()
+    }
+
     private fun rebuildExpandedLines(lyrics: LyricsSyncState, sp: Float, track: com.example.data.db.TrackEntity?) {
+        lineViews.forEach { (_, tv) -> (tv.tag as? ValueAnimator)?.cancel() }
         lyricsListColumn.removeAllViews()
         val created = mutableListOf<Pair<LrcLine, TextView>>()
         if (lyrics.lines.isEmpty()) {
@@ -951,22 +1021,30 @@ class LyricsOverlayService : Service() {
             lyricsListColumn.addView(tv)
         }
         lineViews = created
-        highlightExpandedLine(lyrics.activeLineIndex, latestSettings)
+        highlightExpandedLine(lyrics.activeLineIndex, latestSettings, animate = false)
     }
 
-    private fun highlightExpandedLine(activeIndex: Int, settings: AppSettingsSnapshot) {
+    private fun highlightExpandedLine(
+        activeIndex: Int,
+        settings: AppSettingsSnapshot,
+        animate: Boolean = !settings.themeConfig.reducedMotion &&
+            (!AdaptivePerformanceMonitor.shouldCapLowModePerformance(this) ||
+                AdaptivePerformanceMonitor.isFullGraphicsForced())
+    ) {
+        val prevIndex = lastHighlightedIndex
         lastHighlightedIndex = activeIndex
         val sp = settings.lyricsOverlayFontSizeSp.coerceIn(11f, 26f)
         var targetView: TextView? = null
         lineViews.forEachIndexed { idx, (_, tv) ->
             val isAct = idx == activeIndex
+            val wasAct = idx == prevIndex
             if (isAct) {
-                tv.setTextColor(resolvedAccentTextArgb)
+                animateTextColor(tv, resolvedAccentTextArgb, animate = animate && prevIndex >= -1)
                 tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp + 1f)
                 targetView = tv
             } else {
-                tv.setTextColor(resolvedSubtleArgb)
+                animateTextColor(tv, resolvedSubtleArgb, animate = animate && wasAct)
                 tv.setTypeface(Typeface.DEFAULT, Typeface.NORMAL)
                 tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp - 1f)
             }
@@ -975,7 +1053,11 @@ class LyricsOverlayService : Service() {
         if (actView != null && isExpandedMode) {
             lyricsScrollView.post {
                 val targetY = (actView.top - lyricsScrollView.height / 3).coerceAtLeast(0)
-                lyricsScrollView.scrollTo(0, targetY)
+                if (animate) {
+                    lyricsScrollView.smoothScrollTo(0, targetY)
+                } else {
+                    lyricsScrollView.scrollTo(0, targetY)
+                }
             }
         }
     }

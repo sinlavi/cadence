@@ -148,10 +148,22 @@ object TextNormalizer {
         composer: String,
         folderName: String
     ): String {
-        return listOf(title, artist, album, albumArtist, genre, composer, folderName)
-            .map { normalizeForSearch(it) }
-            .filter { it.isNotEmpty() }
-            .joinToString(" | ")
+        val sb = StringBuilder(128)
+        fun appendPart(raw: String) {
+            val norm = normalizeForSearch(raw)
+            if (norm.isNotEmpty()) {
+                if (sb.isNotEmpty()) sb.append(" | ")
+                sb.append(norm)
+            }
+        }
+        appendPart(title)
+        appendPart(artist)
+        appendPart(album)
+        appendPart(albumArtist)
+        appendPart(genre)
+        appendPart(composer)
+        appendPart(folderName)
+        return sb.toString()
     }
 
     fun similarity(a: String, b: String): Float {

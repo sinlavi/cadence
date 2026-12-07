@@ -78,12 +78,32 @@ object SmartPlaylistEvaluator {
         }
     }
 
+    private fun parseTokenList(value: String): List<String> =
+        value.split(',', ';')
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+            .toList()
+
+    private fun isLosslessOrHiRes(track: TrackEntity): Boolean {
+        val fmt = track.format.trim().uppercase()
+        return fmt in setOf("FLAC", "ALAC", "WAV", "AIFF", "APE", "WV", "DSD", "DSF", "DFF") ||
+            track.bitDepth >= 24 ||
+            track.sampleRateHz >= 48_000
+    }
+
     private fun matchesCondition(track: TrackEntity, cond: SmartCondition, nowMs: Long): Boolean {
         return when (cond.field.kind) {
             SmartFieldKind.PRESENCE_BOOL -> {
                 val present = when (cond.field) {
                     SmartField.LYRICS -> track.hasLyrics
                     SmartField.ARTWORK -> track.hasEmbeddedArtwork || !track.artworkUri.isNullOrBlank()
+                    SmartField.HAS_REPLAY_GAIN -> track.replayGainTrackDb != null || track.replayGainAlbumDb != null
+                    SmartField.HAS_CUSTOM_SPEED -> {
+                        val spd = track.perTrackSpeed
+                        spd != null && kotlin.math.abs(spd - 1.0f) > 0.01f
+                    }
                     else -> false
                 }
                 when (cond.operator) {
@@ -96,6 +116,8 @@ object SmartPlaylistEvaluator {
                 val flag = when (cond.field) {
                     SmartField.FAVORITE -> track.isFavorite
                     SmartField.IS_COMPILATION -> track.isCompilation
+                    SmartField.IS_LOSSLESS -> isLosslessOrHiRes(track)
+                    SmartField.IN_PROGRESS -> track.lastResumePosMs > 0L
                     else -> false
                 }
                 when (cond.operator) {
@@ -112,11 +134,23 @@ object SmartPlaylistEvaluator {
                     SmartField.ALBUM_ARTIST -> track.albumArtist
                     SmartField.GENRE -> track.genre
                     SmartField.COMPOSER -> track.composer
+                    SmartField.CONDUCTOR -> track.conductor
+                    SmartField.GROUPING -> track.grouping
+                    SmartField.SUBTITLE -> track.subtitle
+                    SmartField.LANGUAGE -> track.language
+                    SmartField.MUSICAL_KEY -> track.musicalKey
                     SmartField.COMMENT -> track.comment
                     SmartField.RECORD_LABEL -> track.recordLabel
                     SmartField.PUBLISHER -> track.publisher
+                    SmartField.ISRC -> track.isrc
+                    SmartField.COPYRIGHT -> track.copyright
+                    SmartField.ENCODER -> track.encoder
+                    SmartField.CUSTOM_TAGS -> track.customTags
+                    SmartField.FILE_NAME -> track.fileName
+                    SmartField.FOLDER_NAME -> track.folderName
                     SmartField.FOLDER_PATH -> track.folderPath
                     SmartField.FORMAT -> track.format
+                    SmartField.CODEC -> track.codec
                     else -> ""
                 }
                 val needle = cond.value.trim()
@@ -132,6 +166,14 @@ object SmartPlaylistEvaluator {
                     SmartOperator.NOT_EQUALS -> !hay.equals(needle, ignoreCase = true)
                     SmartOperator.STARTS_WITH -> hay.startsWith(needle, ignoreCase = true)
                     SmartOperator.ENDS_WITH -> hay.endsWith(needle, ignoreCase = true)
+                    SmartOperator.IS_ANY_OF -> {
+                        val tokens = parseTokenList(cond.value)
+                        tokens.isEmpty() || tokens.any { hay.equals(it, ignoreCase = true) }
+                    }
+                    SmartOperator.IS_NONE_OF -> {
+                        val tokens = parseTokenList(cond.value)
+                        tokens.isEmpty() || tokens.none { hay.equals(it, ignoreCase = true) }
+                    }
                     SmartOperator.IS_EMPTY -> hay.isEmpty()
                     SmartOperator.IS_NOT_EMPTY -> hay.isNotEmpty()
                     else -> hay.contains(needle, ignoreCase = true)
@@ -173,6 +215,7 @@ object SmartPlaylistEvaluator {
                 if (track.durationMs <= 0L || attempts == 0) 0.0
                 else minOf(100.0, (track.totalListenMs * 100.0) / (track.durationMs * attempts))
             }
+            SmartField.TOTAL_LISTEN_MIN -> track.totalListenMs / 60_000.0
             SmartField.RATING -> track.rating.toDouble()
             SmartField.DURATION_SEC -> track.durationMs / 1000.0
             SmartField.FILE_SIZE_MB -> track.fileSizeBytes / 1_048_576.0
@@ -183,7 +226,9 @@ object SmartPlaylistEvaluator {
             SmartField.BITRATE -> track.bitrateKbps.toDouble()
             SmartField.SAMPLE_RATE -> track.sampleRateHz.toDouble()
             SmartField.BIT_DEPTH -> track.bitDepth.toDouble()
+            SmartField.CHANNELS -> track.channels.toDouble()
             SmartField.DATE_ADDED_DAYS_AGO -> (nowSec - track.dateAddedSec) / 86_400.0
+            SmartField.DATE_MODIFIED_DAYS_AGO -> (nowSec - track.dateModifiedSec) / 86_400.0
             SmartField.LAST_PLAYED_DAYS_AGO -> {
                 if (track.lastPlayedAt == 0L) 999_999.0
                 else (nowMs - track.lastPlayedAt) / 86_400_000.0
@@ -352,6 +397,26 @@ object SmartPlaylistEvaluator {
                     args.add(cond.value)
                     "$col LIKE '%' || ? COLLATE NOCASE"
                 }
+                SmartOperator.IS_ANY_OF -> {
+                    val tokens = parseTokenList(cond.value)
+                    if (tokens.isEmpty()) {
+                        "1 = 1"
+                    } else {
+                        val placeholders = tokens.joinToString(",") { "?" }
+                        args.addAll(tokens.map { it.lowercase() })
+                        "LOWER(TRIM($col)) IN ($placeholders)"
+                    }
+                }
+                SmartOperator.IS_NONE_OF -> {
+                    val tokens = parseTokenList(cond.value)
+                    if (tokens.isEmpty()) {
+                        "1 = 1"
+                    } else {
+                        val placeholders = tokens.joinToString(",") { "?" }
+                        args.addAll(tokens.map { it.lowercase() })
+                        "LOWER(TRIM($col)) NOT IN ($placeholders)"
+                    }
+                }
                 SmartOperator.IS_EMPTY -> "($col IS NULL OR TRIM($col) = '')"
                 SmartOperator.IS_NOT_EMPTY -> "($col IS NOT NULL AND TRIM($col) != '')"
                 else -> {
@@ -422,18 +487,35 @@ object SmartPlaylistEvaluator {
             SmartField.ALBUM_ARTIST -> "albumArtist"
             SmartField.GENRE -> "genre"
             SmartField.COMPOSER -> "composer"
+            SmartField.CONDUCTOR -> "conductor"
+            SmartField.GROUPING -> "grouping"
+            SmartField.SUBTITLE -> "subtitle"
+            SmartField.LANGUAGE -> "language"
+            SmartField.MUSICAL_KEY -> "musicalKey"
             SmartField.COMMENT -> "comment"
             SmartField.RECORD_LABEL -> "recordLabel"
             SmartField.PUBLISHER -> "publisher"
+            SmartField.ISRC -> "isrc"
+            SmartField.COPYRIGHT -> "copyright"
+            SmartField.ENCODER -> "encoder"
+            SmartField.CUSTOM_TAGS -> "customTags"
+            SmartField.FILE_NAME -> "fileName"
+            SmartField.FOLDER_NAME -> "folderName"
             SmartField.FOLDER_PATH -> "folderPath"
             SmartField.FORMAT -> "format"
+            SmartField.CODEC -> "codec"
             SmartField.LYRICS -> "hasLyrics"
             SmartField.ARTWORK -> "(CASE WHEN hasEmbeddedArtwork = 1 OR artworkUri IS NOT NULL THEN 1 ELSE 0 END)"
+            SmartField.HAS_REPLAY_GAIN -> "(CASE WHEN replayGainTrackDb IS NOT NULL OR replayGainAlbumDb IS NOT NULL THEN 1 ELSE 0 END)"
+            SmartField.HAS_CUSTOM_SPEED -> "(CASE WHEN perTrackSpeed IS NOT NULL AND ABS(perTrackSpeed - 1.0) > 0.01 THEN 1 ELSE 0 END)"
             SmartField.FAVORITE -> "isFavorite"
             SmartField.IS_COMPILATION -> "isCompilation"
+            SmartField.IS_LOSSLESS -> "(CASE WHEN UPPER(TRIM(format)) IN ('FLAC', 'ALAC', 'WAV', 'AIFF', 'APE', 'WV', 'DSD', 'DSF', 'DFF') OR bitDepth >= 24 OR sampleRateHz >= 48000 THEN 1 ELSE 0 END)"
+            SmartField.IN_PROGRESS -> "(CASE WHEN lastResumePosMs > 0 THEN 1 ELSE 0 END)"
             SmartField.PLAY_COUNT -> "playCount"
             SmartField.SKIP_COUNT -> "skipCount"
             SmartField.COMPLETION_PCT -> "(CASE WHEN durationMs <= 0 OR (playCount + skipCount) = 0 THEN 0.0 ELSE MIN(100.0, (totalListenMs * 100.0) / (durationMs * (playCount + skipCount))) END)"
+            SmartField.TOTAL_LISTEN_MIN -> "(totalListenMs / 60000.0)"
             SmartField.RATING -> "rating"
             SmartField.DURATION_SEC -> "(durationMs / 1000.0)"
             SmartField.FILE_SIZE_MB -> "(fileSizeBytes / 1048576.0)"
@@ -444,7 +526,9 @@ object SmartPlaylistEvaluator {
             SmartField.BITRATE -> "bitrateKbps"
             SmartField.SAMPLE_RATE -> "sampleRateHz"
             SmartField.BIT_DEPTH -> "bitDepth"
+            SmartField.CHANNELS -> "channels"
             SmartField.DATE_ADDED_DAYS_AGO -> "(($nowSec - dateAddedSec) / 86400.0)"
+            SmartField.DATE_MODIFIED_DAYS_AGO -> "(($nowSec - dateModifiedSec) / 86400.0)"
             SmartField.LAST_PLAYED_DAYS_AGO -> "(CASE WHEN lastPlayedAt = 0 THEN 999999.0 ELSE (($nowMs - lastPlayedAt) / 86400000.0) END)"
         }
     }

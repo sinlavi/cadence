@@ -1092,30 +1092,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val indexedArtistsForSearch = artists.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch(it.artist) }
+    }
+    private val indexedAlbumsForSearch = albums.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}") }
+    }
+    private val indexedPlaylistsForSearch = playlists.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch(it.name) }
+    }
+    private val indexedFoldersForSearch = folders.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}") }
+    }
+
     val searchCollectionMatches: StateFlow<SearchMatchesState> = combine(
         _searchQuery.debounce(120).map { TextNormalizer.normalizeForSearch(it.trim()) }.distinctUntilChanged(),
-        artists,
-        albums,
-        playlists,
-        folders
+        indexedArtistsForSearch,
+        indexedAlbumsForSearch,
+        indexedPlaylistsForSearch,
+        indexedFoldersForSearch
     ) { normQuery, artistList, albumList, playlistList, folderList ->
         if (normQuery.isBlank()) {
             SearchMatchesState()
         } else {
             SearchMatchesState(
-                artists = artistList.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normQuery) }.take(8),
-                albums = albumList.filter {
-                    TextNormalizer.normalizeForSearch(it.album).contains(normQuery) ||
-                        TextNormalizer.normalizeForSearch(it.albumArtist).contains(normQuery)
-                }.take(8),
-                playlists = playlistList.filter { TextNormalizer.normalizeForSearch(it.name).contains(normQuery) }.take(6),
-                folders = folderList.filter {
-                    TextNormalizer.normalizeForSearch(it.folderName).contains(normQuery) ||
-                        TextNormalizer.normalizeForSearch(it.folderPath).contains(normQuery)
-                }.take(6)
+                artists = artistList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(8).toList(),
+                albums = albumList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(8).toList(),
+                playlists = playlistList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(6).toList(),
+                folders = folderList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(6).toList()
             )
         }
     }
+        .conflate()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchMatchesState())
 
@@ -1157,6 +1165,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var autoEnrichJob: Job? = null
+
+    fun pullToScanLibrary() {
+        if (settings.value.developerDemoModeEnabled) {
+            refreshDemoLibraryFromItunes()
+        } else {
+            triggerLibraryScan(forceRefresh = false)
+        }
+    }
 
     fun triggerLibraryScan(forceRefresh: Boolean = false) {
         if (settings.value.developerDemoModeEnabled) {
@@ -1367,9 +1383,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val smartSearchResults: StateFlow<List<TrackEntity>> = _smartSearchDef
         .debounce(120)
+        .distinctUntilChanged()
         .flatMapLatest { def ->
             db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
         }
+        .conflate()
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun defaultSmartSearchDefinition(defaultField: SmartField = SmartField.TITLE): SmartPlaylistDefinition {
@@ -1419,52 +1438,146 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun libraryAutocompleteSuggestions(field: SmartField): List<String> = when (field) {
-        SmartField.ARTIST -> (artists.value.map { it.artist } + allTracks.value.map { it.artist })
+    @Volatile
+    private var autocompleteCacheTracksRef: List<TrackEntity>? = null
+    @Volatile
+    private var autocompleteFieldCache: java.util.concurrent.ConcurrentHashMap<SmartField, List<String>> =
+        java.util.concurrent.ConcurrentHashMap()
+
+    fun libraryAutocompleteSuggestions(field: SmartField): List<String> {
+        val currentTracks = allTracks.value
+        if (autocompleteCacheTracksRef !== currentTracks) {
+            autocompleteCacheTracksRef = currentTracks
+            autocompleteFieldCache = java.util.concurrent.ConcurrentHashMap()
+        }
+        return autocompleteFieldCache.getOrPut(field) {
+            computeAutocompleteSuggestions(field, currentTracks)
+        }
+    }
+
+    private fun computeAutocompleteSuggestions(field: SmartField, tracks: List<TrackEntity>): List<String> = when (field) {
+        SmartField.ARTIST -> (artists.value.asSequence().map { it.artist } + tracks.asSequence().map { it.artist })
             .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.ALBUM -> (albums.value.map { it.album } + allTracks.value.map { it.album })
+            .toList()
+        SmartField.ALBUM -> (albums.value.asSequence().map { it.album } + tracks.asSequence().map { it.album })
             .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.ALBUM_ARTIST -> (albumArtists.value.map { it.artist } + allTracks.value.map { it.albumArtist })
+            .toList()
+        SmartField.ALBUM_ARTIST -> (albumArtists.value.asSequence().map { it.artist } + tracks.asSequence().map { it.albumArtist })
             .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.COMPOSER -> (composers.value.map { it.artist } + allTracks.value.map { it.composer })
+            .toList()
+        SmartField.COMPOSER -> (composers.value.asSequence().map { it.artist } + tracks.asSequence().map { it.composer })
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.GENRE -> (genres.value.map { it.genre } + allTracks.value.map { it.genre })
+            .toList()
+        SmartField.GENRE -> (genres.value.asSequence().map { it.genre } + tracks.asSequence().map { it.genre })
             .map { it.trim() }
             .filter { it.isNotBlank() && !it.equals("Unknown Genre", ignoreCase = true) }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.FOLDER_PATH -> folders.value
+            .toList()
+        SmartField.FOLDER_PATH -> folders.value.asSequence()
             .map { it.folderPath.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.RECORD_LABEL -> allTracks.value.map { it.recordLabel.trim() }
+            .toList()
+        SmartField.FOLDER_NAME -> (folders.value.asSequence().map { it.folderName } + tracks.asSequence().map { it.folderName })
+            .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
-        SmartField.PUBLISHER -> allTracks.value.map { it.publisher.trim() }
+            .toList()
+        SmartField.FILE_NAME -> tracks.asSequence().map { it.fileName.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.FORMAT -> tracks.asSequence().map { it.format.trim().uppercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.CODEC -> tracks.asSequence().map { it.codec.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.CONDUCTOR -> tracks.asSequence().map { it.conductor.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.GROUPING -> tracks.asSequence().map { it.grouping.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.SUBTITLE -> tracks.asSequence().map { it.subtitle.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.LANGUAGE -> tracks.asSequence().map { it.language.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.MUSICAL_KEY -> tracks.asSequence().map { it.musicalKey.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.ISRC -> tracks.asSequence().map { it.isrc.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.COPYRIGHT -> tracks.asSequence().map { it.copyright.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.ENCODER -> tracks.asSequence().map { it.encoder.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.CUSTOM_TAGS -> tracks.asSequence()
+            .flatMap { it.customTags.split(',', ';').asSequence() }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.RECORD_LABEL -> tracks.asSequence().map { it.recordLabel.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
+        SmartField.PUBLISHER -> tracks.asSequence().map { it.publisher.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
         SmartField.YEAR -> years.value.map { it.year.toString() }
             .filter { it.isNotBlank() && it != "0" }
             .sortedDescending()
-        SmartField.TITLE -> allTracks.value.map { it.title.trim() }
+        SmartField.TITLE -> tracks.asSequence().map { it.title.trim() }
             .filter { it.isNotBlank() }
             .distinct()
             .sortedWith(String.CASE_INSENSITIVE_ORDER)
+            .toList()
         else -> emptyList()
     }
 
@@ -1568,14 +1681,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun observeSmartPlaylistTracks(smartPlaylistId: Long): Flow<List<TrackEntity>> {
         return smartPlaylists.map { list ->
             list.firstOrNull { it.id == smartPlaylistId }
-        }.flatMapLatest { entity ->
-            if (entity == null) {
-                MutableStateFlow(emptyList())
-            } else {
-                val def = SmartPlaylistEvaluator.parseDefinition(entity.definitionJson)
-                db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
-            }
         }
+            .distinctUntilChanged()
+            .flatMapLatest { entity ->
+                if (entity == null) {
+                    MutableStateFlow(emptyList())
+                } else {
+                    val def = SmartPlaylistEvaluator.parseDefinition(entity.definitionJson)
+                    db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+                }
+            }
+            .conflate()
+            .flowOn(Dispatchers.IO)
     }
 
     fun observeSmartViewCategory(category: SmartViewCategory): Flow<List<TrackEntity>> {
@@ -1658,7 +1775,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 tracks.groupBy {
                     "${TextNormalizer.normalizeForSearch(it.title)}::${TextNormalizer.normalizeForSearch(it.artist)}::${it.durationMs / 2000L}"
                 }.values.filter { it.size > 1 }.flatten()
-            }
+            }.conflate().flowOn(Dispatchers.Default)
             SmartViewCategory.LONGEST -> db.trackDao().observeTracksRaw(
                 SmartPlaylistEvaluator.buildLibraryQuery(
                     SortField.DURATION, SortDirection.DESC, LibraryFilter()
@@ -1681,7 +1798,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.durationMs, it.fileSizeBytes, it.format, it.bitrateKbps
                     )
                 }
-            }
+            }.conflate().flowOn(Dispatchers.Default)
         }
     }
 

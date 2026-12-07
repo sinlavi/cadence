@@ -2133,6 +2133,7 @@ private fun ToolsTagFixerLibraryPicker(
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
     CadenceLibraryPickerScreen(
         title = "Select Tracks for Tag Fixer",
         subtitle = "Browse Songs, Albums, Artists & Playlists",
@@ -2142,6 +2143,8 @@ private fun ToolsTagFixerLibraryPicker(
         onLoadPlaylistTracks = { plId ->
             viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
         },
+        isScanning = scanState.isScanning,
+        onPullToScan = { viewModel.pullToScanLibrary() },
         multiSelect = true,
         initialSelectedTrackIds = initialSelectedTrackIds,
         allowEmptyConfirm = true,
@@ -2168,6 +2171,7 @@ private fun ToolsLyricFetcherLibraryPicker(
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+    val scanState by viewModel.scanState.collectAsStateWithLifecycle()
     CadenceLibraryPickerScreen(
         title = "Select Tracks for Lyrics",
         subtitle = "Browse Songs, Albums, Artists & Playlists",
@@ -2177,6 +2181,8 @@ private fun ToolsLyricFetcherLibraryPicker(
         onLoadPlaylistTracks = { plId ->
             viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
         },
+        isScanning = scanState.isScanning,
+        onPullToScan = { viewModel.pullToScanLibrary() },
         multiSelect = true,
         initialSelectedTrackIds = initialSelectedTrackIds,
         allowEmptyConfirm = true,

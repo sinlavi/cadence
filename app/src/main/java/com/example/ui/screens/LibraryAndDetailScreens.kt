@@ -387,11 +387,33 @@ fun LibraryScreen(
             }
         }
     }
-    val filteredAlbums = remember(albums, normFilter, albumsSort, albumsSortDir) {
+    val indexedAlbums = remember(albums) {
+        albums.map { it to TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}") }
+    }
+    val indexedArtists = remember(artists) {
+        artists.map { it to TextNormalizer.normalizeForSearch(it.artist) }
+    }
+    val indexedAlbumArtists = remember(albumArtists) {
+        albumArtists.map { it to TextNormalizer.normalizeForSearch(it.artist) }
+    }
+    val indexedGenres = remember(genres) {
+        genres.map { it to TextNormalizer.normalizeForSearch(it.genre) }
+    }
+    val indexedComposers = remember(composers) {
+        composers.map { it to TextNormalizer.normalizeForSearch(it.artist) }
+    }
+    val indexedFolders = remember(folders) {
+        folders.map { it to TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}") }
+    }
+    val indexedSmartViews = remember {
+        SmartViewCategory.entries.map { it to TextNormalizer.normalizeForSearch("${it.label} ${it.description}") }
+    }
+
+    val filteredAlbums = remember(albums, indexedAlbums, normFilter, albumsSort, albumsSortDir) {
         val base = if (normFilter.isBlank()) {
             albums
         } else {
-            albums.filter { TextNormalizer.normalizeForSearch("${it.album} ${it.albumArtist}").contains(normFilter) }
+            indexedAlbums.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
         }
         val cmp: Comparator<AlbumSummary> = when (albumsSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
@@ -401,16 +423,28 @@ fun LibraryScreen(
         }
         if (albumsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredArtists = remember(artists, normFilter, artistsSort, artistsSortDir) {
-        val base = if (normFilter.isBlank()) artists else artists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+    val filteredArtists = remember(artists, indexedArtists, normFilter, artistsSort, artistsSortDir) {
+        val base = if (normFilter.isBlank()) {
+            artists
+        } else {
+            indexedArtists.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+        }
         sortArtists(base, artistsSort, artistsSortDir)
     }
-    val filteredAlbumArtists = remember(albumArtists, normFilter, albumArtistsSort, albumArtistsSortDir) {
-        val base = if (normFilter.isBlank()) albumArtists else albumArtists.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+    val filteredAlbumArtists = remember(albumArtists, indexedAlbumArtists, normFilter, albumArtistsSort, albumArtistsSortDir) {
+        val base = if (normFilter.isBlank()) {
+            albumArtists
+        } else {
+            indexedAlbumArtists.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+        }
         sortArtists(base, albumArtistsSort, albumArtistsSortDir)
     }
-    val filteredGenres = remember(genres, normFilter, genresSort, genresSortDir) {
-        val base = if (normFilter.isBlank()) genres else genres.filter { TextNormalizer.normalizeForSearch(it.genre).contains(normFilter) }
+    val filteredGenres = remember(genres, indexedGenres, normFilter, genresSort, genresSortDir) {
+        val base = if (normFilter.isBlank()) {
+            genres
+        } else {
+            indexedGenres.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+        }
         val cmp: Comparator<GenreSummary> = when (genresSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<GenreSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
             CollectionSortOption.DURATION_DESC, CollectionSortOption.YEAR_DESC -> compareBy<GenreSummary> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
@@ -418,8 +452,12 @@ fun LibraryScreen(
         }
         if (genresSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredComposers = remember(composers, normFilter, composersSort, composersSortDir) {
-        val base = if (normFilter.isBlank()) composers else composers.filter { TextNormalizer.normalizeForSearch(it.artist).contains(normFilter) }
+    val filteredComposers = remember(composers, indexedComposers, normFilter, composersSort, composersSortDir) {
+        val base = if (normFilter.isBlank()) {
+            composers
+        } else {
+            indexedComposers.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+        }
         sortArtists(base, composersSort, composersSortDir)
     }
     val filteredYears = remember(years, normFilter, yearsSort, yearsSortDir) {
@@ -430,11 +468,11 @@ fun LibraryScreen(
         }
         if (yearsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredFolders = remember(folders, normFilter, foldersSort, foldersSortDir) {
+    val filteredFolders = remember(folders, indexedFolders, normFilter, foldersSort, foldersSortDir) {
         val base = if (normFilter.isBlank()) {
             folders
         } else {
-            folders.filter { TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}").contains(normFilter) }
+            indexedFolders.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
         }
         val cmp: Comparator<FolderSummary> = when (foldersSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<FolderSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName }
@@ -443,13 +481,11 @@ fun LibraryScreen(
         }
         if (foldersSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredSmartViews = remember(normFilter) {
+    val filteredSmartViews = remember(indexedSmartViews, normFilter) {
         if (normFilter.isBlank()) {
             SmartViewCategory.entries
         } else {
-            SmartViewCategory.entries.filter {
-                TextNormalizer.normalizeForSearch("${it.label} ${it.description}").contains(normFilter)
-            }
+            indexedSmartViews.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
         }
     }
     val filteredSmartViewTracks = remember(smartViewTracks, normFilter) {

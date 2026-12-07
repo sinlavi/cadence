@@ -39,6 +39,9 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id IN (:ids)")
     suspend fun getTracksByIds(ids: List<Long>): List<TrackEntity>
 
+    @Query("SELECT * FROM tracks WHERE contentUri IN (:uris)")
+    suspend fun getTracksByUris(uris: List<String>): List<TrackEntity>
+
     @Query(
         """
         SELECT album,
@@ -194,6 +197,9 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET hasLyrics = :hasLyrics WHERE id = :trackId")
     suspend fun setHasLyrics(trackId: Long, hasLyrics: Boolean)
+
+    @Query("UPDATE tracks SET hasLyrics = :hasLyrics WHERE id IN (:trackIds)")
+    suspend fun setHasLyricsForIds(trackIds: List<Long>, hasLyrics: Boolean)
 
     @Query("UPDATE tracks SET lastResumePosMs = :posMs WHERE id = :trackId")
     suspend fun updateResumePosition(trackId: Long, posMs: Long)
@@ -376,6 +382,9 @@ interface LyricsDao {
     @Query("SELECT * FROM lyrics_entries WHERE trackId = :trackId LIMIT 1")
     suspend fun getLyricsForTrack(trackId: Long): LyricsEntity?
 
+    @Query("SELECT * FROM lyrics_entries WHERE trackId IN (:trackIds)")
+    suspend fun getLyricsForTrackIds(trackIds: List<Long>): List<LyricsEntity>
+
     @Query("SELECT * FROM lyrics_entries WHERE fallbackKey = :fallbackKey LIMIT 1")
     suspend fun getLyricsByFallbackKey(fallbackKey: String): LyricsEntity?
 
@@ -387,6 +396,9 @@ interface LyricsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLyrics(entry: LyricsEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLyricsList(entries: List<LyricsEntity>): List<Long>
 
     @Query("DELETE FROM lyrics_entries WHERE trackId = :trackId")
     suspend fun deleteLyricsForTrack(trackId: Long)

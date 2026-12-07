@@ -186,6 +186,7 @@ fun VocalRemoverScreen(
     }
 
     if (showPlaybackTrackPicker) {
+        val pickerScanState by viewModel.scanState.collectAsStateWithLifecycle()
         CadenceLibraryPickerScreen(
             title = "Pick Song for Live Playback",
             subtitle = "Browse Songs, Albums, Artists & Playlists",
@@ -195,6 +196,8 @@ fun VocalRemoverScreen(
             onLoadPlaylistTracks = { plId ->
                 viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
+            isScanning = pickerScanState.isScanning,
+            onPullToScan = { viewModel.pullToScanLibrary() },
             multiSelect = false,
             initialSelectedTrackIds = listOfNotNull(liveTargetTrack?.id),
             onSelectSingle = { track ->
@@ -207,6 +210,7 @@ fun VocalRemoverScreen(
     }
 
     if (showExtractorTrackPicker) {
+        val pickerScanState by viewModel.scanState.collectAsStateWithLifecycle()
         CadenceLibraryPickerScreen(
             title = "Pick Song to Extract",
             subtitle = "Browse Songs, Albums, Artists & Playlists",
@@ -216,6 +220,8 @@ fun VocalRemoverScreen(
             onLoadPlaylistTracks = { plId ->
                 viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
             },
+            isScanning = pickerScanState.isScanning,
+            onPullToScan = { viewModel.pullToScanLibrary() },
             multiSelect = false,
             initialSelectedTrackIds = listOfNotNull(fileTargetTrack?.id),
             onSelectSingle = { track ->

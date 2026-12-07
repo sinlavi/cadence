@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -1500,6 +1501,7 @@ internal fun ConditionRowEditor(
                 SmartOperator.CONTAINS, SmartOperator.NOT_CONTAINS,
                 SmartOperator.EQUALS, SmartOperator.NOT_EQUALS,
                 SmartOperator.STARTS_WITH, SmartOperator.ENDS_WITH,
+                SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF,
                 SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY
             )
             SmartFieldKind.NUMBER -> listOf(
@@ -1665,16 +1667,50 @@ internal fun ConditionRowEditor(
                     }
                 }
                 else -> {
-                    val kb = if (condition.field.kind == SmartFieldKind.NUMBER) KeyboardType.Number else KeyboardType.Text
-                    val hintText = when (condition.field) {
-                        SmartField.FILE_SIZE_MB -> "e.g. 20 (MB)"
-                        SmartField.SAMPLE_RATE -> "e.g. 96000 (Hz)"
-                        SmartField.BIT_DEPTH -> "e.g. 24 (bit)"
-                        SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> "e.g. 1"
-                        SmartField.YEAR -> "e.g. 2020"
-                        SmartField.BITRATE -> "e.g. 320 (kbps)"
-                        SmartField.DURATION_SEC -> "e.g. 180 (sec)"
-                        else -> null
+                    val kb = when {
+                        condition.field.kind != SmartFieldKind.NUMBER -> KeyboardType.Text
+                        condition.field in setOf(
+                            SmartField.DURATION_SEC,
+                            SmartField.FILE_SIZE_MB,
+                            SmartField.COMPLETION_PCT,
+                            SmartField.TOTAL_LISTEN_MIN,
+                            SmartField.DATE_ADDED_DAYS_AGO,
+                            SmartField.DATE_MODIFIED_DAYS_AGO,
+                            SmartField.LAST_PLAYED_DAYS_AGO
+                        ) -> KeyboardType.Decimal
+                        else -> KeyboardType.Number
+                    }
+                    val hintText = if (condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)) {
+                        when (condition.field) {
+                            SmartField.FORMAT, SmartField.CODEC -> "e.g. FLAC, WAV, ALAC"
+                            SmartField.GENRE -> "e.g. Rock, Jazz, Electronic"
+                            SmartField.MUSICAL_KEY -> "e.g. Am, C, F#m"
+                            SmartField.LANGUAGE -> "e.g. English, Japanese"
+                            else -> "Comma-separated values (a, b, c)"
+                        }
+                    } else {
+                        when (condition.field) {
+                            SmartField.FILE_SIZE_MB -> "e.g. 20 (MB)"
+                            SmartField.SAMPLE_RATE -> "e.g. 96000 (Hz)"
+                            SmartField.BIT_DEPTH -> "e.g. 24 (bit)"
+                            SmartField.CHANNELS -> "e.g. 2 (stereo)"
+                            SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> "e.g. 1"
+                            SmartField.YEAR -> "e.g. 2020"
+                            SmartField.BITRATE -> "e.g. 320 (kbps)"
+                            SmartField.DURATION_SEC -> "e.g. 180 (sec)"
+                            SmartField.TOTAL_LISTEN_MIN -> "e.g. 30 (min)"
+                            SmartField.DATE_ADDED_DAYS_AGO,
+                            SmartField.DATE_MODIFIED_DAYS_AGO,
+                            SmartField.LAST_PLAYED_DAYS_AGO -> "e.g. 30 (days)"
+                            SmartField.MUSICAL_KEY -> "e.g. C#m, 8A"
+                            SmartField.LANGUAGE -> "e.g. English"
+                            SmartField.ISRC -> "e.g. USRC1..."
+                            SmartField.CUSTOM_TAGS -> "e.g. Workout, Late Night"
+                            SmartField.FILE_NAME -> "e.g. remix.flac"
+                            SmartField.FOLDER_NAME -> "e.g. Hi-Res"
+                            SmartField.CODEC -> "e.g. flac, aac, opus"
+                            else -> null
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                         OutlinedTextField(
@@ -1789,3 +1825,108 @@ internal fun summarizeRuleGroup(group: SmartRuleGroup): String {
     val childTexts = group.childGroups.map { "(${summarizeRuleGroup(it)})" }
     return (condTexts + childTexts).filter { it.isNotBlank() }.joinToString(joiner)
 }
+
+private data class SmartQuickFilterPreset(
+    val id: String,
+    val label: String,
+    val field: SmartField,
+    val operator: SmartOperator,
+    val value: String = ""
+)
+
+private val SMART_QUICK_FILTER_PRESETS = listOf(
+    SmartQuickFilterPreset("fav", "Favorites", SmartField.FAVORITE, SmartOperator.IS_TRUE),
+    SmartQuickFilterPreset("top_rated", "4★+ Rated", SmartField.RATING, SmartOperator.GREATER_EQUAL, "4"),
+    SmartQuickFilterPreset("lossless", "Lossless / Hi-Res", SmartField.IS_LOSSLESS, SmartOperator.IS_TRUE),
+    SmartQuickFilterPreset("has_lyrics", "Has Lyrics", SmartField.LYRICS, SmartOperator.IS_TRUE),
+    SmartQuickFilterPreset("no_lyrics", "No Lyrics", SmartField.LYRICS, SmartOperator.IS_FALSE),
+    SmartQuickFilterPreset("no_art", "No Artwork", SmartField.ARTWORK, SmartOperator.IS_FALSE),
+    SmartQuickFilterPreset("unheard", "Unheard", SmartField.PLAY_COUNT, SmartOperator.EQUALS, "0"),
+    SmartQuickFilterPreset("recent_30d", "Added < 30d", SmartField.DATE_ADDED_DAYS_AGO, SmartOperator.LESS_EQUAL, "30"),
+    SmartQuickFilterPreset("in_progress", "In Progress", SmartField.IN_PROGRESS, SmartOperator.IS_TRUE),
+    SmartQuickFilterPreset("hi_bitrate", "320+ kbps", SmartField.BITRATE, SmartOperator.GREATER_EQUAL, "320"),
+    SmartQuickFilterPreset("long_5m", "Long 5m+", SmartField.DURATION_SEC, SmartOperator.GREATER_EQUAL, "300"),
+    SmartQuickFilterPreset("replaygain", "ReplayGain", SmartField.HAS_REPLAY_GAIN, SmartOperator.IS_TRUE),
+    SmartQuickFilterPreset("custom_tags", "Has Custom Tags", SmartField.CUSTOM_TAGS, SmartOperator.IS_NOT_EMPTY)
+)
+
+@Composable
+internal fun SmartSearchQuickFilterStrip(
+    definition: SmartPlaylistDefinition,
+    onDefinitionChange: (SmartPlaylistDefinition) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    val isCompact = LocalIsCompactWidth.current
+    val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
+
+    Surface(color = MaterialTheme.colors.surface, modifier = modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "QUICK FILTERS",
+                style = MaterialTheme.typography.overline,
+                color = MaterialTheme.colors.primary,
+                modifier = Modifier.padding(start = hPad, end = hPad, top = CadenceSpacing.sm, bottom = 4.dp)
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
+            ) {
+                SMART_QUICK_FILTER_PRESETS.forEach { preset ->
+                    val isActive = definition.rootGroup.conditions.any { cond ->
+                        !cond.exclude &&
+                            cond.field == preset.field &&
+                            cond.operator == preset.operator &&
+                            cond.value == preset.value &&
+                            cond.secondValue.isBlank()
+                    }
+                    CadenceFilterChip(
+                        selected = isActive,
+                        onClick = {
+                            val currentConds = definition.rootGroup.conditions
+                            val nextConds = if (isActive) {
+                                currentConds.filterNot { cond ->
+                                    !cond.exclude &&
+                                        cond.field == preset.field &&
+                                        cond.operator == preset.operator &&
+                                        cond.value == preset.value &&
+                                        cond.secondValue.isBlank()
+                                }
+                            } else {
+                                val newCondition = SmartCondition(
+                                    id = UUID.randomUUID().toString(),
+                                    field = preset.field,
+                                    operator = preset.operator,
+                                    value = preset.value
+                                )
+                                val singleBlankPlaceholder = currentConds.size == 1 &&
+                                    currentConds.first().let { c ->
+                                        !c.exclude &&
+                                            c.value.isBlank() &&
+                                            c.secondValue.isBlank() &&
+                                            c.field.kind in setOf(SmartFieldKind.TEXT, SmartFieldKind.NUMBER) &&
+                                            c.operator !in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY)
+                                    }
+                                if (singleBlankPlaceholder) {
+                                    listOf(newCondition)
+                                } else {
+                                    currentConds + newCondition
+                                }
+                            }
+                            onDefinitionChange(
+                                definition.copy(rootGroup = definition.rootGroup.copy(conditions = nextConds))
+                            )
+                        },
+                        label = preset.label,
+                        modifier = Modifier.testTag("smart_quick_filter_${preset.id}")
+                    )
+                }
+            }
+            Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        }
+    }
+}
+

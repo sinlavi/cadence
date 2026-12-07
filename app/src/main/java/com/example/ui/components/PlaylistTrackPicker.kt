@@ -29,6 +29,7 @@ import androidx.compose.material.Button
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
@@ -44,6 +45,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -51,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
@@ -86,6 +91,7 @@ import com.example.data.db.TrackEntity
 import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.ui.icons.AppIcons
 import com.example.ui.screens.RuleGroupEditorCard
+import com.example.ui.screens.SmartSearchQuickFilterStrip
 import com.example.ui.screens.searchTracksResultItems
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
@@ -165,11 +171,43 @@ private sealed interface LibraryPickerDrill {
     }
 }
 
+private data class IndexedPickerAlbum(
+    val summary: AlbumSummary,
+    val tracks: List<TrackEntity>,
+    val searchKey: String
+)
+
+private data class IndexedPickerArtist(
+    val summary: ArtistSummary,
+    val tracks: List<TrackEntity>,
+    val searchKey: String
+)
+
+private data class IndexedPickerFolder(
+    val summary: FolderSummary,
+    val tracks: List<TrackEntity>,
+    val searchKey: String
+)
+
+private data class IndexedPickerGenre(
+    val summary: GenreSummary,
+    val tracks: List<TrackEntity>,
+    val searchKey: String
+)
+
+private data class PickerDerivedCollections(
+    val albums: List<IndexedPickerAlbum> = emptyList(),
+    val artists: List<IndexedPickerArtist> = emptyList(),
+    val folders: List<IndexedPickerFolder> = emptyList(),
+    val genres: List<IndexedPickerGenre> = emptyList()
+)
+
 /**
  * Full-screen Library-style picker reusing the exact Search + Library tab UI
  * (`CadenceInlineSearchBar` + `CadenceStringTabStrip` + `TrackListItem` / `CollectionListRow` / `ArtistRowItem`)
  * with drill-down browsing into Albums, Artists, Playlists, Folders, and Genres.
  */
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun CadenceLibraryPickerScreen(
     title: String,
@@ -179,6 +217,8 @@ fun CadenceLibraryPickerScreen(
     playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
     playlistTracksById: Map<Long, List<TrackEntity>> = emptyMap(),
     onLoadPlaylistTracks: (suspend (Long) -> List<TrackEntity>)? = null,
+    isScanning: Boolean = false,
+    onPullToScan: (() -> Unit)? = null,
     multiSelect: Boolean = true,
     initialSelectedTrackIds: List<Long> = emptyList(),
     allowEmptyConfirm: Boolean = false,
@@ -249,78 +289,129 @@ fun CadenceLibraryPickerScreen(
         return hay.contains(q)
     }
 
-    val scopedTracks = remember(allTracks, smartFilterDef) {
-        val def = smartFilterDef ?: return@remember allTracks
-        SmartPlaylistEvaluator.evaluateInMemory(allTracks, def)
+    val scopedTracks by produceState(initialValue = allTracks, allTracks, smartFilterDef) {
+        val def = smartFilterDef
+        value = if (def == null) {
+            allTracks
+        } else {
+            withContext(Dispatchers.Default) {
+                SmartPlaylistEvaluator.evaluateInMemory(allTracks, def)
+            }
+        }
     }
     val scopedTrackIdSet = remember(scopedTracks) { scopedTracks.map { it.id }.toSet() }
 
-    // Derived collections matching Library structure
-    val allAlbums = remember(scopedTracks) {
-        scopedTracks
-            .groupBy { tr ->
-                tr.album.trim().lowercase() to tr.albumArtist.ifBlank { tr.artist }.trim().lowercase()
+    // Derived collections built off the main thread so opening or refreshing the picker never drops frames
+    val derivedCollections by produceState(initialValue = PickerDerivedCollections(), scopedTracks) {
+        value = if (scopedTracks.isEmpty()) {
+            PickerDerivedCollections()
+        } else {
+            withContext(Dispatchers.Default) {
+                val albums = scopedTracks
+                    .groupBy { tr ->
+                        tr.album.trim().lowercase() to tr.albumArtist.ifBlank { tr.artist }.trim().lowercase()
+                    }
+                    .map { (_, list) ->
+                        val rep = list.first()
+                        val summary = AlbumSummary(
+                            album = rep.album,
+                            albumArtist = rep.albumArtist.ifBlank { rep.artist },
+                            albumId = list.maxOfOrNull { it.albumId } ?: 0L,
+                            artworkUri = list.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) },
+                            trackCount = list.size,
+                            totalDurationMs = list.sumOf { it.durationMs },
+                            year = list.maxOfOrNull { it.year } ?: 0,
+                            fallbackContentUri = list.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
+                                ?: list.firstOrNull()?.contentUri
+                        )
+                        val sorted = list.sortedWith(
+                            compareBy<TrackEntity> { it.discNumber }
+                                .thenBy { it.trackNumber }
+                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        )
+                        IndexedPickerAlbum(
+                            summary = summary,
+                            tracks = sorted,
+                            searchKey = TextNormalizer.normalizeForSearch("${summary.album} ${summary.albumArtist}")
+                        )
+                    }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.summary.album })
+
+                val artists = scopedTracks
+                    .groupBy { it.artist.trim().ifBlank { "Unknown Artist" } }
+                    .map { (artistName, list) ->
+                        val summary = ArtistSummary(
+                            artist = artistName,
+                            trackCount = list.size,
+                            albumCount = list.map { it.album.trim().lowercase() }.distinct().size,
+                            artworkUri = list.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) },
+                            fallbackContentUri = list.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
+                                ?: list.firstOrNull()?.contentUri
+                        )
+                        val sorted = list.sortedWith(
+                            compareBy<TrackEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.album }
+                                .thenBy { it.discNumber }
+                                .thenBy { it.trackNumber }
+                                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        )
+                        IndexedPickerArtist(
+                            summary = summary,
+                            tracks = sorted,
+                            searchKey = TextNormalizer.normalizeForSearch(summary.artist)
+                        )
+                    }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.summary.artist })
+
+                val folders = scopedTracks
+                    .groupBy { it.folderPath.ifBlank { "/" } }
+                    .map { (path, list) ->
+                        val repName = list.first().folderName.ifBlank { path.substringAfterLast('/').ifBlank { "Root" } }
+                        val summary = FolderSummary(
+                            folderPath = path,
+                            folderName = repName,
+                            trackCount = list.size,
+                            totalDurationMs = list.sumOf { it.durationMs }
+                        )
+                        val sorted = list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                        IndexedPickerFolder(
+                            summary = summary,
+                            tracks = sorted,
+                            searchKey = TextNormalizer.normalizeForSearch("${summary.folderName} ${summary.folderPath}")
+                        )
+                    }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.summary.folderName })
+
+                val genres = scopedTracks
+                    .groupBy { it.genre.trim().ifBlank { "Unknown Genre" } }
+                    .map { (genreName, list) ->
+                        val summary = GenreSummary(
+                            genre = genreName,
+                            trackCount = list.size,
+                            totalDurationMs = list.sumOf { it.durationMs }
+                        )
+                        val sorted = list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                        IndexedPickerGenre(
+                            summary = summary,
+                            tracks = sorted,
+                            searchKey = TextNormalizer.normalizeForSearch(summary.genre)
+                        )
+                    }
+                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.summary.genre })
+
+                PickerDerivedCollections(
+                    albums = albums,
+                    artists = artists,
+                    folders = folders,
+                    genres = genres
+                )
             }
-            .map { (_, list) ->
-                val rep = list.first()
-                AlbumSummary(
-                    album = rep.album,
-                    albumArtist = rep.albumArtist.ifBlank { rep.artist },
-                    albumId = list.maxOfOrNull { it.albumId } ?: 0L,
-                    artworkUri = list.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) },
-                    trackCount = list.size,
-                    totalDurationMs = list.sumOf { it.durationMs },
-                    year = list.maxOfOrNull { it.year } ?: 0,
-                    fallbackContentUri = list.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
-                        ?: list.firstOrNull()?.contentUri
-                ) to list.sortedWith(compareBy<TrackEntity> { it.discNumber }.thenBy { it.trackNumber }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.album })
+        }
     }
 
-    val allArtists = remember(scopedTracks) {
-        scopedTracks
-            .groupBy { it.artist.trim().ifBlank { "Unknown Artist" } }
-            .map { (artistName, list) ->
-                ArtistSummary(
-                    artist = artistName,
-                    trackCount = list.size,
-                    albumCount = list.map { it.album.trim().lowercase() }.distinct().size,
-                    artworkUri = list.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) },
-                    fallbackContentUri = list.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
-                        ?: list.firstOrNull()?.contentUri
-                ) to list.sortedWith(compareBy<TrackEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.album }.thenBy { it.discNumber }.thenBy { it.trackNumber }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.artist })
-    }
-
-    val allFolders = remember(scopedTracks) {
-        scopedTracks
-            .groupBy { it.folderPath.ifBlank { "/" } }
-            .map { (path, list) ->
-                val repName = list.first().folderName.ifBlank { path.substringAfterLast('/').ifBlank { "Root" } }
-                FolderSummary(
-                    folderPath = path,
-                    folderName = repName,
-                    trackCount = list.size,
-                    totalDurationMs = list.sumOf { it.durationMs }
-                ) to list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.folderName })
-    }
-
-    val allGenres = remember(scopedTracks) {
-        scopedTracks
-            .groupBy { it.genre.trim().ifBlank { "Unknown Genre" } }
-            .map { (genreName, list) ->
-                GenreSummary(
-                    genre = genreName,
-                    trackCount = list.size,
-                    totalDurationMs = list.sumOf { it.durationMs }
-                ) to list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.genre })
-    }
+    val allAlbums = derivedCollections.albums
+    val allArtists = derivedCollections.artists
+    val allFolders = derivedCollections.folders
+    val allGenres = derivedCollections.genres
 
     val customMatchedSongs = remember(scopedTracks, customFilterPredicate) {
         if (customFilterPredicate == null) emptyList() else scopedTracks.filter(customFilterPredicate)
@@ -343,41 +434,38 @@ fun CadenceLibraryPickerScreen(
     }
 
     val filteredAlbums = remember(allAlbums, normalizedQuery) {
-        if (normalizedQuery.isBlank()) allAlbums else allAlbums.filter { (alb, _) ->
-            TextNormalizer.normalizeForSearch("${alb.album} ${alb.albumArtist}").contains(normalizedQuery)
-        }
+        if (normalizedQuery.isBlank()) allAlbums else allAlbums.filter { it.searchKey.contains(normalizedQuery) }
     }
 
     val filteredArtists = remember(allArtists, normalizedQuery) {
-        if (normalizedQuery.isBlank()) allArtists else allArtists.filter { (art, _) ->
-            TextNormalizer.normalizeForSearch(art.artist).contains(normalizedQuery)
-        }
+        if (normalizedQuery.isBlank()) allArtists else allArtists.filter { it.searchKey.contains(normalizedQuery) }
     }
 
-    val filteredPlaylists = remember(playlists, normalizedQuery, smartFilterDef, loadedPlaylistTracks, scopedTrackIdSet) {
+    val indexedPlaylists = remember(playlists) {
+        playlists.map { it to TextNormalizer.normalizeForSearch("${it.name} ${it.description}") }
+    }
+
+    val filteredPlaylists = remember(indexedPlaylists, normalizedQuery, smartFilterDef, loadedPlaylistTracks, scopedTrackIdSet) {
         val base = if (smartFilterDef == null) {
-            playlists
+            indexedPlaylists
         } else {
-            playlists.filter { pl ->
+            indexedPlaylists.filter { (pl, _) ->
                 val cached = loadedPlaylistTracks[pl.id]
                 cached == null || cached.any { it.id in scopedTrackIdSet }
             }
         }
-        if (normalizedQuery.isBlank()) base else base.filter { pl ->
-            TextNormalizer.normalizeForSearch("${pl.name} ${pl.description}").contains(normalizedQuery)
+        val searched = if (normalizedQuery.isBlank()) base else base.filter { (_, key) ->
+            key.contains(normalizedQuery)
         }
+        searched.map { it.first }
     }
 
     val filteredFolders = remember(allFolders, normalizedQuery) {
-        if (normalizedQuery.isBlank()) allFolders else allFolders.filter { (fld, _) ->
-            TextNormalizer.normalizeForSearch("${fld.folderName} ${fld.folderPath}").contains(normalizedQuery)
-        }
+        if (normalizedQuery.isBlank()) allFolders else allFolders.filter { it.searchKey.contains(normalizedQuery) }
     }
 
     val filteredGenres = remember(allGenres, normalizedQuery) {
-        if (normalizedQuery.isBlank()) allGenres else allGenres.filter { (g, _) ->
-            TextNormalizer.normalizeForSearch(g.genre).contains(normalizedQuery)
-        }
+        if (normalizedQuery.isBlank()) allGenres else allGenres.filter { it.searchKey.contains(normalizedQuery) }
     }
 
     val drillFilteredTracks = remember(activeDrill, normalizedQuery, smartFilterDef, scopedTrackIdSet) {
@@ -443,15 +531,15 @@ fun CadenceLibraryPickerScreen(
                 PickerTabEntryKind.SONGS -> filteredSongs.map { it.id }
                 PickerTabEntryKind.SELECTED -> filteredSelectedSongs.map { it.id }
                 PickerTabEntryKind.CUSTOM -> filteredCustomSongs.map { it.id }
-                PickerTabEntryKind.ALBUMS -> filteredAlbums.flatMap { pair -> pair.second.map { it.id } }
-                PickerTabEntryKind.ARTISTS -> filteredArtists.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.ALBUMS -> filteredAlbums.flatMap { alb -> alb.tracks.map { it.id } }
+                PickerTabEntryKind.ARTISTS -> filteredArtists.flatMap { art -> art.tracks.map { it.id } }
                 PickerTabEntryKind.PLAYLISTS -> filteredPlaylists.flatMap { pl ->
                     val plTracks = loadedPlaylistTracks[pl.id].orEmpty()
                     val matching = if (smartFilterDef == null) plTracks else plTracks.filter { it.id in scopedTrackIdSet }
                     matching.map { it.id }
                 }
-                PickerTabEntryKind.FOLDERS -> filteredFolders.flatMap { pair -> pair.second.map { it.id } }
-                PickerTabEntryKind.GENRES -> filteredGenres.flatMap { pair -> pair.second.map { it.id } }
+                PickerTabEntryKind.FOLDERS -> filteredFolders.flatMap { fld -> fld.tracks.map { it.id } }
+                PickerTabEntryKind.GENRES -> filteredGenres.flatMap { gen -> gen.tracks.map { it.id } }
             }.distinct()
         }
     }
@@ -769,17 +857,27 @@ fun CadenceLibraryPickerScreen(
                 else -> CadenceSpacing.xl
             }
 
+            val pullRefreshState = rememberPullRefreshState(
+                refreshing = isScanning,
+                onRefresh = { onPullToScan?.invoke() }
+            )
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .then(
+                        if (onPullToScan != null) Modifier.pullRefresh(pullRefreshState)
+                        else Modifier
+                    )
             ) {
                 if (activeDrill != null) {
                     if (drillFilteredTracks.isEmpty()) {
                         EmptyStateView(
                             title = if (normalizedQuery.isNotBlank()) "No Matching Songs" else "Collection Is Empty",
                             subtitle = if (normalizedQuery.isNotBlank()) "No songs match \"$activeQuery\"." else "No tracks available in this collection.",
-                            icon = Icons.Default.Search
+                            icon = Icons.Default.Search,
+                            scrollable = onPullToScan != null
                         )
                     } else {
                         LazyColumn(
@@ -838,9 +936,11 @@ fun CadenceLibraryPickerScreen(
                                         normalizedQuery.isNotBlank() -> "No songs match \"$activeQuery\"."
                                         activeTab == PickerTabEntryKind.SELECTED -> "Tap songs or browse Albums, Artists, or Playlists to add tracks."
                                         activeTab == PickerTabEntryKind.CUSTOM -> "No tracks matched this filter."
+                                        onPullToScan != null -> "Pull down to scan your audio library."
                                         else -> "Scan your audio library first."
                                     },
-                                    icon = Icons.Default.Search
+                                    icon = Icons.Default.Search,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
@@ -883,14 +983,17 @@ fun CadenceLibraryPickerScreen(
                                 EmptyStateView(
                                     title = "No Albums Found",
                                     subtitle = if (normalizedQuery.isNotBlank()) "No albums match \"$activeQuery\"." else "No indexed albums in library.",
-                                    icon = AppIcons.Album
+                                    icon = AppIcons.Album,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
-                                    items(filteredAlbums, key = { (a, _) -> "lp_alb_${a.album}_${a.albumArtist}" }) { (album, tracks) ->
+                                    items(filteredAlbums, key = { item -> "lp_alb_${item.summary.album}_${item.summary.albumArtist}" }) { item ->
+                                        val album = item.summary
+                                        val tracks = item.tracks
                                         val selectedInAlbum = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
                                         val allIn = multiSelect && tracks.isNotEmpty() && selectedInAlbum == tracks.size
                                         val albumMeta = when {
@@ -928,14 +1031,17 @@ fun CadenceLibraryPickerScreen(
                                 EmptyStateView(
                                     title = "No Artists Found",
                                     subtitle = if (normalizedQuery.isNotBlank()) "No artists match \"$activeQuery\"." else "No indexed artists in library.",
-                                    icon = AppIcons.Person
+                                    icon = AppIcons.Person,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
-                                    items(filteredArtists, key = { (a, _) -> "lp_art_${a.artist}" }) { (artist, tracks) ->
+                                    items(filteredArtists, key = { item -> "lp_art_${item.summary.artist}" }) { item ->
+                                        val artist = item.summary
+                                        val tracks = item.tracks
                                         val allIn = multiSelect && tracks.isNotEmpty() && tracks.all { it.id in selectedIdSet }
                                         ArtistRowItem(
                                             artist = artist,
@@ -963,7 +1069,8 @@ fun CadenceLibraryPickerScreen(
                                 EmptyStateView(
                                     title = "No Playlists Found",
                                     subtitle = if (normalizedQuery.isNotBlank()) "No playlists match \"$activeQuery\"." else "Create a playlist first to browse its tracks here.",
-                                    icon = AppIcons.PlaylistPlay
+                                    icon = AppIcons.PlaylistPlay,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
@@ -1028,14 +1135,17 @@ fun CadenceLibraryPickerScreen(
                                 EmptyStateView(
                                     title = "No Folders Found",
                                     subtitle = if (normalizedQuery.isNotBlank()) "No folders match \"$activeQuery\"." else "No audio folders indexed.",
-                                    icon = AppIcons.Folder
+                                    icon = AppIcons.Folder,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
-                                    items(filteredFolders, key = { (f, _) -> "lp_fld_${f.folderPath}" }) { (folder, tracks) ->
+                                    items(filteredFolders, key = { item -> "lp_fld_${item.summary.folderPath}" }) { item ->
+                                        val folder = item.summary
+                                        val tracks = item.tracks
                                         val selectedInFolder = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
                                         val allIn = multiSelect && tracks.isNotEmpty() && selectedInFolder == tracks.size
                                         CollectionListRow(
@@ -1066,14 +1176,17 @@ fun CadenceLibraryPickerScreen(
                                 EmptyStateView(
                                     title = "No Genres Found",
                                     subtitle = if (normalizedQuery.isNotBlank()) "No genres match \"$activeQuery\"." else "No genres indexed.",
-                                    icon = AppIcons.Category
+                                    icon = AppIcons.Category,
+                                    scrollable = onPullToScan != null
                                 )
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(bottom = bottomListPad)
                                 ) {
-                                    items(filteredGenres, key = { (g, _) -> "lp_gen_${g.genre}" }) { (genre, tracks) ->
+                                    items(filteredGenres, key = { item -> "lp_gen_${item.summary.genre}" }) { item ->
+                                        val genre = item.summary
+                                        val tracks = item.tracks
                                         val selectedInGenre = if (multiSelect) tracks.count { it.id in selectedIdSet } else 0
                                         val allIn = multiSelect && tracks.isNotEmpty() && selectedInGenre == tracks.size
                                         CollectionListRow(
@@ -1099,6 +1212,18 @@ fun CadenceLibraryPickerScreen(
                             }
                         }
                     }
+                }
+
+                if (onPullToScan != null) {
+                    PullRefreshIndicator(
+                        refreshing = isScanning,
+                        state = pullRefreshState,
+                        backgroundColor = ext.elevatedSurface,
+                        contentColor = MaterialTheme.colors.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .testTag("library_picker_pull_refresh_indicator")
+                    )
                 }
 
                 Column(
@@ -1199,6 +1324,8 @@ fun PlaylistTrackPickerScreen(
     playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
     playlistTracksById: Map<Long, List<TrackEntity>> = emptyMap(),
     onLoadPlaylistTracks: (suspend (Long) -> List<TrackEntity>)? = null,
+    isScanning: Boolean = false,
+    onPullToScan: (() -> Unit)? = null,
     initialSelectedTrackIds: List<Long> = emptyList(),
     @Suppress("UNUSED_PARAMETER") queueTracks: List<TrackEntity> = emptyList(),
     @Suppress("UNUSED_PARAMETER") searchFabAction: SearchFabAction = SearchFabAction.SMART_SEARCH,
@@ -1215,6 +1342,8 @@ fun PlaylistTrackPickerScreen(
         playlistCoverMap = playlistCoverMap,
         playlistTracksById = playlistTracksById,
         onLoadPlaylistTracks = onLoadPlaylistTracks,
+        isScanning = isScanning,
+        onPullToScan = onPullToScan,
         multiSelect = true,
         initialSelectedTrackIds = initialSelectedTrackIds,
         cancelButtonLabel = "SKIP",
@@ -1276,27 +1405,68 @@ private fun PickerSmartSearchDialog(
     var showSortOptions by remember { mutableStateOf(false) }
     var draftSelectedIds by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
 
-    val autocompleteCache = remember(allTracks) {
-        val artists = allTracks.mapNotNull { it.artist.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val albumArtists = allTracks.mapNotNull { it.albumArtist.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val albums = allTracks.mapNotNull { it.album.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val composers = allTracks.mapNotNull { it.composer.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val genres = allTracks.mapNotNull { it.genre.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val folders = allTracks.mapNotNull { it.folderPath.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        val titles = allTracks.mapNotNull { it.title.trim().takeIf(String::isNotEmpty) }.distinct().sorted()
-        mapOf(
-            SmartField.ARTIST to artists,
-            SmartField.ALBUM_ARTIST to albumArtists.ifEmpty { artists },
-            SmartField.ALBUM to albums,
-            SmartField.COMPOSER to composers,
-            SmartField.GENRE to genres,
-            SmartField.FOLDER_PATH to folders,
-            SmartField.TITLE to titles
-        )
+    val autocompleteCache by produceState(initialValue = emptyMap<SmartField, List<String>>(), allTracks) {
+        value = if (allTracks.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.Default) {
+                fun distinctSorted(selector: (TrackEntity) -> String): List<String> =
+                    allTracks.asSequence()
+                        .map { selector(it).trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                        .toList()
+
+                val artists = distinctSorted { it.artist }
+                val albumArtists = distinctSorted { it.albumArtist }
+                mapOf(
+                    SmartField.ARTIST to artists,
+                    SmartField.ALBUM_ARTIST to albumArtists.ifEmpty { artists },
+                    SmartField.ALBUM to distinctSorted { it.album },
+                    SmartField.COMPOSER to distinctSorted { it.composer },
+                    SmartField.CONDUCTOR to distinctSorted { it.conductor },
+                    SmartField.GENRE to distinctSorted { it.genre },
+                    SmartField.GROUPING to distinctSorted { it.grouping },
+                    SmartField.SUBTITLE to distinctSorted { it.subtitle },
+                    SmartField.LANGUAGE to distinctSorted { it.language },
+                    SmartField.MUSICAL_KEY to distinctSorted { it.musicalKey },
+                    SmartField.RECORD_LABEL to distinctSorted { it.recordLabel },
+                    SmartField.PUBLISHER to distinctSorted { it.publisher },
+                    SmartField.ISRC to distinctSorted { it.isrc },
+                    SmartField.COPYRIGHT to distinctSorted { it.copyright },
+                    SmartField.ENCODER to distinctSorted { it.encoder },
+                    SmartField.CUSTOM_TAGS to allTracks.asSequence()
+                        .flatMap { it.customTags.split(',', ';').asSequence() }
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                        .toList(),
+                    SmartField.FILE_NAME to distinctSorted { it.fileName },
+                    SmartField.FOLDER_NAME to distinctSorted { it.folderName },
+                    SmartField.FOLDER_PATH to distinctSorted { it.folderPath },
+                    SmartField.FORMAT to allTracks.asSequence()
+                        .map { it.format.trim().uppercase() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                        .sortedWith(String.CASE_INSENSITIVE_ORDER)
+                        .toList(),
+                    SmartField.CODEC to distinctSorted { it.codec },
+                    SmartField.TITLE to distinctSorted { it.title }
+                )
+            }
+        }
     }
 
-    val results = remember(draftDef, allTracks) {
-        SmartPlaylistEvaluator.evaluateInMemory(allTracks, draftDef)
+    val results by produceState(initialValue = allTracks, draftDef, allTracks) {
+        value = if (allTracks.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                SmartPlaylistEvaluator.evaluateInMemory(allTracks, draftDef)
+            }
+        }
     }
 
     Dialog(
@@ -1367,6 +1537,16 @@ private fun PickerSmartSearchDialog(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = if (showMiniSelectAll) 80.dp else CadenceSpacing.xxl)
                     ) {
+                        item(key = "picker_smart_quick_filters", contentType = "quick_filters") {
+                            SmartSearchQuickFilterStrip(
+                                definition = draftDef,
+                                onDefinitionChange = { updatedDef ->
+                                    draftLabel = null
+                                    draftDef = updatedDef
+                                }
+                            )
+                        }
+
                         item(key = "picker_smart_rules", contentType = "rules") {
                             RuleGroupEditorCard(
                                 group = draftDef.rootGroup,

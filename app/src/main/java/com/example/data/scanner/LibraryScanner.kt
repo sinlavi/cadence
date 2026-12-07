@@ -172,34 +172,76 @@ class LibraryScanner(
                 if (pendingLyricsByUri.isNotEmpty()) {
                     val entries = pendingLyricsByUri.toMap()
                     pendingLyricsByUri.clear()
+
+                    val unresolvedUris = entries.keys.filter { uriKey ->
+                        flushedByUri[uriKey] == null && existingByUri[uriKey]?.takeIf { it.id > 0L } == null
+                    }
+                    val fetchedByUri = if (unresolvedUris.isNotEmpty()) {
+                        val map = HashMap<String, TrackEntity>(unresolvedUris.size)
+                        unresolvedUris.chunked(500).forEach { chunk ->
+                            db.trackDao().getTracksByUris(chunk).forEach { t ->
+                                map[t.contentUri] = t
+                            }
+                        }
+                        map
+                    } else {
+                        emptyMap()
+                    }
+
+                    val resolvedPairs = ArrayList<Pair<TrackEntity, Pair<String, String>>>(entries.size)
                     for ((uriKey, payload) in entries) {
                         val trk = flushedByUri[uriKey]
                             ?: existingByUri[uriKey]?.takeIf { it.id > 0L }
-                            ?: db.trackDao().getTrackByUri(uriKey)
+                            ?: fetchedByUri[uriKey]
                             ?: continue
-                        val existingLyr = db.lyricsDao().getLyricsForTrack(trk.id)
-                        if (existingLyr?.userEdited == true) continue
-                        val (src, rawText) = payload
-                        val parsed = LrcParser.parse(rawText)
-                        val plain = if (parsed.isSynced) parsed.lines.joinToString("\n") { it.text } else rawText
-                        val synced = if (parsed.isSynced) rawText else ""
-                        if (plain.isBlank() && synced.isBlank()) continue
-                        db.lyricsDao().upsertLyrics(
-                            LyricsEntity(
-                                id = existingLyr?.id ?: 0L,
-                                trackId = trk.id,
-                                fallbackKey = TextNormalizer.fallbackLyricsKey(trk.title, trk.artist),
-                                plainLyrics = plain,
-                                syncedLrc = synced,
-                                isSynced = parsed.isSynced,
-                                source = src,
-                                storageMode = if (src == "external_lrc") "EXTERNAL_LRC" else "EMBEDDED_TAG",
-                                userEdited = false,
-                                updatedAt = System.currentTimeMillis()
+                        resolvedPairs.add(trk to payload)
+                    }
+
+                    if (resolvedPairs.isNotEmpty()) {
+                        val existingLyricsByTrackId = HashMap<Long, LyricsEntity>(resolvedPairs.size)
+                        resolvedPairs.map { it.first.id }.distinct().chunked(500).forEach { idChunk ->
+                            db.lyricsDao().getLyricsForTrackIds(idChunk).forEach { lyr ->
+                                existingLyricsByTrackId[lyr.trackId] = lyr
+                            }
+                        }
+                        val lyricsToUpsert = ArrayList<LyricsEntity>(resolvedPairs.size)
+                        val trackIdsToFlagHasLyrics = ArrayList<Long>(resolvedPairs.size)
+                        val nowTs = System.currentTimeMillis()
+                        for ((trk, payload) in resolvedPairs) {
+                            val existingLyr = existingLyricsByTrackId[trk.id]
+                            if (existingLyr?.userEdited == true) continue
+                            val (src, rawText) = payload
+                            val parsed = LrcParser.parse(rawText)
+                            val plain = if (parsed.isSynced) parsed.lines.joinToString("\n") { it.text } else rawText
+                            val synced = if (parsed.isSynced) rawText else ""
+                            if (plain.isBlank() && synced.isBlank()) continue
+                            lyricsToUpsert.add(
+                                LyricsEntity(
+                                    id = existingLyr?.id ?: 0L,
+                                    trackId = trk.id,
+                                    fallbackKey = TextNormalizer.fallbackLyricsKey(trk.title, trk.artist),
+                                    plainLyrics = plain,
+                                    syncedLrc = synced,
+                                    isSynced = parsed.isSynced,
+                                    source = src,
+                                    storageMode = if (src == "external_lrc") "EXTERNAL_LRC" else "EMBEDDED_TAG",
+                                    userEdited = false,
+                                    updatedAt = nowTs
+                                )
                             )
-                        )
-                        if (!trk.hasLyrics) {
-                            db.trackDao().setHasLyrics(trk.id, true)
+                            if (!trk.hasLyrics) {
+                                trackIdsToFlagHasLyrics.add(trk.id)
+                            }
+                        }
+                        if (lyricsToUpsert.isNotEmpty()) {
+                            lyricsToUpsert.chunked(200).forEach { chunk ->
+                                db.lyricsDao().upsertLyricsList(chunk)
+                            }
+                        }
+                        if (trackIdsToFlagHasLyrics.isNotEmpty()) {
+                            trackIdsToFlagHasLyrics.distinct().chunked(500).forEach { chunk ->
+                                db.trackDao().setHasLyricsForIds(chunk, true)
+                            }
                         }
                     }
                 }
@@ -392,7 +434,7 @@ class LibraryScanner(
                             }
                             updated++
 
-                            if (newTracksBatch.size + updateTracksBatch.size >= 40) {
+                            if (newTracksBatch.size + updateTracksBatch.size >= 80) {
                                 flushBatches()
                                 _scanState.value = ScanProgressState(true, scanned, updated, "Indexed $scanned tracks...", permStatus.summaryLabel)
                                 yield()
@@ -434,7 +476,7 @@ class LibraryScanner(
                             if (scanned % 60 == 0 || u > 0) {
                                 _scanState.value = ScanProgressState(true, scanned, updated, "Storage: $name", permStatus.summaryLabel)
                             }
-                            if (newTracksBatch.size + updateTracksBatch.size >= 30) {
+                            if (newTracksBatch.size + updateTracksBatch.size >= 80) {
                                 flushBatches()
                                 yield()
                             }
@@ -480,7 +522,7 @@ class LibraryScanner(
                         if (scanned % 25 == 0 || u > 0) {
                             _scanState.value = ScanProgressState(true, scanned, updated, "Folder: $name", permStatus.summaryLabel)
                         }
-                        if (newTracksBatch.size + updateTracksBatch.size >= 30) {
+                        if (newTracksBatch.size + updateTracksBatch.size >= 80) {
                             flushBatches()
                             yield()
                         }
@@ -529,6 +571,7 @@ class LibraryScanner(
     private suspend fun deduplicateDatabaseTracks(tracks: List<TrackEntity>): List<TrackEntity> {
         if (tracks.size <= 1) return tracks
         val keepList = ArrayList<TrackEntity>(tracks.size)
+        val tracksToUpdate = mutableListOf<TrackEntity>()
         val deleteIds = mutableListOf<Long>()
         val byPath = HashMap<String, Int>(tracks.size)
         val bySig = HashMap<String, Int>(tracks.size)
@@ -577,12 +620,17 @@ class LibraryScanner(
                 )
                 keepList[existingIdx] = merged
                 if (merged != winner) {
-                    db.trackDao().updateTrack(merged)
+                    tracksToUpdate.add(merged)
                 }
                 deleteIds.add(loser.id)
             }
         }
 
+        if (tracksToUpdate.isNotEmpty()) {
+            tracksToUpdate.chunked(200).forEach { chunk ->
+                db.trackDao().updateTracks(chunk)
+            }
+        }
         if (deleteIds.isNotEmpty()) {
             deleteIds.chunked(400).forEach { chunk ->
                 db.trackDao().deleteTracksByIds(chunk)

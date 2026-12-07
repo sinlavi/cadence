@@ -754,7 +754,21 @@ fun NowPlayingScreen(
 
             val gesturePrefs = LocalGesturePrefs.current
             val coverMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
-            if (!showInlineLyrics) {
+            val reduceInlineMotion = ext.isLiteSpeed || ext.config.reducedMotion
+            AnimatedContent(
+                targetState = showInlineLyrics,
+                transitionSpec = {
+                    if (reduceInlineMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
+                            .togetherWith(fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                    }
+                },
+                label = "np_cover_lyrics_toggle"
+            ) { showingInlineLyrics ->
+            if (!showingInlineLyrics) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = ext.surfaceHigh,
@@ -1178,6 +1192,7 @@ fun NowPlayingScreen(
                     }
                     coverMenuSlot()
                 }
+            }
             }
         }
 
@@ -4138,18 +4153,43 @@ private fun InlineLyricsLazyList(
             ) { idx, line ->
                 val isActive = idx == activeLineIdx
                 val isLineSelected = idx in selectedInlineIndices
+                val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
+                val rowBg by animateColorAsState(
+                    targetValue = when {
+                        isLineSelected -> ext.primaryContainer.copy(alpha = 0.55f)
+                        isActive && karaokeEnabled -> accentColor.copy(alpha = 0.14f)
+                        isActive -> accentColor.copy(alpha = 0.08f)
+                        else -> Color.Transparent
+                    },
+                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    label = "inline_lyric_row_bg"
+                )
+                val targetLineColor = when {
+                    isLineSelected -> ext.onPrimaryContainer
+                    isActive -> accentColor
+                    isSynced -> MaterialTheme.colors.onBackground.copy(alpha = 0.55f)
+                    else -> MaterialTheme.colors.onBackground.copy(alpha = 0.90f)
+                }
+                val lineTextColor by animateColorAsState(
+                    targetValue = targetLineColor,
+                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    label = "inline_lyric_text_color"
+                )
+                val lineFocusScale by animateFloatAsState(
+                    targetValue = if (isActive && !inlineSelectionMode) 1.025f else 1f,
+                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    label = "inline_lyric_focus_scale"
+                )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = lineFocusScale
+                                scaleY = lineFocusScale
+                            }
                             .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                when {
-                                    isLineSelected -> ext.primaryContainer.copy(alpha = 0.55f)
-                                    isActive && karaokeEnabled -> accentColor.copy(alpha = 0.12f)
-                                    else -> Color.Transparent
-                                }
-                            )
+                            .background(rowBg)
                             .combinedClickable(
                                 onClick = {
                                     if (inlineSelectionMode) {
@@ -4187,12 +4227,7 @@ private fun InlineLyricsLazyList(
                                 } else {
                                     MaterialTheme.typography.subtitle1
                                 },
-                                color = when {
-                                    isLineSelected -> ext.onPrimaryContainer
-                                    isActive -> accentColor
-                                    isSynced -> MaterialTheme.colors.onBackground.copy(alpha = 0.55f)
-                                    else -> MaterialTheme.colors.onBackground.copy(alpha = 0.90f)
-                                },
+                                color = lineTextColor,
                                 modifier = Modifier.weight(1f)
                             )
                         }

@@ -2,6 +2,16 @@ package com.example.ui.screens
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1196,22 +1206,36 @@ internal fun TimelineSyncEditorContent(
                                 }
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                             } else {
+                                val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
+                                val rowBgColor by animateColorAsState(
+                                    targetValue = when {
+                                        isFocused -> ext.primaryContainer.copy(alpha = 0.28f)
+                                        isLive -> ext.secondaryContainer.copy(alpha = 0.22f)
+                                        else -> MaterialTheme.colors.surface
+                                    },
+                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                                    label = "sync_row_bg"
+                                )
+                                val focusBarWidth by animateDpAsState(
+                                    targetValue = if (isFocused) 3.dp else 0.dp,
+                                    animationSpec = if (reduceMotion) snap() else tween(180, easing = FastOutSlowInEasing),
+                                    label = "sync_focus_bar_width"
+                                )
+                                val lineTextColor by animateColorAsState(
+                                    targetValue = if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                    animationSpec = if (reduceMotion) snap() else tween(200, easing = FastOutSlowInEasing),
+                                    label = "sync_line_text_color"
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(
-                                            when {
-                                                isFocused -> ext.primaryContainer.copy(alpha = 0.28f)
-                                                isLive -> ext.secondaryContainer.copy(alpha = 0.22f)
-                                                else -> MaterialTheme.colors.surface
-                                            }
-                                        )
+                                        .background(rowBgColor)
                                         .clickable { onSelectedLineIdxChange(idx) }
                                         .testTag("sync_line_row_$idx")
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(if (isFocused) 3.dp else 0.dp)
+                                            .width(focusBarWidth)
                                             .background(MaterialTheme.colors.primary)
                                     )
                                     Column(
@@ -1255,7 +1279,7 @@ internal fun TimelineSyncEditorContent(
                                                         onUpdateLines(m)
                                                     },
                                                     textStyle = MaterialTheme.typography.body1.copy(
-                                                        color = if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
+                                                        color = lineTextColor,
                                                         fontWeight = if (isFocused || isLive) FontWeight.Medium else FontWeight.Normal,
                                                         lineHeight = 22.sp
                                                     ),
@@ -1321,7 +1345,11 @@ internal fun TimelineSyncEditorContent(
                                                         style = MaterialTheme.typography.overline.tabular(),
                                                         color = ext.subtleText
                                                     )
-                                                    if (isLive) {
+                                                    AnimatedVisibility(
+                                                        visible = isLive,
+                                                        enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else fadeIn(tween(180)) + expandHorizontally(tween(180)),
+                                                        exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else fadeOut(tween(140)) + shrinkHorizontally(tween(140))
+                                                    ) {
                                                         Text(
                                                             text = "PLAYING",
                                                             style = MaterialTheme.typography.overline,

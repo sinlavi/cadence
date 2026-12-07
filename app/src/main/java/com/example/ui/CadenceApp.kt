@@ -3787,6 +3787,7 @@ fun CadenceApp(
                             val allTracksForPicker by viewModel.allTracks.collectAsStateWithLifecycle()
                             val playlistsForPicker by viewModel.playlists.collectAsStateWithLifecycle()
                             val playlistCoverMapForPicker by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+                            val scanStateForPicker by viewModel.scanState.collectAsStateWithLifecycle()
                             PlaylistTrackPickerScreen(
                                 playlistName = pickerState.playlistName,
                                 allTracks = allTracksForPicker,
@@ -3795,6 +3796,8 @@ fun CadenceApp(
                                 onLoadPlaylistTracks = { plId ->
                                     viewModel.container.database.playlistDao().getPlaylistTracksOnce(plId)
                                 },
+                                isScanning = scanStateForPicker.isScanning,
+                                onPullToScan = { viewModel.pullToScanLibrary() },
                                 initialSelectedTrackIds = pickerState.preselectedTrackIds,
                                 onConfirm = { pickedIds ->
                                     viewModel.applyPlaylistTrackPickerSelection(
