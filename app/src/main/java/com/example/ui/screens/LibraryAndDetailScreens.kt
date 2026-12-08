@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.minimumInteractiveComponentSize
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -903,7 +904,14 @@ fun LibraryScreen(
         val listFabBottomPad = if (fabOverlayBottomPad > 0.dp) fabOverlayBottomPad else CadenceSpacing.xl
         val gridFabBottomPad = if (fabOverlayBottomPad > 0.dp) fabOverlayBottomPad else hPad
 
+        val libraryTabGesturePrefs = remember(gesturePrefs) {
+            gesturePrefs.copy(
+                swipeTrackRowActions = false,
+                swipeCollectionRowActions = false
+            )
+        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        CompositionLocalProvider(LocalGesturePrefs provides libraryTabGesturePrefs) {
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = if (ext.isLiteSpeed) 0 else 1,
@@ -1158,10 +1166,6 @@ fun LibraryScreen(
                                             },
                                             onMoreClick = { onTrackMore(track) },
                                             onToggleFavorite = { viewModel.toggleFavorite(track) },
-                                            onSwipeAddToQueue = {
-                                                viewModel.container.playerConnection.addToEnd(listOf(track))
-                                                viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            },
                                             modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                         )
                                     }
@@ -1343,14 +1347,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(album)) },
-                                        onSwipeAddToQueue = {
-                                            viewModel.playFilteredTracks(
-                                                addToEnd = true,
-                                                successMessage = "Added album to queue: ${TextNormalizer.stripUrlsForDisplay(album.album, true)}"
-                                            ) {
-                                                it.album == album.album && (it.albumArtist.ifBlank { it.artist }) == album.albumArtist
-                                            }
-                                        },
                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
@@ -1493,12 +1489,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - folder.folderPath else selectedCollectionKeys + folder.folderPath
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(folder)) },
-                                        onSwipeAddToQueue = {
-                                            viewModel.playFilteredTracks(
-                                                addToEnd = true,
-                                                successMessage = "Added folder to queue: ${folder.folderName}"
-                                            ) { it.folderPath == folder.folderPath }
-                                        },
                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
@@ -1611,12 +1601,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - g.genre else selectedCollectionKeys + g.genre
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Genre(g)) },
-                                        onSwipeAddToQueue = {
-                                            viewModel.playFilteredTracks(
-                                                addToEnd = true,
-                                                successMessage = "Added genre to queue: ${g.genre}"
-                                            ) { it.genre.equals(g.genre, ignoreCase = true) }
-                                        },
                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
@@ -1729,12 +1713,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - k else selectedCollectionKeys + k
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Year(y)) },
-                                        onSwipeAddToQueue = {
-                                            viewModel.playFilteredTracks(
-                                                addToEnd = true,
-                                                successMessage = "Added $k tracks to queue"
-                                            ) { it.year == y.year }
-                                        },
                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
@@ -2011,10 +1989,6 @@ fun LibraryScreen(
                                             },
                                             onMoreClick = { onTrackMore(track) },
                                             onToggleFavorite = { viewModel.toggleFavorite(track) },
-                                            onSwipeAddToQueue = {
-                                                viewModel.container.playerConnection.addToEnd(listOf(track))
-                                                viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            },
                                             modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                         )
                                     }
@@ -2045,6 +2019,7 @@ fun LibraryScreen(
                     onOpenSettings = onOpenSettings
                 )
             }
+        }
         }
         if (showLibrarySearchFab || showLibrarySelectAllFab) {
             val isPlaylistsTab = selectedTab == LibraryTabKey.PLAYLISTS
@@ -2395,15 +2370,6 @@ private fun ArtistListPane(
                         },
                         onLongClick = { onToggleSelect(artist.artist) },
                         onMoreClick = { onMore(artist) },
-                        onSwipeAddToQueue = {
-                            viewModel.playArtistTracks(
-                                artistName = artist.artist,
-                                isAlbumArtist = isAlbumArtist,
-                                splitEnabled = textPrefs.splitArtistNames,
-                                playNext = false,
-                                successMessage = "Added artist to queue: ${TextNormalizer.stripUrlsForDisplay(artist.artist, textPrefs.stripUrlsFromTags)}"
-                            )
-                        },
                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                     )
                 }

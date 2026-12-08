@@ -616,17 +616,6 @@ fun PlaylistsLibraryPane(
                                     selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                                 },
                                 onMoreClick = { onPlaylistMore(pl) },
-                                onSwipeAddToQueue = {
-                                    scope.launch {
-                                        val tracks = withContext(Dispatchers.IO) {
-                                            viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
-                                        }
-                                        if (tracks.isNotEmpty()) {
-                                            viewModel.container.playerConnection.addToEnd(tracks)
-                                            viewModel.showMessage("Added \"${pl.name}\" to queue.")
-                                        }
-                                    }
-                                },
                                 modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     .testTag("playlist_card_${pl.id}")
                             )
