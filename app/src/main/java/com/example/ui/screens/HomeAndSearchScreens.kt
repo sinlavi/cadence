@@ -2344,7 +2344,7 @@ fun SearchScreen(
         CadenceInlineSearchBar(
             query = query,
             onQueryChange = { viewModel.updateSearchQuery(it) },
-            placeholder = "Search songs, artists, albums, folders...",
+            placeholder = "Search songs, artists, albums, lyrics...",
             resultCount = totalMatchCount,
             onClose = onCloseToHome,
             autoFocus = true,

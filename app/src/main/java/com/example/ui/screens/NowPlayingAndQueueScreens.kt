@@ -205,6 +205,7 @@ import com.example.ui.components.KaraokeSweepText
 import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalFocusZoomOverlayHost
 import com.example.ui.components.LocalGesturePrefs
+import com.example.ui.components.PlayerBottomNavBar
 import com.example.ui.components.RowSwipeAction
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SwipeableRowContainer
@@ -2180,101 +2181,17 @@ fun NowPlayingScreen(
                         }
                     }
                 }
-            Divider(color = ext.dividerColor, thickness = 0.6.dp)
-            BottomNavigation(
-                backgroundColor = MaterialTheme.colors.surface,
-                contentColor = MaterialTheme.colors.onSurface,
-                elevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-            ) {
-                BottomNavigationItem(
-                    selected = false,
-                    onClick = onOpenQueue,
-                    icon = { Icon(AppIcons.QueueMusic, contentDescription = "Queue", modifier = Modifier.size(20.dp)) },
-                    label = {
-                        Text(
-                            text = "Queue",
-                            style = MaterialTheme.typography.overline,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    selectedContentColor = accentColor,
-                    unselectedContentColor = ext.subtleText,
-                    modifier = Modifier.testTag("np_queue_btn")
-                )
-                BottomNavigationItem(
-                    selected = showInlineLyrics,
-                    onClick = { onOpenLyrics(track.id) },
-                    icon = { Icon(AppIcons.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(20.dp)) },
-                    label = {
-                        Text(
-                            text = "Lyrics",
-                            style = MaterialTheme.typography.overline,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    selectedContentColor = accentColor,
-                    unselectedContentColor = ext.subtleText,
-                    modifier = Modifier.testTag("np_lyrics_btn")
-                )
-                BottomNavigationItem(
-                    selected = eqState.enabled,
-                    onClick = onOpenEqualizer,
-                    icon = { Icon(AppIcons.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(20.dp)) },
-                    label = {
-                        Text(
-                            text = "EQ",
-                            style = MaterialTheme.typography.overline,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    selectedContentColor = accentColor,
-                    unselectedContentColor = ext.subtleText,
-                    modifier = Modifier.testTag("np_eq_btn")
-                )
-                BottomNavigationItem(
-                    selected = false,
-                    onClick = { onOpenTagEditor(track.id) },
-                    icon = { Icon(AppIcons.Label, contentDescription = "Track Details & Tags", modifier = Modifier.size(20.dp)) },
-                    label = {
-                        Text(
-                            text = "Tags",
-                            style = MaterialTheme.typography.overline,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    selectedContentColor = accentColor,
-                    unselectedContentColor = ext.subtleText,
-                    modifier = Modifier.testTag("np_tags_btn")
-                )
-                BottomNavigationItem(
-                    selected = false,
-                    onClick = { viewModel.shareTracks(listOf(track)) },
-                    icon = { Icon(Icons.Default.Share, contentDescription = "Share Track", modifier = Modifier.size(20.dp)) },
-                    label = {
-                        Text(
-                            text = "Share",
-                            style = MaterialTheme.typography.overline,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    selectedContentColor = accentColor,
-                    unselectedContentColor = ext.subtleText,
-                    modifier = Modifier.testTag("np_share_btn")
-                )
-            }
+            PlayerBottomNavBar(
+                activeTab = null,
+                accentColor = accentColor,
+                lyricsActiveOverride = showInlineLyrics,
+                eqActiveOverride = eqState.enabled,
+                onOpenQueue = onOpenQueue,
+                onOpenLyrics = { onOpenLyrics(track.id) },
+                onOpenEqualizer = onOpenEqualizer,
+                onOpenTagEditor = { onOpenTagEditor(track.id) },
+                onShare = { viewModel.shareTracks(listOf(track)) }
+            )
         }
     }
     }

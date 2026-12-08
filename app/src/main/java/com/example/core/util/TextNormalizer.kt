@@ -176,6 +176,39 @@ object TextNormalizer {
         return sb.toString()
     }
 
+    fun stripLrcTagsAndNormalize(plainLyrics: String, syncedLrc: String): String {
+        val plain = plainLyrics.trim()
+        if (plain.isNotEmpty()) {
+            return normalizeForSearch(plain)
+        }
+        val synced = syncedLrc.trim()
+        if (synced.isEmpty()) return ""
+        val sb = StringBuilder(synced.length)
+        var i = 0
+        val len = synced.length
+        while (i < len) {
+            val ch = synced[i]
+            if (ch == '[') {
+                val close = synced.indexOf(']', i + 1)
+                if (close > i) {
+                    i = close + 1
+                    sb.append(' ')
+                    continue
+                }
+            } else if (ch == '<') {
+                val close = synced.indexOf('>', i + 1)
+                if (close > i) {
+                    i = close + 1
+                    sb.append(' ')
+                    continue
+                }
+            }
+            sb.append(ch)
+            i++
+        }
+        return normalizeForSearch(sb.toString())
+    }
+
     fun similarity(a: String, b: String): Float {
         val na = normalizeForSearch(a)
         val nb = normalizeForSearch(b)

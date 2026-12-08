@@ -150,7 +150,12 @@ interface TrackDao {
             album LIKE '%' || :raw || '%' OR
             genre LIKE '%' || :raw || '%' OR
             composer LIKE '%' || :raw || '%' OR
-            folderName LIKE '%' || :raw || '%'
+            folderName LIKE '%' || :raw || '%' OR
+            id IN (
+                SELECT trackId FROM lyrics_entries
+                WHERE plainLyrics LIKE '%' || :raw || '%'
+                   OR syncedLrc LIKE '%' || :raw || '%'
+            )
         )
         ORDER BY playCount DESC, title COLLATE NOCASE ASC
         LIMIT 250
@@ -440,6 +445,9 @@ interface LyricsDao {
     @Query("SELECT trackId FROM lyrics_entries WHERE isSynced = 1 OR plainLyrics != ''")
     fun observeTrackIdsWithLyrics(): Flow<List<Long>>
 
+    @Query("SELECT trackId, plainLyrics, syncedLrc FROM lyrics_entries WHERE plainLyrics != '' OR syncedLrc != ''")
+    fun observeAllLyricsForSearch(): Flow<List<LyricsSearchTuple>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLyrics(entry: LyricsEntity): Long
 
@@ -449,6 +457,12 @@ interface LyricsDao {
     @Query("DELETE FROM lyrics_entries WHERE trackId = :trackId")
     suspend fun deleteLyricsForTrack(trackId: Long)
 }
+
+data class LyricsSearchTuple(
+    val trackId: Long,
+    val plainLyrics: String,
+    val syncedLrc: String
+)
 
 @Dao
 interface QueueDao {

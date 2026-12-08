@@ -111,6 +111,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
+import androidx.compose.material.BottomNavigation
+import androidx.compose.material.BottomNavigationItem
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
@@ -8969,7 +8971,7 @@ fun rememberRankedAutocompleteMatches(
     rawQuery: String,
     indexedSuggestions: List<TextNormalizer.IndexedSuggestion>,
     plainSuggestions: List<String> = emptyList(),
-    limit: Int = 8,
+    limit: Int = 3,
     multiTokenComma: Boolean = false
 ): List<TextNormalizer.ScoredAutocompleteMatch> {
     val effectiveIndexed = remember(indexedSuggestions, plainSuggestions) {
@@ -9028,44 +9030,18 @@ fun CadenceAutocompleteDropdown(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
+    val visibleMatches = remember(matches) { matches.take(3) }
     DropdownMenu(
-        expanded = expanded && matches.isNotEmpty(),
+        expanded = expanded && visibleMatches.isNotEmpty(),
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = false),
         modifier = modifier
             .widthIn(min = anchorWidthDp.coerceAtLeast(200.dp), max = anchorWidthDp.coerceAtLeast(340.dp))
-            .heightIn(max = 256.dp)
+            .heightIn(max = 180.dp)
             .background(ext.elevatedSurface)
             .testTag("${testTagPrefix}_dropdown")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)
-        ) {
-            Text(
-                text = "Suggestions (${matches.size})",
-                style = MaterialTheme.typography.overline,
-                color = ext.subtleText,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .size(28.dp)
-                    .testTag("${testTagPrefix}_dismiss_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close suggestions",
-                    tint = ext.subtleText,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-        }
-        Divider(color = ext.dividerColor, thickness = 0.6.dp)
-        matches.forEachIndexed { index, match ->
+        visibleMatches.forEachIndexed { index, match ->
             DropdownMenuItem(
                 onClick = { onSelect(match.value) },
                 modifier = Modifier
@@ -9119,9 +9095,130 @@ fun CadenceAutocompleteDropdown(
                     }
                 }
             }
-            if (index < matches.lastIndex) {
+            if (index < visibleMatches.lastIndex) {
                 Divider(color = ext.dividerColor.copy(alpha = 0.5f), thickness = 0.5.dp)
             }
+        }
+    }
+}
+
+enum class PlayerNavTab {
+    QUEUE,
+    LYRICS,
+    EQ,
+    TAGS
+}
+
+@Composable
+fun PlayerBottomNavBar(
+    activeTab: PlayerNavTab? = null,
+    accentColor: Color = MaterialTheme.colors.primary,
+    lyricsActiveOverride: Boolean = false,
+    eqActiveOverride: Boolean = false,
+    onOpenQueue: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenTagEditor: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    Column(modifier = modifier.fillMaxWidth()) {
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        BottomNavigation(
+            backgroundColor = MaterialTheme.colors.surface,
+            contentColor = MaterialTheme.colors.onSurface,
+            elevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .testTag("player_bottom_nav")
+        ) {
+            BottomNavigationItem(
+                selected = activeTab == PlayerNavTab.QUEUE,
+                onClick = onOpenQueue,
+                icon = { Icon(AppIcons.QueueMusic, contentDescription = "Queue", modifier = Modifier.size(20.dp)) },
+                label = {
+                    Text(
+                        text = "Queue",
+                        style = MaterialTheme.typography.overline,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selectedContentColor = accentColor,
+                unselectedContentColor = ext.subtleText,
+                modifier = Modifier.testTag("np_queue_btn")
+            )
+            BottomNavigationItem(
+                selected = activeTab == PlayerNavTab.LYRICS || lyricsActiveOverride,
+                onClick = onOpenLyrics,
+                icon = { Icon(AppIcons.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(20.dp)) },
+                label = {
+                    Text(
+                        text = "Lyrics",
+                        style = MaterialTheme.typography.overline,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selectedContentColor = accentColor,
+                unselectedContentColor = ext.subtleText,
+                modifier = Modifier.testTag("np_lyrics_btn")
+            )
+            BottomNavigationItem(
+                selected = activeTab == PlayerNavTab.EQ || eqActiveOverride,
+                onClick = onOpenEqualizer,
+                icon = { Icon(AppIcons.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(20.dp)) },
+                label = {
+                    Text(
+                        text = "EQ",
+                        style = MaterialTheme.typography.overline,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selectedContentColor = accentColor,
+                unselectedContentColor = ext.subtleText,
+                modifier = Modifier.testTag("np_eq_btn")
+            )
+            BottomNavigationItem(
+                selected = activeTab == PlayerNavTab.TAGS,
+                onClick = onOpenTagEditor,
+                icon = { Icon(AppIcons.Label, contentDescription = "Track Details & Tags", modifier = Modifier.size(20.dp)) },
+                label = {
+                    Text(
+                        text = "Tags",
+                        style = MaterialTheme.typography.overline,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selectedContentColor = accentColor,
+                unselectedContentColor = ext.subtleText,
+                modifier = Modifier.testTag("np_tags_btn")
+            )
+            BottomNavigationItem(
+                selected = false,
+                onClick = onShare,
+                icon = { Icon(Icons.Default.Share, contentDescription = "Share Track", modifier = Modifier.size(20.dp)) },
+                label = {
+                    Text(
+                        text = "Share",
+                        style = MaterialTheme.typography.overline,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                selectedContentColor = accentColor,
+                unselectedContentColor = ext.subtleText,
+                modifier = Modifier.testTag("np_share_btn")
+            )
         }
     }
 }

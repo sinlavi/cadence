@@ -19,10 +19,10 @@ sealed interface CadenceRoute {
     @Serializable data object Playlists : CadenceRoute
     @Serializable data class Settings(val initialCategory: String = "") : CadenceRoute
     @Serializable data object NowPlaying : CadenceRoute
-    @Serializable data object Queue : CadenceRoute
-    @Serializable data class Lyrics(val trackId: Long, val startInEditor: Boolean = false, val autoFetchOnline: Boolean = false) : CadenceRoute
-    @Serializable data class TagEditor(val trackIdsCsv: String, val startInDetails: Boolean = false, val autoFetchOnline: Boolean = false) : CadenceRoute
-    @Serializable data class Equalizer(val scrollToKaraoke: Boolean = false) : CadenceRoute
+    @Serializable data class Queue(val fromPlayerNav: Boolean = false) : CadenceRoute
+    @Serializable data class Lyrics(val trackId: Long, val startInEditor: Boolean = false, val autoFetchOnline: Boolean = false, val fromPlayerNav: Boolean = false) : CadenceRoute
+    @Serializable data class TagEditor(val trackIdsCsv: String, val startInDetails: Boolean = false, val autoFetchOnline: Boolean = false, val fromPlayerNav: Boolean = false) : CadenceRoute
+    @Serializable data class Equalizer(val scrollToKaraoke: Boolean = false, val fromPlayerNav: Boolean = false) : CadenceRoute
     @Serializable data object ThemeGenerator : CadenceRoute
     @Serializable data class Tools(val initialTab: Int = 0, val mergeTrackIdsCsv: String = "") : CadenceRoute
     @Serializable data object ToolsHub : CadenceRoute

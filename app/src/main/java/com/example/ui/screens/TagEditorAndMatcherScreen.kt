@@ -2169,7 +2169,7 @@ private fun TagFieldRow(
         rawQuery = value,
         indexedSuggestions = indexedSuggestions,
         plainSuggestions = suggestions,
-        limit = 8
+        limit = 3
     )
     val showMenu = focused && rankedMatches.isNotEmpty() && dismissedForValue != value
     val anchorWidthDp = with(density) { anchorWidthPx.toDp() }

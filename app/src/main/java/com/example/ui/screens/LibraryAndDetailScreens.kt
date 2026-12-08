@@ -373,6 +373,10 @@ fun LibraryScreen(
 
     val normFilter = remember(filterQuery) { TextNormalizer.normalizeForSearch(filterQuery.trim()) }
     val filterTokens = remember(normFilter) { TextNormalizer.splitSearchTokens(normFilter) }
+    val lyricsSearchIndex by remember(warmSongs || warmCollections, filterTokens.isNotEmpty()) {
+        if (filterTokens.isNotEmpty()) viewModel.lyricsSearchIndex
+        else kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val (albumsSort, albumsSortDir) = settings.effectiveCollectionSort("lib_ALBUMS", CollectionSortOption.NAME_ASC)
     val (artistsSort, artistsSortDir) = settings.effectiveCollectionSort("lib_ARTISTS", CollectionSortOption.NAME_ASC)
     val (albumArtistsSort, albumArtistsSortDir) = settings.effectiveCollectionSort("lib_ALBUM_ARTISTS", CollectionSortOption.NAME_ASC)
@@ -381,15 +385,18 @@ fun LibraryScreen(
     val (genresSort, genresSortDir) = settings.effectiveCollectionSort("lib_GENRES", CollectionSortOption.NAME_ASC)
     val (yearsSort, yearsSortDir) = settings.effectiveCollectionSort("lib_YEARS", CollectionSortOption.YEAR_DESC)
 
-    val filteredSongs = remember(songs, filterTokens) {
+    val activeLyricsForFilter = if (filterTokens.isNotEmpty()) lyricsSearchIndex else emptyMap()
+    val filteredSongs = remember(songs, normFilter, filterTokens, activeLyricsForFilter) {
         if (filterTokens.isEmpty()) {
             songs
         } else {
-            songs.filter {
-                val hay = it.normalizedSearch.ifBlank {
-                    TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
-                }
-                TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
+            songs.filter { tr ->
+                com.example.ui.viewmodel.trackMatchesQueryWithLyrics(
+                    track = tr,
+                    lyricNorm = activeLyricsForFilter[tr.id],
+                    normQuery = normFilter,
+                    tokens = filterTokens
+                )
             }
         }
     }
@@ -497,12 +504,14 @@ fun LibraryScreen(
             indexedSmartViews.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
     }
-    val filteredSmartViewTracks = remember(smartViewTracks, filterTokens) {
-        if (filterTokens.isEmpty()) smartViewTracks else smartViewTracks.filter {
-            val hay = it.normalizedSearch.ifBlank {
-                TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
-            }
-            TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
+    val filteredSmartViewTracks = remember(smartViewTracks, normFilter, filterTokens, activeLyricsForFilter) {
+        if (filterTokens.isEmpty()) smartViewTracks else smartViewTracks.filter { tr ->
+            com.example.ui.viewmodel.trackMatchesQueryWithLyrics(
+                track = tr,
+                lyricNorm = activeLyricsForFilter[tr.id],
+                normQuery = normFilter,
+                tokens = filterTokens
+            )
         }
     }
 
@@ -817,7 +826,7 @@ fun LibraryScreen(
 
         if (selectedTab != LibraryTabKey.BOOKMARKS && selectedTab != LibraryTabKey.TOOLS) {
             val searchPlaceholder = when (selectedTab) {
-                LibraryTabKey.SONGS -> "Filter songs, artists, albums..."
+                LibraryTabKey.SONGS -> "Filter songs, artists, albums, lyrics..."
                 LibraryTabKey.ALBUMS -> "Filter albums or album artists..."
                 LibraryTabKey.ARTISTS -> "Filter artists..."
                 LibraryTabKey.PLAYLISTS -> "Filter playlists or smart rules..."
@@ -1149,10 +1158,6 @@ fun LibraryScreen(
                                             },
                                             onMoreClick = { onTrackMore(track) },
                                             onToggleFavorite = { viewModel.toggleFavorite(track) },
-                                            onSwipePlayNext = {
-                                                viewModel.container.playerConnection.addPlayNext(listOf(track))
-                                                viewModel.showMessage("Playing next: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            },
                                             onSwipeAddToQueue = {
                                                 viewModel.container.playerConnection.addToEnd(listOf(track))
                                                 viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
@@ -1338,14 +1343,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(album)) },
-                                        onSwipePlayNext = {
-                                            viewModel.playFilteredTracks(
-                                                playNext = true,
-                                                successMessage = "Playing next: ${TextNormalizer.stripUrlsForDisplay(album.album, true)}"
-                                            ) {
-                                                it.album == album.album && (it.albumArtist.ifBlank { it.artist }) == album.albumArtist
-                                            }
-                                        },
                                         onSwipeAddToQueue = {
                                             viewModel.playFilteredTracks(
                                                 addToEnd = true,
@@ -1496,12 +1493,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - folder.folderPath else selectedCollectionKeys + folder.folderPath
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(folder)) },
-                                        onSwipePlayNext = {
-                                            viewModel.playFilteredTracks(
-                                                playNext = true,
-                                                successMessage = "Playing next: ${folder.folderName}"
-                                            ) { it.folderPath == folder.folderPath }
-                                        },
                                         onSwipeAddToQueue = {
                                             viewModel.playFilteredTracks(
                                                 addToEnd = true,
@@ -1620,12 +1611,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - g.genre else selectedCollectionKeys + g.genre
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Genre(g)) },
-                                        onSwipePlayNext = {
-                                            viewModel.playFilteredTracks(
-                                                playNext = true,
-                                                successMessage = "Playing next: ${g.genre}"
-                                            ) { it.genre.equals(g.genre, ignoreCase = true) }
-                                        },
                                         onSwipeAddToQueue = {
                                             viewModel.playFilteredTracks(
                                                 addToEnd = true,
@@ -1744,12 +1729,6 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - k else selectedCollectionKeys + k
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Year(y)) },
-                                        onSwipePlayNext = {
-                                            viewModel.playFilteredTracks(
-                                                playNext = true,
-                                                successMessage = "Playing next: $k"
-                                            ) { it.year == y.year }
-                                        },
                                         onSwipeAddToQueue = {
                                             viewModel.playFilteredTracks(
                                                 addToEnd = true,
@@ -2032,10 +2011,6 @@ fun LibraryScreen(
                                             },
                                             onMoreClick = { onTrackMore(track) },
                                             onToggleFavorite = { viewModel.toggleFavorite(track) },
-                                            onSwipePlayNext = {
-                                                viewModel.container.playerConnection.addPlayNext(listOf(track))
-                                                viewModel.showMessage("Playing next: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            },
                                             onSwipeAddToQueue = {
                                                 viewModel.container.playerConnection.addToEnd(listOf(track))
                                                 viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
@@ -2117,11 +2092,13 @@ fun LibraryScreen(
                             val pool = when {
                                 selectedTab == LibraryTabKey.SONGS -> filteredSongs
                                 selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks
-                                filterTokens.isNotEmpty() -> viewModel.allTracks.value.filter {
-                                    val hay = it.normalizedSearch.ifBlank {
-                                        TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
-                                    }
-                                    TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
+                                filterTokens.isNotEmpty() -> viewModel.allTracks.value.filter { tr ->
+                                    com.example.ui.viewmodel.trackMatchesQueryWithLyrics(
+                                        track = tr,
+                                        lyricNorm = activeLyricsForFilter[tr.id],
+                                        normQuery = normFilter,
+                                        tokens = filterTokens
+                                    )
                                 }
                                 else -> viewModel.allTracks.value
                             }
@@ -2418,15 +2395,6 @@ private fun ArtistListPane(
                         },
                         onLongClick = { onToggleSelect(artist.artist) },
                         onMoreClick = { onMore(artist) },
-                        onSwipePlayNext = {
-                            viewModel.playArtistTracks(
-                                artistName = artist.artist,
-                                isAlbumArtist = isAlbumArtist,
-                                splitEnabled = textPrefs.splitArtistNames,
-                                playNext = true,
-                                successMessage = "Playing next: ${TextNormalizer.stripUrlsForDisplay(artist.artist, textPrefs.stripUrlsFromTags)}"
-                            )
-                        },
                         onSwipeAddToQueue = {
                             viewModel.playArtistTracks(
                                 artistName = artist.artist,
@@ -2537,9 +2505,17 @@ fun TrackCollectionDetailScreen(
         }
     }
 
-    val detailFilterTokens = remember(filterQuery, showFilterBar) {
-        if (showFilterBar) TextNormalizer.splitSearchTokens(TextNormalizer.normalizeForSearch(filterQuery)) else emptyList()
+    val detailNormFilter = remember(filterQuery, showFilterBar) {
+        if (showFilterBar) TextNormalizer.normalizeForSearch(filterQuery) else ""
     }
+    val detailFilterTokens = remember(detailNormFilter) {
+        TextNormalizer.splitSearchTokens(detailNormFilter)
+    }
+    val detailLyricsIndex by remember(viewModel, detailFilterTokens.isNotEmpty()) {
+        if (viewModel != null && detailFilterTokens.isNotEmpty()) viewModel.lyricsSearchIndex
+        else kotlinx.coroutines.flow.flowOf(emptyMap())
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val activeDetailLyrics = if (detailFilterTokens.isNotEmpty()) detailLyricsIndex else emptyMap()
     val originalTrackIndexById = remember(tracks) {
         HashMap<Long, Int>(tracks.size).apply {
             tracks.forEachIndexed { idx, tr ->
@@ -2547,12 +2523,14 @@ fun TrackCollectionDetailScreen(
             }
         }
     }
-    val displayedRows = remember(orderedRows, detailFilterTokens, trackSortIdx, trackSortAsc) {
+    val displayedRows = remember(orderedRows, detailNormFilter, detailFilterTokens, activeDetailLyrics, trackSortIdx, trackSortAsc) {
         val filtered = if (detailFilterTokens.isEmpty()) orderedRows else orderedRows.filter { (_, t) ->
-            val hay = t.normalizedSearch.ifBlank {
-                TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album}")
-            }
-            TextNormalizer.matchesAllSearchTokens(hay, detailFilterTokens)
+            com.example.ui.viewmodel.trackMatchesQueryWithLyrics(
+                track = t,
+                lyricNorm = activeDetailLyrics[t.id],
+                normQuery = detailNormFilter,
+                tokens = detailFilterTokens
+            )
         }
         when (trackSortIdx) {
             1 -> {

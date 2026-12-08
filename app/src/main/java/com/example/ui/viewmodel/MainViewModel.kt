@@ -110,6 +110,7 @@ import com.example.data.db.DailyListeningSummary
 import com.example.data.db.EqualizerPresetEntity
 import com.example.data.db.FolderSummary
 import com.example.data.db.GenreSummary
+import com.example.data.db.LyricsSearchTuple
 import com.example.data.db.PlaybackHistoryEntity
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistEntity
@@ -719,6 +720,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InsightsSummaryUiState())
 
+    val lyricsSearchIndex: StateFlow<Map<Long, String>> = db.lyricsDao().observeAllLyricsForSearch()
+        .map { entries -> buildLyricsSearchIndexCore(entries) }
+        .conflate()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    private val allTracksById: StateFlow<Map<Long, TrackEntity>> = allTracks
+        .map { list ->
+            if (list.isEmpty()) emptyMap()
+            else HashMap<Long, TrackEntity>((list.size * 4) / 3 + 1).apply {
+                for (t in list) put(t.id, t)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     // Search State
     private val _searchQuery = MutableStateFlow("")
     val searchQuery = _searchQuery.asStateFlow()
@@ -736,23 +753,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val anchorToken = tokens.maxByOrNull { it.length } ?: normFull
                 val rawTokens = TextNormalizer.splitSearchTokens(trimmed)
                 val rawAnchor = rawTokens.maxByOrNull { it.length } ?: trimmed
-                db.trackDao().searchTracks(anchorToken, rawAnchor)
-                    .map { candidates ->
-                        if (candidates.isEmpty()) {
-                            emptyList()
-                        } else if (tokens.size <= 1) {
-                            rankTrackSearchMatches(candidates, normFull, tokens)
-                        } else {
-                            // Ensure multi-token cross-field queries match all tokens regardless of order
-                            val matched = candidates.filter { track ->
-                                val hay = track.normalizedSearch.ifBlank {
-                                    TextNormalizer.normalizeForSearch("${track.title} ${track.artist} ${track.album} ${track.folderName}")
-                                }
-                                TextNormalizer.matchesAllSearchTokens(hay, normFull, tokens)
-                            }
-                            rankTrackSearchMatches(matched, normFull, tokens)
-                        }
-                    }
+                combine(
+                    db.trackDao().searchTracks(anchorToken, rawAnchor),
+                    lyricsSearchIndex,
+                    allTracks,
+                    allTracksById
+                ) { sqlCandidates, lyricsIdx, tracksList, tracksMap ->
+                    searchTracksWithLyricsCore(
+                        sqlCandidates = sqlCandidates,
+                        allTracks = tracksList,
+                        lyricsIndex = lyricsIdx,
+                        normFull = normFull,
+                        tokens = tokens,
+                        tracksById = tracksMap
+                    )
+                }
             }
         }
         .conflate()
@@ -762,30 +777,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun rankTrackSearchMatches(
         tracks: List<TrackEntity>,
         normQuery: String,
-        tokens: List<String>
-    ): List<TrackEntity> {
-        if (tracks.size <= 1 || normQuery.isEmpty()) return tracks
-        return tracks.sortedWith(
-            compareByDescending<TrackEntity> { t ->
-                val titleNorm = TextNormalizer.normalizeForSearch(t.title)
-                val titleScore = TextNormalizer.scoreSearchCandidate(titleNorm, normQuery, tokens)
-                if (titleScore >= 0) {
-                    titleScore + 5_000
-                } else {
-                    val artistNorm = TextNormalizer.normalizeForSearch(t.artist)
-                    val artistScore = TextNormalizer.scoreSearchCandidate(artistNorm, normQuery, tokens)
-                    if (artistScore >= 0) {
-                        artistScore + 2_500
-                    } else {
-                        val hay = t.normalizedSearch.ifBlank {
-                            TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
-                        }
-                        TextNormalizer.scoreSearchCandidate(hay, normQuery, tokens).coerceAtLeast(0)
-                    }
-                }
-            }.thenByDescending { it.playCount }
-        )
-    }
+        tokens: List<String>,
+        lyricsIndex: Map<Long, String> = emptyMap()
+    ): List<TrackEntity> = rankTrackSearchMatchesCore(tracks, normQuery, tokens, lyricsIndex)
 
     private val indexedArtistsForSearch = artists.map { list ->
         list.map { it to TextNormalizer.normalizeForSearch(it.artist) }
@@ -6600,4 +6594,127 @@ internal fun computeAutocompleteSuggestionsCore(
         folders = folders,
         years = years
     ).map { it.value }
+
+internal fun buildLyricsSearchIndexCore(
+    entries: List<LyricsSearchTuple>
+): Map<Long, String> {
+    if (entries.isEmpty()) return emptyMap()
+    val index = HashMap<Long, String>(entries.size)
+    for (entry in entries) {
+        val normalized = TextNormalizer.stripLrcTagsAndNormalize(entry.plainLyrics, entry.syncedLrc)
+        if (normalized.isNotEmpty()) {
+            index[entry.trackId] = normalized
+        }
+    }
+    return index
+}
+
+internal fun trackMatchesQueryWithLyrics(
+    track: TrackEntity,
+    lyricNorm: String?,
+    normQuery: String,
+    tokens: List<String>
+): Boolean {
+    val metaHay = track.normalizedSearch.ifBlank {
+        TextNormalizer.normalizeForSearch("${track.title} ${track.artist} ${track.album} ${track.folderName}")
+    }
+    if (TextNormalizer.matchesAllSearchTokens(metaHay, normQuery, tokens)) {
+        return true
+    }
+    if (lyricNorm.isNullOrEmpty()) return false
+    if (TextNormalizer.matchesAllSearchTokens(lyricNorm, normQuery, tokens)) {
+        return true
+    }
+    if (tokens.size <= 1) return false
+    for (i in 0 until tokens.size) {
+        val token = tokens[i]
+        if (!metaHay.contains(token) && !lyricNorm.contains(token)) return false
+    }
+    return true
+}
+
+internal fun searchTracksWithLyricsCore(
+    sqlCandidates: List<TrackEntity>,
+    allTracks: List<TrackEntity>,
+    lyricsIndex: Map<Long, String>,
+    normFull: String,
+    tokens: List<String>,
+    limit: Int = 250,
+    tracksById: Map<Long, TrackEntity>? = null
+): List<TrackEntity> {
+    if (normFull.isEmpty() || tokens.isEmpty()) return emptyList()
+    val merged = ArrayList<TrackEntity>(minOf(limit, sqlCandidates.size + 32))
+    val seenIds = HashSet<Long>(sqlCandidates.size + 32)
+
+    for (track in sqlCandidates) {
+        if (trackMatchesQueryWithLyrics(track, lyricsIndex[track.id], normFull, tokens)) {
+            if (seenIds.add(track.id)) {
+                merged.add(track)
+            }
+        }
+    }
+
+    if (lyricsIndex.isNotEmpty() && merged.size < limit) {
+        val lookup = tracksById ?: if (allTracks.isEmpty()) emptyMap() else allTracks.associateBy { it.id }
+        for ((trackId, lyricNorm) in lyricsIndex) {
+            if (trackId in seenIds) continue
+            val track = lookup[trackId] ?: continue
+            if (trackMatchesQueryWithLyrics(track, lyricNorm, normFull, tokens)) {
+                if (seenIds.add(trackId)) {
+                    merged.add(track)
+                    if (merged.size >= limit) break
+                }
+            }
+        }
+    }
+
+    if (merged.isEmpty()) return emptyList()
+    return rankTrackSearchMatchesCore(merged, normFull, tokens, lyricsIndex)
+}
+
+internal fun rankTrackSearchMatchesCore(
+    tracks: List<TrackEntity>,
+    normQuery: String,
+    tokens: List<String>,
+    lyricsIndex: Map<Long, String> = emptyMap()
+): List<TrackEntity> {
+    if (tracks.size <= 1 || normQuery.isEmpty()) return tracks
+    val scored = tracks.map { t ->
+        val titleNorm = TextNormalizer.normalizeForSearch(t.title)
+        val titleScore = TextNormalizer.scoreSearchCandidate(titleNorm, normQuery, tokens)
+        val score = if (titleScore >= 0) {
+            titleScore + 5_000
+        } else {
+            val artistNorm = TextNormalizer.normalizeForSearch(t.artist)
+            val artistScore = TextNormalizer.scoreSearchCandidate(artistNorm, normQuery, tokens)
+            if (artistScore >= 0) {
+                artistScore + 2_500
+            } else {
+                val hay = t.normalizedSearch.ifBlank {
+                    TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
+                }
+                val metaScore = TextNormalizer.scoreSearchCandidate(hay, normQuery, tokens)
+                if (metaScore >= 0) {
+                    metaScore + 600
+                } else {
+                    val lyricNorm = lyricsIndex[t.id].orEmpty()
+                    if (lyricNorm.isNotEmpty()) {
+                        val lyricScore = TextNormalizer.scoreSearchCandidate(lyricNorm, normQuery, tokens)
+                        if (lyricScore >= 0) 200 + (lyricScore / 8) else 100
+                    } else {
+                        0
+                    }
+                }
+            }
+        }
+        t to score
+    }
+    return scored
+        .sortedWith(
+            compareByDescending<Pair<TrackEntity, Int>> { it.second }
+                .thenByDescending { it.first.playCount }
+        )
+        .map { it.first }
+}
+
 

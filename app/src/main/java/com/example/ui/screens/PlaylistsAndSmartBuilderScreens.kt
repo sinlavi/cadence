@@ -616,17 +616,6 @@ fun PlaylistsLibraryPane(
                                     selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
                                 },
                                 onMoreClick = { onPlaylistMore(pl) },
-                                onSwipePlayNext = {
-                                    scope.launch {
-                                        val tracks = withContext(Dispatchers.IO) {
-                                            viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
-                                        }
-                                        if (tracks.isNotEmpty()) {
-                                            viewModel.container.playerConnection.addPlayNext(tracks)
-                                            viewModel.showMessage("Queued \"${pl.name}\" next.")
-                                        }
-                                    }
-                                },
                                 onSwipeAddToQueue = {
                                     scope.launch {
                                         val tracks = withContext(Dispatchers.IO) {
@@ -1574,7 +1563,7 @@ internal fun ConditionRowEditor(
         rawQuery = condition.value,
         indexedSuggestions = indexedSuggestions,
         plainSuggestions = suggestions,
-        limit = 8,
+        limit = 3,
         multiTokenComma = isMultiCommaOp
     )
     val showSuggestionsMenu = valueFocused &&

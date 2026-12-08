@@ -153,6 +153,12 @@ fun AlbumDetailScreen(
     }
 
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedMoreAlbumKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val hasAnySelection = selectedIds.isNotEmpty() || selectedMoreAlbumKeys.isNotEmpty()
+    fun clearAllSelection() {
+        selectedIds = emptySet()
+        selectedMoreAlbumKeys = emptySet()
+    }
     var menuOpen by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -179,8 +185,8 @@ fun AlbumDetailScreen(
         )
     }
 
-    BackHandler(enabled = selectedIds.isNotEmpty()) {
-        selectedIds = emptySet()
+    BackHandler(enabled = hasAnySelection) {
+        clearAllSelection()
     }
 
     val coverArtwork = remember(sortedTracks) { sortedTracks.firstNotNullOfOrNull { it.artworkUri } }
@@ -245,77 +251,118 @@ fun AlbumDetailScreen(
     )
 
     val albumBatchTools = LocalBatchActionTools.current
-    val albumChosen = remember(sortedTracks, selectedIds) { sortedTracks.filter { it.id in selectedIds } }
-    val albumBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val albumChosen = remember(sortedTracks, selectedIds, selectedMoreAlbumKeys, moreByArtist) {
+        val baseTracks = if (selectedIds.isEmpty()) emptyList() else sortedTracks.filter { it.id in selectedIds }
+        if (selectedMoreAlbumKeys.isEmpty()) {
+            baseTracks
+        } else {
+            val selectedAlbumPairs = moreByArtist
+                .filter { "${it.album}||${it.albumArtist}" in selectedMoreAlbumKeys }
+                .map { it.album to it.albumArtist }
+                .toSet()
+            val selectedAlbumNames = selectedAlbumPairs.map { it.first }.toSet()
+            val extraTracks = viewModel.allTracks.value.filter { tr ->
+                val aa = tr.albumArtist.ifBlank { tr.artist }
+                (tr.album to aa) in selectedAlbumPairs ||
+                    (tr.album in selectedAlbumNames && (tr.artist.contains(albumArtist, ignoreCase = true) || tr.albumArtist.contains(albumArtist, ignoreCase = true)))
+            }
+            (baseTracks + extraTracks).distinctBy { it.id }
+        }
+    }
+    val albumSelectionCount = if (selectedMoreAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+        selectedMoreAlbumKeys.size
+    } else if (selectedMoreAlbumKeys.isNotEmpty()) {
+        albumChosen.size
+    } else {
+        selectedIds.size
+    }
+    val albumBatchConfig = if (!hasAnySelection) null else BatchActionBarOverlayConfig(
             key = "album_detail",
-            selectedCount = selectedIds.size,
-            onCancel = { selectedIds = emptySet() },
-            onSelectAll = { selectedIds = sortedTracks.map { it.id }.toSet() },
+            selectedCount = albumSelectionCount,
+            onCancel = { clearAllSelection() },
+            onSelectAll = {
+                if (selectedMoreAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+                    selectedMoreAlbumKeys = moreByArtist.map { "${it.album}||${it.albumArtist}" }.toSet()
+                } else {
+                    selectedIds = sortedTracks.map { it.id }.toSet()
+                }
+            },
             onInvertSelection = {
-                selectedIds = sortedTracks.filter { it.id !in selectedIds }.map { it.id }.toSet()
+                if (selectedMoreAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+                    val allKeys = moreByArtist.map { "${it.album}||${it.albumArtist}" }.toSet()
+                    selectedMoreAlbumKeys = allKeys - selectedMoreAlbumKeys
+                } else {
+                    selectedIds = sortedTracks.filter { it.id !in selectedIds }.map { it.id }.toSet()
+                }
             },
             onPlayNow = {
                 if (albumChosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(albumChosen, 0)
-                selectedIds = emptySet()
+                clearAllSelection()
             },
             onPlayNext = {
-                viewModel.container.playerConnection.addPlayNext(albumChosen)
-                viewModel.showMessage("Queued ${albumChosen.size} track(s) next.")
-                selectedIds = emptySet()
+                if (albumChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addPlayNext(albumChosen)
+                    viewModel.showMessage("Queued ${albumChosen.size} track(s) next.")
+                }
+                clearAllSelection()
             },
             onAddToQueue = {
-                viewModel.container.playerConnection.addToEnd(albumChosen)
-                viewModel.showMessage("Queued ${albumChosen.size} track(s).")
-                selectedIds = emptySet()
+                if (albumChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addToEnd(albumChosen)
+                    viewModel.showMessage("Queued ${albumChosen.size} track(s).")
+                }
+                clearAllSelection()
             },
             onAddToPlaylist = {
-                onAddToPlaylist(selectedIds.toList())
-                selectedIds = emptySet()
+                val ids = albumChosen.map { it.id }
+                if (ids.isNotEmpty()) onAddToPlaylist(ids)
+                clearAllSelection()
             },
             onToggleFavorite = albumBatchTools?.let { tools ->
                 {
                     if (albumChosen.isNotEmpty()) tools.onToggleFavoriteBatch(albumChosen)
-                    selectedIds = emptySet()
+                    clearAllSelection()
                 }
             },
             onBatchTagEdit = {
-                onBatchTagEdit(selectedIds.toList())
-                selectedIds = emptySet()
+                val ids = albumChosen.map { it.id }
+                if (ids.isNotEmpty()) onBatchTagEdit(ids)
+                clearAllSelection()
             },
-            onTrimSelected = if (albumBatchTools != null && selectedIds.size == 1) {
+            onTrimSelected = if (albumBatchTools != null && albumChosen.size == 1) {
                 {
-                    val id = selectedIds.first()
-                    selectedIds = emptySet()
+                    val id = albumChosen.first().id
+                    clearAllSelection()
                     albumBatchTools.onOpenTrimmer(id)
                 }
             } else null,
             onMergeSelected = if (albumBatchTools != null && albumChosen.size >= 2) {
                 {
                     val ids = albumChosen.map { it.id }
-                    selectedIds = emptySet()
+                    clearAllSelection()
                     albumBatchTools.onOpenMerger(ids)
                 }
             } else null,
             onExportM3u = albumBatchTools?.let { tools ->
                 {
                     if (albumChosen.isNotEmpty()) tools.onExportM3u8("${albumName}.m3u8", albumChosen)
-                    selectedIds = emptySet()
+                    clearAllSelection()
                 }
             },
             onShareTracklistText = albumBatchTools?.let { tools ->
                 {
                     if (albumChosen.isNotEmpty()) tools.onShareTracklistText(albumChosen)
-                    selectedIds = emptySet()
+                    clearAllSelection()
                 }
             },
             onShare = {
-                viewModel.shareTracks(albumChosen)
-                selectedIds = emptySet()
+                if (albumChosen.isNotEmpty()) viewModel.shareTracks(albumChosen)
+                clearAllSelection()
             },
             onDelete = if (albumBatchTools != null && albumChosen.isNotEmpty()) {
                 {
                     albumBatchTools.onRequestDeleteTracks(albumChosen) {
-                        selectedIds = emptySet()
+                        clearAllSelection()
                     }
                 }
             } else null,
@@ -464,7 +511,7 @@ fun AlbumDetailScreen(
         } else {
             val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
             val albumFabVisible = settings.albumPlayFabAction != PlayShuffleFabAction.HIDDEN &&
-                sortedTracks.isNotEmpty() && selectedIds.isEmpty()
+                sortedTracks.isNotEmpty() && !hasAnySelection
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val twoPane = maxWidth >= 760.dp
@@ -662,13 +709,13 @@ fun AlbumDetailScreen(
                                         track = track,
                                         isPlayingCurrent = currentTrackId == track.id,
                                         isSelected = isSelected,
-                                        selectionMode = selectedIds.isNotEmpty(),
+                                        selectionMode = hasAnySelection,
                                         leadingNumber = if (settings.showTrackNumbersInAlbums) {
                                             if (track.trackNumber > 0) "${track.trackNumber}" else "${idx + 1}"
                                         } else null,
                                         hideAlbumInSubtitle = true,
                                         onClick = {
-                                            if (selectedIds.isNotEmpty()) {
+                                            if (hasAnySelection) {
                                                 selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
                                             } else {
                                                 viewModel.container.playerConnection.playTracks(sortedTracks, idx, false)
@@ -706,13 +753,28 @@ fun AlbumDetailScreen(
                                         ) {
                                             items(moreByArtist, key = { "more_alb_${it.album}_${it.albumArtist}" }, contentType = { "album_card" }) { other ->
                                                 val cardWidth = if (isCompact) 124.dp else 140.dp
+                                                val key = "${other.album}||${other.albumArtist}"
+                                                val isOtherSelected = key in selectedMoreAlbumKeys
                                                 CadenceAlbumCard(
                                                     album = other,
+                                                    isSelected = isOtherSelected,
+                                                    selectionActive = hasAnySelection,
                                                     showYearInSubtitle = true,
-                                                    onClick = { onOpenAlbum(other.album, other.albumArtist) },
-                                                    onLongClick = { onAlbumMore(CollectionSheetTarget.Album(other)) },
+                                                    onToggleCheck = {
+                                                        selectedMoreAlbumKeys = if (isOtherSelected) selectedMoreAlbumKeys - key else selectedMoreAlbumKeys + key
+                                                    },
+                                                    onClick = {
+                                                        if (hasAnySelection) {
+                                                            selectedMoreAlbumKeys = if (isOtherSelected) selectedMoreAlbumKeys - key else selectedMoreAlbumKeys + key
+                                                        } else {
+                                                            onOpenAlbum(other.album, other.albumArtist)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedMoreAlbumKeys = if (isOtherSelected) selectedMoreAlbumKeys - key else selectedMoreAlbumKeys + key
+                                                    },
                                                     onMoreClick = { onAlbumMore(CollectionSheetTarget.Album(other)) },
-                                                    modifier = Modifier.width(cardWidth)
+                                                    modifier = Modifier.width(cardWidth).testTag("album_more_card_${other.album}")
                                                 )
                                             }
                                         }
@@ -846,6 +908,12 @@ fun ArtistDetailScreen(
     }
 
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedAlbumKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val hasAnySelection = selectedIds.isNotEmpty() || selectedAlbumKeys.isNotEmpty()
+    fun clearArtistSelection() {
+        selectedIds = emptySet()
+        selectedAlbumKeys = emptySet()
+    }
     var menuOpen by remember { mutableStateOf(false) }
     var albumSortMenuOpen by remember { mutableStateOf(false) }
     var showArtistArtworkDialog by remember { mutableStateOf(false) }
@@ -854,8 +922,8 @@ fun ArtistDetailScreen(
     val hasCustomArtistArt = !settings.artistArtworkOverrides[normArtistKey].isNullOrBlank()
     val isArtistBookmarked = viewModel.isPageBookmarked(settings.homeShortcuts, HomeShortcutKind.ARTIST, artistName)
 
-    BackHandler(enabled = selectedIds.isNotEmpty()) {
-        selectedIds = emptySet()
+    BackHandler(enabled = hasAnySelection) {
+        clearArtistSelection()
     }
 
     if (showArtistArtworkDialog) {
@@ -943,77 +1011,115 @@ fun ArtistDetailScreen(
     val artistListState = rememberLazyListState()
 
     val artistBatchTools = LocalBatchActionTools.current
-    val artistChosen = remember(displayedTracks, selectedIds) { displayedTracks.filter { it.id in selectedIds } }
-    val artistBatchConfig = if (selectedIds.isEmpty()) null else BatchActionBarOverlayConfig(
+    val artistChosen = remember(displayedTracks, selectedIds, selectedAlbumKeys, sortedAlbums) {
+        val base = if (selectedIds.isEmpty()) emptyList() else displayedTracks.filter { it.id in selectedIds }
+        if (selectedAlbumKeys.isEmpty()) {
+            base
+        } else {
+            val pickedAlbums = sortedAlbums.filter { "${it.album}||${it.albumArtist}" in selectedAlbumKeys }
+            val pickedPairs = pickedAlbums.map { it.album to it.albumArtist }.toSet()
+            val pickedNames = pickedAlbums.map { it.album }.toSet()
+            val albumTracks = displayedTracks.filter { tr ->
+                val aa = tr.albumArtist.ifBlank { tr.artist }
+                (tr.album to aa) in pickedPairs || tr.album in pickedNames
+            }
+            (base + albumTracks).distinctBy { it.id }
+        }
+    }
+    val artistSelectionCount = if (selectedAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+        selectedAlbumKeys.size
+    } else if (selectedAlbumKeys.isNotEmpty()) {
+        artistChosen.size
+    } else {
+        selectedIds.size
+    }
+    val artistBatchConfig = if (!hasAnySelection) null else BatchActionBarOverlayConfig(
             key = "artist_detail",
-            selectedCount = selectedIds.size,
-            onCancel = { selectedIds = emptySet() },
-            onSelectAll = { selectedIds = displayedTracks.map { it.id }.toSet() },
+            selectedCount = artistSelectionCount,
+            onCancel = { clearArtistSelection() },
+            onSelectAll = {
+                if (selectedAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+                    selectedAlbumKeys = sortedAlbums.map { "${it.album}||${it.albumArtist}" }.toSet()
+                } else {
+                    selectedIds = displayedTracks.map { it.id }.toSet()
+                }
+            },
             onInvertSelection = {
-                selectedIds = displayedTracks.filter { it.id !in selectedIds }.map { it.id }.toSet()
+                if (selectedAlbumKeys.isNotEmpty() && selectedIds.isEmpty()) {
+                    val allKeys = sortedAlbums.map { "${it.album}||${it.albumArtist}" }.toSet()
+                    selectedAlbumKeys = allKeys - selectedAlbumKeys
+                } else {
+                    selectedIds = displayedTracks.filter { it.id !in selectedIds }.map { it.id }.toSet()
+                }
             },
             onPlayNow = {
                 if (artistChosen.isNotEmpty()) viewModel.container.playerConnection.playTracks(artistChosen, 0)
-                selectedIds = emptySet()
+                clearArtistSelection()
             },
             onPlayNext = {
-                viewModel.container.playerConnection.addPlayNext(artistChosen)
-                viewModel.showMessage("Queued ${artistChosen.size} track(s) next.")
-                selectedIds = emptySet()
+                if (artistChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addPlayNext(artistChosen)
+                    viewModel.showMessage("Queued ${artistChosen.size} track(s) next.")
+                }
+                clearArtistSelection()
             },
             onAddToQueue = {
-                viewModel.container.playerConnection.addToEnd(artistChosen)
-                viewModel.showMessage("Queued ${artistChosen.size} track(s).")
-                selectedIds = emptySet()
+                if (artistChosen.isNotEmpty()) {
+                    viewModel.container.playerConnection.addToEnd(artistChosen)
+                    viewModel.showMessage("Queued ${artistChosen.size} track(s).")
+                }
+                clearArtistSelection()
             },
             onAddToPlaylist = {
-                onAddToPlaylist(selectedIds.toList())
-                selectedIds = emptySet()
+                val ids = artistChosen.map { it.id }
+                if (ids.isNotEmpty()) onAddToPlaylist(ids)
+                clearArtistSelection()
             },
             onToggleFavorite = artistBatchTools?.let { tools ->
                 {
                     if (artistChosen.isNotEmpty()) tools.onToggleFavoriteBatch(artistChosen)
-                    selectedIds = emptySet()
+                    clearArtistSelection()
                 }
             },
             onBatchTagEdit = {
-                onBatchTagEdit(selectedIds.toList())
-                selectedIds = emptySet()
+                val ids = artistChosen.map { it.id }
+                if (ids.isNotEmpty()) onBatchTagEdit(ids)
+                clearArtistSelection()
             },
-            onTrimSelected = if (artistBatchTools != null && selectedIds.size == 1) {
+            onTrimSelected = if (artistBatchTools != null && artistChosen.size == 1) {
                 {
-                    val id = selectedIds.first()
-                    selectedIds = emptySet()
+                    val id = artistChosen.first().id
+                    clearArtistSelection()
                     artistBatchTools.onOpenTrimmer(id)
                 }
             } else null,
             onMergeSelected = if (artistBatchTools != null && artistChosen.size >= 2) {
                 {
                     val ids = artistChosen.map { it.id }
-                    selectedIds = emptySet()
+                    clearArtistSelection()
                     artistBatchTools.onOpenMerger(ids)
                 }
             } else null,
             onExportM3u = artistBatchTools?.let { tools ->
                 {
                     if (artistChosen.isNotEmpty()) tools.onExportM3u8("${artistName}.m3u8", artistChosen)
-                    selectedIds = emptySet()
+                    clearArtistSelection()
                 }
             },
             onShareTracklistText = artistBatchTools?.let { tools ->
                 {
                     if (artistChosen.isNotEmpty()) tools.onShareTracklistText(artistChosen)
-                    selectedIds = emptySet()
+                    clearArtistSelection()
                 }
             },
             onShare = {
-                viewModel.shareTracks(artistChosen)
-                selectedIds = emptySet()
+                if (artistChosen.isNotEmpty()) viewModel.shareTracks(artistChosen)
+                clearArtistSelection()
             },
             onDelete = if (artistBatchTools != null && artistChosen.isNotEmpty()) {
                 {
                     artistBatchTools.onRequestDeleteTracks(artistChosen) {
-                        selectedIds = emptySet()
+                        clearArtistSelection()
                     }
                 }
             } else null,
@@ -1154,7 +1260,7 @@ fun ArtistDetailScreen(
                 if (albumsAsList) albums.size + 1 else 1
             } else 0
             val artistFabVisible = settings.artistPlayFabAction != PlayShuffleFabAction.HIDDEN &&
-                displayedTracks.isNotEmpty() && selectedIds.isEmpty()
+                displayedTracks.isNotEmpty() && !hasAnySelection
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val twoPane = maxWidth >= 760.dp
@@ -1314,6 +1420,8 @@ fun ArtistDetailScreen(
                                 if (albumsAsList) {
                                     items(sortedAlbums, key = { "art_albl_${it.album}_${it.albumArtist}" }, contentType = { "collection_album" }) { album ->
                                         val yr = if (album.year > 0) "${album.year} • " else ""
+                                        val albKey = "${album.album}||${album.albumArtist}"
+                                        val isAlbSelected = albKey in selectedAlbumKeys
                                         CollectionListRow(
                                             title = album.album,
                                             subtitle = "$yr${album.trackCount} tracks",
@@ -1321,8 +1429,18 @@ fun ArtistDetailScreen(
                                             fallbackContentUri = album.fallbackContentUri,
                                             placeholderKind = ArtworkKind.ALBUM,
                                             leadingIcon = null,
-                                            onClick = { onOpenAlbum(album.album, album.albumArtist) },
-                                            onLongClick = { onAlbumMore(CollectionSheetTarget.Album(album)) },
+                                            isSelected = isAlbSelected,
+                                            selectionMode = hasAnySelection,
+                                            onClick = {
+                                                if (hasAnySelection) {
+                                                    selectedAlbumKeys = if (isAlbSelected) selectedAlbumKeys - albKey else selectedAlbumKeys + albKey
+                                                } else {
+                                                    onOpenAlbum(album.album, album.albumArtist)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectedAlbumKeys = if (isAlbSelected) selectedAlbumKeys - albKey else selectedAlbumKeys + albKey
+                                            },
                                             onMoreClick = { onAlbumMore(CollectionSheetTarget.Album(album)) },
                                             onSwipePlayNext = {
                                                 val aTracks = tracks.filter { it.album == album.album }
@@ -1349,13 +1467,28 @@ fun ArtistDetailScreen(
                                         ) {
                                             items(sortedAlbums, key = { "art_alb_${it.album}_${it.albumArtist}" }, contentType = { "album_card" }) { album ->
                                                 val cardWidth = if (isCompact) 124.dp else 140.dp
+                                                val albKey = "${album.album}||${album.albumArtist}"
+                                                val isAlbSelected = albKey in selectedAlbumKeys
                                                 CadenceAlbumCard(
                                                     album = album,
+                                                    isSelected = isAlbSelected,
+                                                    selectionActive = hasAnySelection,
                                                     showYearInSubtitle = true,
-                                                    onClick = { onOpenAlbum(album.album, album.albumArtist) },
-                                                    onLongClick = { onAlbumMore(CollectionSheetTarget.Album(album)) },
+                                                    onToggleCheck = {
+                                                        selectedAlbumKeys = if (isAlbSelected) selectedAlbumKeys - albKey else selectedAlbumKeys + albKey
+                                                    },
+                                                    onClick = {
+                                                        if (hasAnySelection) {
+                                                            selectedAlbumKeys = if (isAlbSelected) selectedAlbumKeys - albKey else selectedAlbumKeys + albKey
+                                                        } else {
+                                                            onOpenAlbum(album.album, album.albumArtist)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedAlbumKeys = if (isAlbSelected) selectedAlbumKeys - albKey else selectedAlbumKeys + albKey
+                                                    },
                                                     onMoreClick = { onAlbumMore(CollectionSheetTarget.Album(album)) },
-                                                    modifier = Modifier.width(cardWidth)
+                                                    modifier = Modifier.width(cardWidth).testTag("artist_album_card_${album.album}")
                                                 )
                                             }
                                         }
@@ -1412,10 +1545,10 @@ fun ArtistDetailScreen(
                                     track = track,
                                     isPlayingCurrent = currentTrackId == track.id,
                                     isSelected = isSelected,
-                                    selectionMode = selectedIds.isNotEmpty(),
+                                    selectionMode = hasAnySelection,
                                     hideArtistInSubtitle = true,
                                     onClick = {
-                                        if (selectedIds.isNotEmpty()) {
+                                        if (hasAnySelection) {
                                             selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
                                         } else {
                                             viewModel.container.playerConnection.playTracks(displayedTracks, idx, false)

@@ -776,7 +776,6 @@ fun LyricsScreen(
     val appBarInk = if (editorMode == 0 && readerColors != null) readerColors.textColor else MaterialTheme.colors.onSurface
     val appBarHighlight = if (editorMode == 0 && readerColors != null) readerColors.accentColor else MaterialTheme.colors.primary
 
-    val showLyricsMiniPlayer = editorMode == 0 && settings.lyricsShowMiniPlayer && playback.currentTrack != null && !shareSelectionMode
     val isVocalBufferingForActiveTrack = settings.karaokeEnabled &&
         vocalStemStatus.isBufferingForSegment &&
         vocalStemStatus.trackId == playback.currentTrack?.id
@@ -1314,7 +1313,7 @@ fun LyricsScreen(
                                 start = CadenceSpacing.lg,
                                 end = CadenceSpacing.lg,
                                 top = CadenceSpacing.lg,
-                                bottom = if (shareSelectionMode) 96.dp else CadenceSpacing.xxl
+                                bottom = if (shareSelectionMode) 96.dp else 112.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(CadenceSpacing.md)
                         ) {
@@ -1577,7 +1576,7 @@ fun LyricsScreen(
                         start = CadenceSpacing.lg,
                         end = CadenceSpacing.lg,
                         top = CadenceSpacing.lg,
-                        bottom = if (showLyricsMiniPlayer) 88.dp else CadenceSpacing.lg
+                        bottom = CadenceSpacing.lg
                     )
             ) {
                 if (syncState.isSynced && (syncState.manualScrollPaused || !autoScroll)) {

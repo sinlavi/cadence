@@ -185,6 +185,8 @@ import com.example.ui.components.LocalHostSystemBarInsets
 import com.example.ui.components.LocalOpenFabSettings
 import com.example.ui.components.MiniPlayerSettingsScreen
 import com.example.ui.components.PersistentMiniPlayer
+import com.example.ui.components.PlayerBottomNavBar
+import com.example.ui.components.PlayerNavTab
 import com.example.ui.components.PlaylistTrackPickerScreen
 import com.example.ui.components.RenameTrackFileDialog
 import com.example.ui.components.SingleLineButtonLabel
@@ -600,7 +602,7 @@ fun CadenceApp(
                 onWidgetDestinationHandled()
             }
             "queue" -> {
-                navController.navigate(CadenceRoute.Queue) { launchSingleTop = true }
+                navController.navigate(CadenceRoute.Queue()) { launchSingleTop = true }
                 onWidgetDestinationHandled()
             }
             "lyrics" -> {
@@ -1014,7 +1016,8 @@ fun CadenceApp(
 
     val hideMiniPlayer = currentDest?.let { dest ->
         dest.hasRoute<CadenceRoute.OnboardingSetup>() ||
-            dest.hasRoute<CadenceRoute.ListeningReview>()
+            dest.hasRoute<CadenceRoute.ListeningReview>() ||
+            (dest.hasRoute<CadenceRoute.Lyrics>() && !settings.lyricsShowMiniPlayer)
     } ?: false
 
     LaunchedEffect(backStackEntry, activeLibraryTab) {
@@ -2037,7 +2040,7 @@ fun CadenceApp(
                                 }
                                 "search" -> navController.navigate(CadenceRoute.Search)
                                 "settings" -> navController.navigate(CadenceRoute.Settings())
-                                "queue" -> navController.navigate(CadenceRoute.Queue)
+                                "queue" -> navController.navigate(CadenceRoute.Queue())
                                 "lib" -> {
                                     val tab = runCatching { LibraryTabKey.valueOf(payload) }.getOrNull() ?: LibraryTabKey.SONGS
                                     navigateToLibraryTab(tab)
@@ -2253,7 +2256,7 @@ fun CadenceApp(
                                                     },
                                                     actions = {
                                                         IconButton(
-                                                            onClick = { navController.navigate(CadenceRoute.Queue) },
+                                                            onClick = { navController.navigate(CadenceRoute.Queue()) },
                                                             modifier = Modifier.testTag("topbar_queue_button")
                                                         ) {
                                                             Icon(AppIcons.QueueMusic, contentDescription = "Active Queue")
@@ -2385,10 +2388,25 @@ fun CadenceApp(
                                 },
                                 bottomBar = {
                                     val activeTrack = playback.currentTrack
+                                    val activePlayerNavTab = backStackEntry?.let { entry ->
+                                        val dest = entry.destination
+                                        when {
+                                            dest.hasRoute<CadenceRoute.Queue>() &&
+                                                runCatching { entry.toRoute<CadenceRoute.Queue>().fromPlayerNav }.getOrDefault(false) -> PlayerNavTab.QUEUE
+                                            dest.hasRoute<CadenceRoute.Lyrics>() &&
+                                                runCatching { entry.toRoute<CadenceRoute.Lyrics>().fromPlayerNav }.getOrDefault(false) -> PlayerNavTab.LYRICS
+                                            dest.hasRoute<CadenceRoute.Equalizer>() &&
+                                                runCatching { entry.toRoute<CadenceRoute.Equalizer>().fromPlayerNav }.getOrDefault(false) -> PlayerNavTab.EQ
+                                            dest.hasRoute<CadenceRoute.TagEditor>() &&
+                                                runCatching { entry.toRoute<CadenceRoute.TagEditor>().fromPlayerNav }.getOrDefault(false) -> PlayerNavTab.TAGS
+                                            else -> null
+                                        }
+                                    }
                                     val showMini = activeTrack != null && !hideMiniPlayer
                                     val showPhoneBottomNav = isPrimaryTopLevel && !isWideScreen
+                                    val showPlayerBottomNav = activePlayerNavTab != null && !isPrimaryTopLevel
                                     val showBackgroundMergeBar = mergeState.isMerging && mergeState.isInBackground
-                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav) {
+                                    if (showBackgroundMergeBar || showMini || showPhoneBottomNav || showPlayerBottomNav) {
                                         Surface(
                                             color = MaterialTheme.colors.surface,
                                             elevation = if (ext.isLiteSpeed) 0.dp else 2.dp,
@@ -2524,14 +2542,14 @@ fun CadenceApp(
                                                                 closeNowPlaying(immediate = false)
                                                             }
                                                         } else null,
-                                                        onSwipeDown = { navController.navigate(CadenceRoute.Queue) { launchSingleTop = true } },
+                                                        onSwipeDown = { navController.navigate(CadenceRoute.Queue()) { launchSingleTop = true } },
                                                         onDoubleTapArtwork = { viewModel.toggleVocalRemoverPlayPause() },
                                                         swipeHorizontalToSkip = settings.miniPlayerSwipeHorizontalToSkip,
                                                         onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } },
                                                         onOpenMiniPlayerSettings = { navController.navigate(CadenceRoute.MiniPlayerSettings) { launchSingleTop = true } },
                                                         onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
                                                         onSetRating = { r -> viewModel.setTrackRating(activeTrack.id, r) },
-                                                        onOpenQueue = { navController.navigate(CadenceRoute.Queue) },
+                                                        onOpenQueue = { navController.navigate(CadenceRoute.Queue()) },
                                                         showArtwork = settings.miniPlayerShowArtwork,
                                                         showFavorite = settings.miniPlayerShowFavorite,
                                                         showPrevious = settings.miniPlayerShowPrevious,
@@ -2581,6 +2599,74 @@ fun CadenceApp(
                                                             )
                                                         }
                                                     }
+                                                }
+                                                if (showPlayerBottomNav && activePlayerNavTab != null) {
+                                                    val currentRouteTrackId = backStackEntry?.let { entry ->
+                                                        val dest = entry.destination
+                                                        when {
+                                                            dest.hasRoute<CadenceRoute.Lyrics>() ->
+                                                                runCatching { entry.toRoute<CadenceRoute.Lyrics>().trackId }.getOrNull()
+                                                            dest.hasRoute<CadenceRoute.TagEditor>() ->
+                                                                runCatching {
+                                                                    entry.toRoute<CadenceRoute.TagEditor>().trackIdsCsv
+                                                                        .split(",").firstOrNull()?.trim()?.toLongOrNull()
+                                                                }.getOrNull()
+                                                            else -> null
+                                                        }
+                                                    }
+                                                    val targetTrackId = activeTrack?.id ?: currentRouteTrackId
+                                                    fun switchPlayerNavTab(tab: PlayerNavTab) {
+                                                        if (tab == activePlayerNavTab) return
+                                                        val currentDestId = backStackEntry?.destination?.id
+                                                        val targetRoute: CadenceRoute = when (tab) {
+                                                            PlayerNavTab.QUEUE -> CadenceRoute.Queue(fromPlayerNav = true)
+                                                            PlayerNavTab.LYRICS -> {
+                                                                val id = targetTrackId
+                                                                if (id == null || id <= 0L) {
+                                                                    viewModel.showMessage("No active track selected.")
+                                                                    return
+                                                                }
+                                                                CadenceRoute.Lyrics(trackId = id, startInEditor = false, fromPlayerNav = true)
+                                                            }
+                                                            PlayerNavTab.EQ -> CadenceRoute.Equalizer(fromPlayerNav = true)
+                                                            PlayerNavTab.TAGS -> {
+                                                                val id = targetTrackId
+                                                                if (id == null || id <= 0L) {
+                                                                    viewModel.showMessage("No active track selected.")
+                                                                    return
+                                                                }
+                                                                CadenceRoute.TagEditor(
+                                                                    trackIdsCsv = id.toString(),
+                                                                    startInDetails = true,
+                                                                    fromPlayerNav = true
+                                                                )
+                                                            }
+                                                        }
+                                                        navController.navigate(targetRoute) {
+                                                            if (currentDestId != null) {
+                                                                popUpTo(currentDestId) { inclusive = true }
+                                                            }
+                                                            launchSingleTop = true
+                                                        }
+                                                    }
+                                                    if (ext.isLiteSpeed || showMini || showBackgroundMergeBar) {
+                                                        Divider(color = ext.dividerColor, thickness = 0.7.dp)
+                                                    }
+                                                    PlayerBottomNavBar(
+                                                        activeTab = activePlayerNavTab,
+                                                        accentColor = MaterialTheme.colors.primary,
+                                                        onOpenQueue = { switchPlayerNavTab(PlayerNavTab.QUEUE) },
+                                                        onOpenLyrics = { switchPlayerNavTab(PlayerNavTab.LYRICS) },
+                                                        onOpenEqualizer = { switchPlayerNavTab(PlayerNavTab.EQ) },
+                                                        onOpenTagEditor = { switchPlayerNavTab(PlayerNavTab.TAGS) },
+                                                        onShare = {
+                                                            if (activeTrack != null) {
+                                                                viewModel.shareTracks(listOf(activeTrack))
+                                                            } else {
+                                                                viewModel.showMessage("No active track to share.")
+                                                            }
+                                                        }
+                                                    )
                                                 }
                                             }
                                         }
@@ -2786,7 +2872,7 @@ fun CadenceApp(
                                                 onOpenSmartPlaylist = { spId -> navController.navigate(CadenceRoute.SmartPlaylistDetail(spId)) },
                                                 onOpenLastVisitedPage = { key -> openLastVisitedPageKey(key) },
                                                 onOpenNowPlaying = { openNowPlaying() },
-                                                onOpenQueue = { navController.navigate(CadenceRoute.Queue) },
+                                                onOpenQueue = { navController.navigate(CadenceRoute.Queue()) },
                                                 onOpenSearch = { navController.navigate(CadenceRoute.Search) },
                                                 onOpenInsights = { navController.navigate(CadenceRoute.Insights) },
                                                 onOpenAllMixes = { navController.navigate(CadenceRoute.AllMixes) },
@@ -3702,19 +3788,19 @@ fun CadenceApp(
                                     onBack = { closeNowPlaying(immediate = false) },
                                     onOpenQueue = {
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.Queue)
+                                        navController.navigate(CadenceRoute.Queue(fromPlayerNav = true))
                                     },
                                     onOpenLyrics = { trId ->
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.Lyrics(trId, false))
+                                        navController.navigate(CadenceRoute.Lyrics(trId, startInEditor = false, fromPlayerNav = true))
                                     },
                                     onFetchLyricsOnline = { trId ->
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.Lyrics(trId, startInEditor = false, autoFetchOnline = true))
+                                        navController.navigate(CadenceRoute.Lyrics(trId, startInEditor = false, autoFetchOnline = true, fromPlayerNav = true))
                                     },
                                     onOpenEqualizer = {
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.Equalizer())
+                                        navController.navigate(CadenceRoute.Equalizer(fromPlayerNav = true))
                                     },
                                     onOpenKaraokeSettings = {
                                         closeNowPlaying(immediate = false)
@@ -3722,11 +3808,11 @@ fun CadenceApp(
                                     },
                                     onOpenTagEditor = { trId ->
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true))
+                                        navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true, fromPlayerNav = true))
                                     },
                                     onFetchTagsOnline = { trId ->
                                         closeNowPlaying(immediate = false)
-                                        navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true, autoFetchOnline = true))
+                                        navController.navigate(CadenceRoute.TagEditor(trId.toString(), startInDetails = true, autoFetchOnline = true, fromPlayerNav = true))
                                     },
                                     onOpenAlbum = { albName, albArtist ->
                                         closeNowPlaying(immediate = false)

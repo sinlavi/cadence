@@ -9,13 +9,16 @@ import com.example.core.model.SmartPlaylistDefinition
 import com.example.core.model.SmartRuleGroup
 import com.example.core.util.TextNormalizer
 import com.example.data.db.ArtistSummary
+import com.example.data.db.LyricsSearchTuple
 import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsSyncEngine
 import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.ui.theme.AdaptivePerformanceMonitor
+import com.example.ui.viewmodel.buildLyricsSearchIndexCore
 import com.example.ui.viewmodel.computePrimaryArtistStats
 import com.example.ui.viewmodel.detectDuplicateTrackGroups
+import com.example.ui.viewmodel.searchTracksWithLyricsCore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -211,6 +214,16 @@ class PerformanceBenchmarkTest {
         }
         val parsedLines = LrcParser.parse(sampleLrc).lines
 
+        val lyricsTuples = tracks.mapNotNull { t ->
+            if (!t.hasLyrics) null
+            else LyricsSearchTuple(
+                trackId = t.id,
+                plainLyrics = if (t.id % 2L == 0L) "Golden horizon drifting in the quiet rain ${t.id}" else "",
+                syncedLrc = if (t.id % 2L != 0L) "[00:12.34]Starlight fading across the skyline ${t.id}" else ""
+            )
+        }
+        val tracksByIdWarm = tracks.associateBy { it.id }
+
         // JIT warmup
         repeat(2) {
             val a = com.example.ui.viewmodel.groupTracksToAlbumSummariesCore(tracks)
@@ -223,7 +236,17 @@ class PerformanceBenchmarkTest {
             val warmIdx = com.example.ui.viewmodel.computeAutocompleteSuggestionsIndexedCore(
                 SmartField.TITLE, tracks, r, a, r, emptyList(), genres, folders, years
             )
-            TextNormalizer.rankIndexedSuggestions(warmIdx, "midnight track 12", limit = 10)
+            TextNormalizer.rankIndexedSuggestions(warmIdx, "midnight track 12", limit = 3)
+            val warmLyr = buildLyricsSearchIndexCore(lyricsTuples)
+            val warmQ = TextNormalizer.normalizeForSearch("starlight skyline")
+            searchTracksWithLyricsCore(
+                sqlCandidates = emptyList(),
+                allTracks = tracks,
+                lyricsIndex = warmLyr,
+                normFull = warmQ,
+                tokens = TextNormalizer.splitSearchTokens(warmQ),
+                tracksById = tracksByIdWarm
+            )
             LyricsSyncEngine.computeSmartWordSweep(parsedLines[10], parsedLines[11].timeMs, 240_000L, 20_850L)
         }
 
@@ -269,29 +292,42 @@ class PerformanceBenchmarkTest {
         }
         val smartEvalMs = (System.nanoTime() - t0) / 1_000_000.0
 
-        // Measure Indexed Autocomplete build + 20 ranked keystroke queries (4,000 distinct titles + artists)
+        // Measure Indexed Autocomplete build + 20 ranked keystroke queries (top 3 nearest)
         t0 = System.nanoTime()
         val indexedSuggestions = com.example.ui.viewmodel.computeAutocompleteSuggestionsIndexedCore(
             SmartField.TITLE, tracks, artistSummaries, albumSummaries, artistSummaries, emptyList(), genres, folders, years
         )
         var acHits = 0
         repeat(20) {
-            acHits += TextNormalizer.rankIndexedSuggestions(indexedSuggestions, "midnight track 12", limit = 10).size
+            acHits += TextNormalizer.rankIndexedSuggestions(indexedSuggestions, "midnight track 12", limit = 3).size
         }
         val autocompleteMs = (System.nanoTime() - t0) / 1_000_000.0
 
-        // Measure Library Search / Multi-token relevance filtering x 20 queries (4,000 tracks)
+        // Measure Lyrics search index build (~2,666 LRC/plain lyrics entries)
+        t0 = System.nanoTime()
+        val lyricsIndex4k = buildLyricsSearchIndexCore(lyricsTuples)
+        val lyricsIndexMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Library Search + Lyrics Matching x 20 queries (4,000 tracks)
+        val sqlCandidatesForDaft = tracks.filter { it.normalizedSearch.contains("midnight") && it.normalizedSearch.contains("daft") }
         t0 = System.nanoTime()
         var searchHits = 0
         repeat(20) { qIdx ->
-            val qNorm = TextNormalizer.normalizeForSearch(if (qIdx % 2 == 0) "daft midnight" else "chavoshi")
-            val qTokens = TextNormalizer.splitSearchTokens(qNorm)
-            searchHits += tracks.count { t ->
-                val idx = t.normalizedSearch.ifBlank {
-                    TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
-                }
-                TextNormalizer.matchesAllSearchTokens(idx, qNorm, qTokens)
+            val rawQ = when (qIdx % 3) {
+                0 -> "daft midnight"
+                1 -> "starlight skyline"
+                else -> "golden quiet rain"
             }
+            val qNorm = TextNormalizer.normalizeForSearch(rawQ)
+            val qTokens = TextNormalizer.splitSearchTokens(qNorm)
+            searchHits += searchTracksWithLyricsCore(
+                sqlCandidates = if (qIdx % 3 == 0) sqlCandidatesForDaft else emptyList(),
+                allTracks = tracks,
+                lyricsIndex = lyricsIndex4k,
+                normFull = qNorm,
+                tokens = qTokens,
+                tracksById = tracksByIdWarm
+            ).size
         }
         val searchFilterMs = (System.nanoTime() - t0) / 1_000_000.0
 
@@ -310,7 +346,7 @@ class PerformanceBenchmarkTest {
         }
         val wordSweepMs = (System.nanoTime() - t0) / 1_000_000.0
 
-        val totalPipelineMs = albumsMs + artistsMs + homeShelvesMs + mixesMs + insightsMs + smartViewsMs + smartEvalMs + autocompleteMs + searchFilterMs + dup4kMs + wordSweepMs
+        val totalPipelineMs = albumsMs + artistsMs + homeShelvesMs + mixesMs + insightsMs + smartViewsMs + smartEvalMs + autocompleteMs + lyricsIndexMs + searchFilterMs + dup4kMs + wordSweepMs
         println(
             "[BENCHMARK_4000] total=${"%.2f".format(totalPipelineMs)}ms | " +
                 "albums=${"%.2f".format(albumsMs)}ms | " +
@@ -321,12 +357,70 @@ class PerformanceBenchmarkTest {
                 "smartViews15=${"%.2f".format(smartViewsMs)}ms | " +
                 "smartEval10x=${"%.2f".format(smartEvalMs)}ms | " +
                 "autocomplete20x=${"%.2f".format(autocompleteMs)}ms | " +
-                "search20x=${"%.2f".format(searchFilterMs)}ms | " +
+                "lyricsIdx=${"%.2f".format(lyricsIndexMs)}ms | " +
+                "searchWithLyrics20x=${"%.2f".format(searchFilterMs)}ms | " +
                 "dup4k=${"%.2f".format(dup4kMs)}ms | " +
                 "wordSweep5k=${"%.2f".format(wordSweepMs)}ms " +
                 "(guards=${albumSummaries.size},${artistSummaries.size},${shelves.mostPlayed.size},${mixes.size},${insights.totalTrackCount},${smartViews.size},$smartEvalCount,$acHits,$searchHits,${dupGroups4k.size},$sweepTokensAcc)"
         )
-        assertTrue(albumSummaries.isNotEmpty() && artistSummaries.isNotEmpty() && smartViews.isNotEmpty() && smartEvalCount > 0 && acHits > 0)
+        assertTrue(albumSummaries.isNotEmpty() && artistSummaries.isNotEmpty() && smartViews.isNotEmpty() && smartEvalCount > 0 && acHits > 0 && searchHits > 0)
+    }
+
+    @Test
+    fun lyricsSearch_matchesSyncedAndPlainLyricsAndRanksMetadataFirst() {
+        val tracks = listOf(
+            TrackEntity(
+                id = 1L,
+                contentUri = "content://1",
+                title = "Other Song",
+                artist = "Alpha",
+                album = "First",
+                normalizedSearch = TextNormalizer.buildTrackSearchIndex("Other Song", "Alpha", "First", "Alpha", "", "", "")
+            ),
+            TrackEntity(
+                id = 2L,
+                contentUri = "content://2",
+                title = "Ocean Breeze",
+                artist = "Beta",
+                album = "Second",
+                normalizedSearch = TextNormalizer.buildTrackSearchIndex("Ocean Breeze", "Beta", "Second", "Beta", "", "", "")
+            ),
+            TrackEntity(
+                id = 3L,
+                contentUri = "content://3",
+                title = "Persian Poem",
+                artist = "Chavoshi",
+                album = "Third",
+                normalizedSearch = TextNormalizer.buildTrackSearchIndex("Persian Poem", "Chavoshi", "Third", "Chavoshi", "", "", "")
+            )
+        )
+        val lyricsIndex = buildLyricsSearchIndexCore(
+            listOf(
+                LyricsSearchTuple(1L, plainLyrics = "", syncedLrc = "[00:10.00]Walking by the ocean breeze at dawn"),
+                LyricsSearchTuple(3L, plainLyrics = "باران و بوی كَيْوان\u200C", syncedLrc = "")
+            )
+        )
+
+        val qOcean = TextNormalizer.normalizeForSearch("ocean breeze")
+        val oceanMatches = searchTracksWithLyricsCore(
+            sqlCandidates = listOf(tracks[1]),
+            allTracks = tracks,
+            lyricsIndex = lyricsIndex,
+            normFull = qOcean,
+            tokens = TextNormalizer.splitSearchTokens(qOcean)
+        )
+        assertEquals(listOf(2L, 1L), oceanMatches.map { it.id })
+
+        // Cross-field multi-token query (artist in metadata + word in lyrics)
+        val qCross = TextNormalizer.normalizeForSearch("chavoshi کیوان")
+        val crossMatches = searchTracksWithLyricsCore(
+            sqlCandidates = emptyList(),
+            allTracks = tracks,
+            lyricsIndex = lyricsIndex,
+            normFull = qCross,
+            tokens = TextNormalizer.splitSearchTokens(qCross)
+        )
+        assertEquals(listOf(3L), crossMatches.map { it.id })
     }
 
     @Test
