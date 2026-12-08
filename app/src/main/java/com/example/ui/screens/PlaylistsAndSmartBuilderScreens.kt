@@ -460,12 +460,9 @@ fun PlaylistsLibraryPane(
                 if (!animEnabled) {
                     EnterTransition.None togetherWith ExitTransition.None
                 } else {
-                    val dir = if (targetState > initialState) 1 else -1
-                    (slideInHorizontally(tween(155, easing = FastOutSlowInEasing)) { w -> dir * (w / 6) } +
-                        fadeIn(tween(140, easing = FastOutSlowInEasing)))
+                    fadeIn(tween(com.example.ui.theme.CadenceMotion.TAB_CONTENT_IN_MS, easing = FastOutSlowInEasing))
                         .togetherWith(
-                            slideOutHorizontally(tween(140, easing = FastOutSlowInEasing)) { w -> -dir * (w / 8) } +
-                                fadeOut(tween(120, easing = FastOutSlowInEasing))
+                            fadeOut(tween(com.example.ui.theme.CadenceMotion.TAB_CONTENT_OUT_MS, easing = FastOutSlowInEasing))
                         )
                 }
             },

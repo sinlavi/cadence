@@ -575,11 +575,9 @@ fun CadenceLibraryPickerScreen(
     }
 
     val hasPreselected = initialSelectedTrackIds.isNotEmpty()
-    val canConfirm = allowEmptyConfirm ||
-        selectedTrackIds.isNotEmpty() ||
-        (hasPreselected && selectedTrackIds != initialSelectedTrackIds.distinct())
+    val canConfirm = allowEmptyConfirm || selectedTrackIds.isNotEmpty()
     val resolvedConfirmLabel = confirmButtonLabel ?: when {
-        selectedTrackIds.isEmpty() && hasPreselected -> "CLEAR TRACKS"
+        selectedTrackIds.isEmpty() && allowEmptyConfirm && hasPreselected -> "CLEAR TRACKS"
         selectedTrackIds.isEmpty() -> "ADD TRACKS"
         hasPreselected -> "SAVE (${selectedTrackIds.size})"
         else -> "ADD (${selectedTrackIds.size})"

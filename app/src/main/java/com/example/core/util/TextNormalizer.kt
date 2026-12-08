@@ -2,6 +2,7 @@ package com.example.core.util
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 
@@ -31,27 +32,16 @@ object TextNormalizer {
     )
 
     private const val MAX_CACHE_ENTRIES = 2048
-    private val searchNormCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, String>(512, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
-                return size > MAX_CACHE_ENTRIES
-            }
+    private val searchNormCache = ConcurrentHashMap<String, String>(512)
+    private val displayStripCache = ConcurrentHashMap<String, String>(512)
+    private val splitArtistCache = ConcurrentHashMap<String, List<String>>(512)
+
+    private inline fun <V : Any> putBounded(cache: ConcurrentHashMap<String, V>, key: String, value: V) {
+        if (cache.size >= MAX_CACHE_ENTRIES) {
+            cache.clear()
         }
-    )
-    private val displayStripCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, String>(512, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
-                return size > MAX_CACHE_ENTRIES
-            }
-        }
-    )
-    private val splitArtistCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, List<String>>(512, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean {
-                return size > MAX_CACHE_ENTRIES
-            }
-        }
-    )
+        cache[key] = value
+    }
 
     fun clearCaches() {
         searchNormCache.clear()
@@ -154,7 +144,7 @@ object TextNormalizer {
             }
         }
         if (len <= 160) {
-            searchNormCache[input] = result
+            putBounded(searchNormCache, input, result)
         }
         return result
     }
@@ -631,18 +621,28 @@ object TextNormalizer {
     )
 
     private fun containsPotentialUrlOrDomain(s: String): Boolean {
-        if (s.contains("http", ignoreCase = true) ||
-            s.contains("www.", ignoreCase = true) ||
-            s.contains("t.me/", ignoreCase = true) ||
+        val len = s.length
+        var dotIdx = s.indexOf('.')
+        while (dotIdx >= 0 && dotIdx + 1 < len) {
+            val next = s[dotIdx + 1]
+            if (next in 'a'..'z' || next in 'A'..'Z') {
+                for (i in COMMON_URL_TLDS.indices) {
+                    val tld = COMMON_URL_TLDS[i]
+                    if (dotIdx + tld.length <= len && s.regionMatches(dotIdx, tld, 0, tld.length, ignoreCase = true)) {
+                        return true
+                    }
+                }
+                if (dotIdx >= 3 && s.regionMatches(dotIdx - 3, "www.", 0, 4, ignoreCase = true)) {
+                    return true
+                }
+                if (dotIdx >= 1 && dotIdx + 4 <= len && s.regionMatches(dotIdx - 1, "t.me/", 0, 5, ignoreCase = true)) {
+                    return true
+                }
+            }
+            dotIdx = s.indexOf('.', dotIdx + 1)
+        }
+        return s.contains("http", ignoreCase = true) ||
             s.contains("telegram.me/", ignoreCase = true)
-        ) {
-            return true
-        }
-        if (s.indexOf('.') < 0) return false
-        for (i in COMMON_URL_TLDS.indices) {
-            if (s.contains(COMMON_URL_TLDS[i], ignoreCase = true)) return true
-        }
-        return false
     }
 
     /**
@@ -693,7 +693,7 @@ object TextNormalizer {
             s = trailingSiteRegex.replace(s, " ")
             s = inlineDomainRegex.replace(s, " ")
         } else if (!hasEdgeNoise && !hasMultiSpace) {
-            if (trimmed.length <= 160) displayStripCache[trimmed] = trimmed
+            if (trimmed.length <= 160) putBounded(displayStripCache, trimmed, trimmed)
             return trimmed
         }
         s = trailingBarOrDotRegex.replace(s, "")
@@ -701,7 +701,7 @@ object TextNormalizer {
         s = multiSpaceCollapseRegex.replace(s, " ").trim().trim('-', '_', '|', '•', ' ')
         val out = s.ifBlank { trimmed }
         if (trimmed.length <= 160) {
-            displayStripCache[trimmed] = out
+            putBounded(displayStripCache, trimmed, out)
         }
         return out
     }

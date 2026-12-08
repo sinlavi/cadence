@@ -142,6 +142,7 @@ class LibraryScanner(
             val seenUris = HashSet<String>(allExisting.size + 64)
             val seenPaths = HashSet<String>(allExisting.size + 64)
             val seenSignatures = HashSet<String>(allExisting.size + 64)
+            val pendingUnmatchedTracks = mutableListOf<TrackEntity>()
             val newTracksBatch = mutableListOf<TrackEntity>()
             val updateTracksBatch = mutableListOf<TrackEntity>()
             val newlyAddedUrisInScan = LinkedHashSet<String>()
@@ -149,8 +150,16 @@ class LibraryScanner(
             var scanned = 0
             var updated = 0
 
-            suspend fun flushBatches() {
+            suspend fun flushBatches(includeNewAndLyrics: Boolean = false) {
                 val flushedByUri = HashMap<String, TrackEntity>(newTracksBatch.size + updateTracksBatch.size)
+                if (updateTracksBatch.isNotEmpty()) {
+                    val toUpdate = updateTracksBatch.toList()
+                    db.trackDao().updateTracks(toUpdate)
+                    toUpdate.forEach { flushedByUri[it.contentUri] = it }
+                    updateTracksBatch.clear()
+                }
+                if (!includeNewAndLyrics) return
+
                 if (newTracksBatch.isNotEmpty()) {
                     val toInsert = newTracksBatch.toList()
                     val rowIds = db.trackDao().insertNewTracks(toInsert)
@@ -162,12 +171,6 @@ class LibraryScanner(
                         }
                     }
                     newTracksBatch.clear()
-                }
-                if (updateTracksBatch.isNotEmpty()) {
-                    val toUpdate = updateTracksBatch.toList()
-                    db.trackDao().updateTracks(toUpdate)
-                    toUpdate.forEach { flushedByUri[it.contentUri] = it }
-                    updateTracksBatch.clear()
                 }
                 if (pendingLyricsByUri.isNotEmpty()) {
                     val entries = pendingLyricsByUri.toMap()
@@ -430,12 +433,15 @@ class LibraryScanner(
                             if (existing != null && existing.id > 0L) {
                                 updateTracksBatch.add(entity)
                             } else {
-                                newTracksBatch.add(entity)
+                                pendingUnmatchedTracks.add(entity)
                             }
                             updated++
 
-                            if (newTracksBatch.size + updateTracksBatch.size >= 80) {
-                                flushBatches()
+                            if (updateTracksBatch.size >= 80) {
+                                flushBatches(includeNewAndLyrics = false)
+                                _scanState.value = ScanProgressState(true, scanned, updated, "Indexed $scanned tracks...", permStatus.summaryLabel)
+                                yield()
+                            } else if (scanned % 80 == 0) {
                                 _scanState.value = ScanProgressState(true, scanned, updated, "Indexed $scanned tracks...", permStatus.summaryLabel)
                                 yield()
                             }
@@ -466,7 +472,7 @@ class LibraryScanner(
                         seenUris = seenUris,
                         seenPaths = seenPaths,
                         seenSignatures = seenSignatures,
-                        newBatch = newTracksBatch,
+                        newBatch = pendingUnmatchedTracks,
                         updateBatch = updateTracksBatch,
                         dirCache = dirCache,
                         onDiscoveredLyrics = { uriKey, src, text -> pendingLyricsByUri[uriKey] = src to text },
@@ -476,8 +482,8 @@ class LibraryScanner(
                             if (scanned % 60 == 0 || u > 0) {
                                 _scanState.value = ScanProgressState(true, scanned, updated, "Storage: $name", permStatus.summaryLabel)
                             }
-                            if (newTracksBatch.size + updateTracksBatch.size >= 80) {
-                                flushBatches()
+                            if (updateTracksBatch.size >= 80) {
+                                flushBatches(includeNewAndLyrics = false)
                                 yield()
                             }
                         }
@@ -512,7 +518,7 @@ class LibraryScanner(
                     seenUris = seenUris,
                     seenPaths = seenPaths,
                     seenSignatures = seenSignatures,
-                    newBatch = newTracksBatch,
+                    newBatch = pendingUnmatchedTracks,
                     updateBatch = updateTracksBatch,
                     dirCache = dirCache,
                     onDiscoveredLyrics = { uriKey, src, text -> pendingLyricsByUri[uriKey] = src to text },
@@ -522,20 +528,46 @@ class LibraryScanner(
                         if (scanned % 25 == 0 || u > 0) {
                             _scanState.value = ScanProgressState(true, scanned, updated, "Folder: $name", permStatus.summaryLabel)
                         }
-                        if (newTracksBatch.size + updateTracksBatch.size >= 80) {
-                            flushBatches()
+                        if (updateTracksBatch.size >= 80) {
+                            flushBatches(includeNewAndLyrics = false)
                             yield()
                         }
                     }
                 )
             }
 
-            flushBatches()
+            // Match moved/renamed files against unseen existing tracks BEFORE inserting as new rows
+            val relinkedOldIds = HashSet<Long>()
+            if (pendingUnmatchedTracks.isNotEmpty()) {
+                val missingExisting = allExisting.filter { it.contentUri !in seenUris }
+                val playlistRefIds = if (missingExisting.isNotEmpty()) {
+                    db.trackDao().getPlaylistReferencedTrackIds().toHashSet()
+                } else {
+                    emptySet()
+                }
+                val relinkOutcome = relinkMovedOrRenamedTracks(
+                    discovered = pendingUnmatchedTracks,
+                    missingExisting = missingExisting,
+                    prioritizedTrackIds = playlistRefIds
+                )
+                for (pair in relinkOutcome.relinked) {
+                    val updatedExisting = pair.merged
+                    relinkedOldIds.add(updatedExisting.id)
+                    existingByUri[updatedExisting.contentUri] = updatedExisting
+                    updateTracksBatch.add(updatedExisting)
+                }
+                if (relinkOutcome.unmatchedNew.isNotEmpty()) {
+                    newTracksBatch.addAll(relinkOutcome.unmatchedNew)
+                }
+                pendingUnmatchedTracks.clear()
+            }
+
+            flushBatches(includeNewAndLyrics = true)
 
             // Chunk-safe missing marking (never crashes past 999 SQLite parameters)
             if (seenUris.isNotEmpty() || allExisting.isNotEmpty()) {
                 val missingIds = allExisting
-                    .filter { it.isAvailable && it.contentUri !in seenUris }
+                    .filter { it.isAvailable && it.contentUri !in seenUris && it.id !in relinkedOldIds }
                     .map { it.id }
                 missingIds.chunked(400).forEach { chunk ->
                     db.trackDao().markUnavailableByIds(chunk)
@@ -573,6 +605,7 @@ class LibraryScanner(
         val keepList = ArrayList<TrackEntity>(tracks.size)
         val tracksToUpdate = mutableListOf<TrackEntity>()
         val deleteIds = mutableListOf<Long>()
+        val refMigrations = mutableListOf<Pair<Long, Long>>()
         val byPath = HashMap<String, Int>(tracks.size)
         val bySig = HashMap<String, Int>(tracks.size)
 
@@ -616,11 +649,15 @@ class LibraryScanner(
                     lastPlayedAt = maxOf(winner.lastPlayedAt, loser.lastPlayedAt),
                     lastResumePosMs = maxOf(winner.lastResumePosMs, loser.lastResumePosMs),
                     customTags = winner.customTags.ifBlank { loser.customTags },
-                    artworkUri = winner.artworkUri ?: loser.artworkUri
+                    artworkUri = winner.artworkUri ?: loser.artworkUri,
+                    hasLyrics = winner.hasLyrics || loser.hasLyrics
                 )
                 keepList[existingIdx] = merged
                 if (merged != winner) {
                     tracksToUpdate.add(merged)
+                }
+                if (loser.id > 0L && merged.id > 0L && loser.id != merged.id) {
+                    refMigrations.add(loser.id to merged.id)
                 }
                 deleteIds.add(loser.id)
             }
@@ -629,6 +666,11 @@ class LibraryScanner(
         if (tracksToUpdate.isNotEmpty()) {
             tracksToUpdate.chunked(200).forEach { chunk ->
                 db.trackDao().updateTracks(chunk)
+            }
+        }
+        if (refMigrations.isNotEmpty()) {
+            for ((fromId, toId) in refMigrations) {
+                db.trackDao().migrateTrackReferences(fromId, toId)
             }
         }
         if (deleteIds.isNotEmpty()) {
@@ -1577,6 +1619,226 @@ class LibraryScanner(
                 val prefix = normalizeFolderRule(rawPrefix)
                 prefix.isNotEmpty() && (normFolder == prefix || normFolder.startsWith("$prefix/"))
             }
+        }
+
+        internal data class RelinkedTrackPair(
+            val oldTrack: TrackEntity,
+            val discovered: TrackEntity,
+            val merged: TrackEntity
+        )
+
+        internal data class RelinkOutcome(
+            val relinked: List<RelinkedTrackPair>,
+            val unmatchedNew: List<TrackEntity>
+        )
+
+        internal fun mergePreservedTrackFields(oldTrack: TrackEntity, discovered: TrackEntity): TrackEntity {
+            return discovered.copy(
+                id = oldTrack.id,
+                dateAddedSec = oldTrack.dateAddedSec.takeIf { it > 0L } ?: discovered.dateAddedSec,
+                isFavorite = oldTrack.isFavorite || discovered.isFavorite,
+                rating = maxOf(oldTrack.rating, discovered.rating),
+                playCount = maxOf(oldTrack.playCount, discovered.playCount),
+                skipCount = maxOf(oldTrack.skipCount, discovered.skipCount),
+                totalListenMs = maxOf(oldTrack.totalListenMs, discovered.totalListenMs),
+                lastPlayedAt = maxOf(oldTrack.lastPlayedAt, discovered.lastPlayedAt),
+                lastResumePosMs = maxOf(oldTrack.lastResumePosMs, discovered.lastResumePosMs),
+                perTrackSpeed = oldTrack.perTrackSpeed ?: discovered.perTrackSpeed,
+                perTrackVolumeGain = if (oldTrack.perTrackVolumeGain != 1.0f) oldTrack.perTrackVolumeGain else discovered.perTrackVolumeGain,
+                colorLabel = oldTrack.colorLabel ?: discovered.colorLabel,
+                customTags = oldTrack.customTags.ifBlank { discovered.customTags },
+                hasLyrics = oldTrack.hasLyrics || discovered.hasLyrics,
+                artworkUri = discovered.artworkUri ?: oldTrack.artworkUri,
+                hasEmbeddedArtwork = discovered.hasEmbeddedArtwork || oldTrack.hasEmbeddedArtwork,
+                isAvailable = true,
+                lastScannedAt = System.currentTimeMillis()
+            )
+        }
+
+        internal fun relinkMovedOrRenamedTracks(
+            discovered: List<TrackEntity>,
+            missingExisting: List<TrackEntity>,
+            prioritizedTrackIds: Set<Long> = emptySet()
+        ): RelinkOutcome {
+            if (discovered.isEmpty() || missingExisting.isEmpty()) {
+                return RelinkOutcome(relinked = emptyList(), unmatchedNew = discovered)
+            }
+
+            fun oldPriority(t: TrackEntity): Int {
+                var score = 0
+                if (t.id in prioritizedTrackIds) score += 1_000
+                if (t.isAvailable) score += 100
+                if (t.playCount > 0 || t.isFavorite || t.rating > 0) score += 50
+                if (t.hasLyrics) score += 10
+                return score
+            }
+
+            val orderedOld = missingExisting.sortedByDescending { oldPriority(it) }
+            val claimedOldIndices = BooleanArray(orderedOld.size)
+            val matchedDiscovered = BooleanArray(discovered.size)
+            val relinked = ArrayList<RelinkedTrackPair>(minOf(discovered.size, orderedOld.size))
+
+            val normOldTitle = Array(orderedOld.size) { TextNormalizer.normalizeForSearch(orderedOld[it].title) }
+            val normOldArtist = Array(orderedOld.size) { TextNormalizer.normalizeForSearch(orderedOld[it].artist) }
+            val oldFileNamesLower = Array(orderedOld.size) { orderedOld[it].fileName.trim().lowercase() }
+
+            val normNewTitle = Array(discovered.size) { TextNormalizer.normalizeForSearch(discovered[it].title) }
+            val normNewArtist = Array(discovered.size) { TextNormalizer.normalizeForSearch(discovered[it].artist) }
+            val newFileNamesLower = Array(discovered.size) { discovered[it].fileName.trim().lowercase() }
+
+            fun claim(dIdx: Int, oIdx: Int) {
+                claimedOldIndices[oIdx] = true
+                matchedDiscovered[dIdx] = true
+                val oldT = orderedOld[oIdx]
+                val newT = discovered[dIdx]
+                relinked.add(
+                    RelinkedTrackPair(
+                        oldTrack = oldT,
+                        discovered = newT,
+                        merged = mergePreservedTrackFields(oldT, newT)
+                    )
+                )
+            }
+
+            // Pass 1: Exact durationMs + fileSizeBytes index (handles moves + pure renames)
+            val oldByDurSize = HashMap<Pair<Long, Long>, MutableList<Int>>(orderedOld.size)
+            for (oIdx in orderedOld.indices) {
+                val o = orderedOld[oIdx]
+                if (o.durationMs > 0L && o.fileSizeBytes > 0L) {
+                    oldByDurSize.getOrPut(o.durationMs to o.fileSizeBytes) { ArrayList(2) }.add(oIdx)
+                }
+            }
+            for (dIdx in discovered.indices) {
+                val d = discovered[dIdx]
+                if (d.durationMs <= 0L || d.fileSizeBytes <= 0L) continue
+                val cands = oldByDurSize[d.durationMs to d.fileSizeBytes] ?: continue
+                var bestO = -1
+                var bestTie = Int.MIN_VALUE
+                for (oIdx in cands) {
+                    if (claimedOldIndices[oIdx]) continue
+                    var tie = 0
+                    if (normNewTitle[dIdx].isNotEmpty() && normNewTitle[dIdx] == normOldTitle[oIdx]) tie += 4
+                    if (normNewArtist[dIdx].isNotEmpty() && normNewArtist[dIdx] == normOldArtist[oIdx]) tie += 2
+                    if (newFileNamesLower[dIdx].isNotEmpty() && newFileNamesLower[dIdx] == oldFileNamesLower[oIdx]) tie += 2
+                    if (tie > bestTie) {
+                        bestTie = tie
+                        bestO = oIdx
+                    }
+                }
+                if (bestO >= 0) {
+                    claim(dIdx, bestO)
+                }
+            }
+
+            // Pass 2: Same normalized title + artist + close duration + similar size (handles ID3 edits + move/rename)
+            val oldByTitleArtist = HashMap<Pair<String, String>, MutableList<Int>>(orderedOld.size)
+            for (oIdx in orderedOld.indices) {
+                if (claimedOldIndices[oIdx]) continue
+                val tKey = normOldTitle[oIdx]
+                if (tKey.isNotEmpty()) {
+                    oldByTitleArtist.getOrPut(tKey to normOldArtist[oIdx]) { ArrayList(2) }.add(oIdx)
+                }
+            }
+            for (dIdx in discovered.indices) {
+                if (matchedDiscovered[dIdx]) continue
+                val tKey = normNewTitle[dIdx]
+                if (tKey.isEmpty()) continue
+                val cands = oldByTitleArtist[tKey to normNewArtist[dIdx]] ?: continue
+                val d = discovered[dIdx]
+                var bestO = -1
+                var bestScore = Long.MAX_VALUE
+                for (oIdx in cands) {
+                    if (claimedOldIndices[oIdx]) continue
+                    val o = orderedOld[oIdx]
+                    val durOk = o.durationMs <= 0L || d.durationMs <= 0L || abs(o.durationMs - d.durationMs) <= 2_500L
+                    val sizeDiff = abs(o.fileSizeBytes - d.fileSizeBytes)
+                    val maxSizeTol = maxOf(65_536L, o.fileSizeBytes / 40L)
+                    val sizeOk = o.fileSizeBytes <= 0L || d.fileSizeBytes <= 0L || sizeDiff <= maxSizeTol
+                    if (durOk && sizeOk) {
+                        val score = abs(o.durationMs - d.durationMs) + (sizeDiff / 1024L)
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestO = oIdx
+                        }
+                    }
+                }
+                if (bestO >= 0) {
+                    claim(dIdx, bestO)
+                }
+            }
+
+            // Pass 3: Same filename across folder change + matching fileSizeBytes or close duration
+            val oldByFileName = HashMap<String, MutableList<Int>>(orderedOld.size)
+            for (oIdx in orderedOld.indices) {
+                if (claimedOldIndices[oIdx]) continue
+                val fn = oldFileNamesLower[oIdx]
+                if (fn.isNotEmpty()) {
+                    oldByFileName.getOrPut(fn) { ArrayList(2) }.add(oIdx)
+                }
+            }
+            for (dIdx in discovered.indices) {
+                if (matchedDiscovered[dIdx]) continue
+                val fn = newFileNamesLower[dIdx]
+                if (fn.isEmpty()) continue
+                val cands = oldByFileName[fn] ?: continue
+                val d = discovered[dIdx]
+                var bestO = -1
+                var bestScore = Long.MAX_VALUE
+                for (oIdx in cands) {
+                    if (claimedOldIndices[oIdx]) continue
+                    val o = orderedOld[oIdx]
+                    val exactSize = o.fileSizeBytes > 0L && d.fileSizeBytes > 0L && o.fileSizeBytes == d.fileSizeBytes
+                    val closeDur = o.durationMs > 0L && d.durationMs > 0L && abs(o.durationMs - d.durationMs) <= 1_500L
+                    if (exactSize || closeDur) {
+                        val score = abs(o.durationMs - d.durationMs) + abs(o.fileSizeBytes - d.fileSizeBytes)
+                        if (score < bestScore) {
+                            bestScore = score
+                            bestO = oIdx
+                        }
+                    }
+                }
+                if (bestO >= 0) {
+                    claim(dIdx, bestO)
+                }
+            }
+
+            // Pass 4: Exact fileSizeBytes unique or title/stem match when duration shifted slightly across scanners
+            val oldBySize = HashMap<Long, MutableList<Int>>(orderedOld.size)
+            for (oIdx in orderedOld.indices) {
+                if (claimedOldIndices[oIdx]) continue
+                val sz = orderedOld[oIdx].fileSizeBytes
+                if (sz > 16_384L) {
+                    oldBySize.getOrPut(sz) { ArrayList(2) }.add(oIdx)
+                }
+            }
+            for (dIdx in discovered.indices) {
+                if (matchedDiscovered[dIdx]) continue
+                val d = discovered[dIdx]
+                if (d.fileSizeBytes <= 16_384L) continue
+                val cands = oldBySize[d.fileSizeBytes]?.filter { !claimedOldIndices[it] }.orEmpty()
+                if (cands.isEmpty()) continue
+                val exactTag = cands.firstOrNull { oIdx ->
+                    normNewTitle[dIdx].isNotEmpty() &&
+                        normNewTitle[dIdx] == normOldTitle[oIdx] &&
+                        normNewArtist[dIdx] == normOldArtist[oIdx]
+                }
+                val chosen = exactTag ?: if (cands.size == 1 && (d.durationMs <= 0L || orderedOld[cands[0]].durationMs <= 0L || abs(d.durationMs - orderedOld[cands[0]].durationMs) <= 5_000L)) {
+                    cands[0]
+                } else {
+                    -1
+                }
+                if (chosen >= 0) {
+                    claim(dIdx, chosen)
+                }
+            }
+
+            val unmatched = ArrayList<TrackEntity>()
+            for (dIdx in discovered.indices) {
+                if (!matchedDiscovered[dIdx]) {
+                    unmatched.add(discovered[dIdx])
+                }
+            }
+            return RelinkOutcome(relinked = relinked, unmatchedNew = unmatched)
         }
     }
 

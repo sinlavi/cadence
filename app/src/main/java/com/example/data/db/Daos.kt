@@ -269,6 +269,52 @@ interface TrackDao {
         }
     }
 
+    @Query("SELECT DISTINCT trackId FROM playlist_tracks")
+    suspend fun getPlaylistReferencedTrackIds(): List<Long>
+
+    @Query("UPDATE playlist_tracks SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignPlaylistTracks(fromTrackId: Long, toTrackId: Long)
+
+    @Query("UPDATE bookmarks SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignBookmarks(fromTrackId: Long, toTrackId: Long)
+
+    @Query("UPDATE queue_items SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignQueueItems(fromTrackId: Long, toTrackId: Long)
+
+    @Query("UPDATE queue_history SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignQueueHistory(fromTrackId: Long, toTrackId: Long)
+
+    @Query("UPDATE playback_history SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignPlaybackHistory(fromTrackId: Long, toTrackId: Long)
+
+    @Query("UPDATE tag_edit_history SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignTagEditHistory(fromTrackId: Long, toTrackId: Long)
+
+    @Query("SELECT COUNT(*) FROM lyrics_entries WHERE trackId = :trackId")
+    suspend fun countLyricsForTrack(trackId: Long): Int
+
+    @Query("UPDATE lyrics_entries SET trackId = :toTrackId WHERE trackId = :fromTrackId")
+    suspend fun reassignLyricsTrack(fromTrackId: Long, toTrackId: Long)
+
+    @Query("DELETE FROM lyrics_entries WHERE trackId = :trackId")
+    suspend fun deleteLyricsEntriesForTrack(trackId: Long)
+
+    @Transaction
+    suspend fun migrateTrackReferences(fromTrackId: Long, toTrackId: Long) {
+        if (fromTrackId <= 0L || toTrackId <= 0L || fromTrackId == toTrackId) return
+        reassignPlaylistTracks(fromTrackId, toTrackId)
+        reassignBookmarks(fromTrackId, toTrackId)
+        reassignQueueItems(fromTrackId, toTrackId)
+        reassignQueueHistory(fromTrackId, toTrackId)
+        reassignPlaybackHistory(fromTrackId, toTrackId)
+        reassignTagEditHistory(fromTrackId, toTrackId)
+        if (countLyricsForTrack(toTrackId) == 0) {
+            reassignLyricsTrack(fromTrackId, toTrackId)
+        } else {
+            deleteLyricsEntriesForTrack(fromTrackId)
+        }
+    }
+
     @Query("UPDATE tracks SET playCount = 0, skipCount = 0, totalListenMs = 0, lastPlayedAt = 0")
     suspend fun resetListeningStatistics()
 }

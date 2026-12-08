@@ -35,17 +35,21 @@ object SmartPlaylistEvaluator {
     fun encodeDefinition(def: SmartPlaylistDefinition): String = json.encodeToString(def)
 
     fun buildSmartPlaylistQuery(definition: SmartPlaylistDefinition, nowMs: Long = System.currentTimeMillis()): SupportSQLiteQuery {
-        val args = mutableListOf<Any>()
-        val whereClause = compileGroup(definition.rootGroup, args, nowMs)
-        val fullWhere = if (whereClause.isBlank()) {
-            "isAvailable = 1"
+        val args = ArrayList<Any>(8)
+        val sb = StringBuilder(224)
+        sb.append("SELECT * FROM tracks WHERE isAvailable = 1")
+        val beforeWhere = sb.length
+        sb.append(" AND (")
+        val wroteAny = appendCompiledGroup(definition.rootGroup, sb, args, nowMs)
+        if (!wroteAny) {
+            sb.setLength(beforeWhere)
         } else {
-            "isAvailable = 1 AND ($whereClause)"
+            sb.append(')')
         }
-        val orderBy = buildOrderByClause(definition.sorts)
-        val limit = definition.maxResults.coerceIn(1, 10_000)
-        val sql = "SELECT * FROM tracks WHERE $fullWhere ORDER BY $orderBy LIMIT $limit"
-        return SimpleSQLiteQuery(sql, args.toTypedArray())
+        sb.append(" ORDER BY ")
+        appendOrderByClause(definition.sorts, sb)
+        sb.append(" LIMIT ").append(definition.maxResults.coerceIn(1, 10_000))
+        return SimpleSQLiteQuery(sb.toString(), args.toTypedArray())
     }
 
     private val LOSSLESS_FORMATS_SET = hashSetOf(
@@ -482,6 +486,160 @@ object SmartPlaylistEvaluator {
         return SimpleSQLiteQuery(sql, args.toTypedArray())
     }
 
+    private fun appendCompiledGroup(
+        group: SmartRuleGroup,
+        sb: StringBuilder,
+        args: MutableList<Any>,
+        nowMs: Long
+    ): Boolean {
+        val joiner = if (group.combinator == SmartCombinator.ALL) " AND " else " OR "
+        var count = 0
+        for (i in 0 until group.conditions.size) {
+            val cond = group.conditions[i]
+            val startPos = sb.length
+            if (count > 0) sb.append(joiner)
+            if (cond.exclude) sb.append("NOT (") else sb.append('(')
+            val beforeCond = sb.length
+            appendCompiledCondition(cond, sb, args, nowMs)
+            if (sb.length == beforeCond) {
+                sb.setLength(startPos)
+            } else {
+                sb.append(')')
+                count++
+            }
+        }
+        for (i in 0 until group.childGroups.size) {
+            val child = group.childGroups[i]
+            val startPos = sb.length
+            if (count > 0) sb.append(joiner)
+            sb.append('(')
+            if (!appendCompiledGroup(child, sb, args, nowMs)) {
+                sb.setLength(startPos)
+            } else {
+                sb.append(')')
+                count++
+            }
+        }
+        return count > 0
+    }
+
+    private fun appendCompiledCondition(
+        cond: SmartCondition,
+        sb: StringBuilder,
+        args: MutableList<Any>,
+        nowMs: Long
+    ) {
+        val col = fieldToSqlExpr(cond.field, nowMs)
+        when (cond.field.kind) {
+            SmartFieldKind.PRESENCE_BOOL -> when (cond.operator) {
+                SmartOperator.IS_TRUE, SmartOperator.IS_NOT_EMPTY -> sb.append(col).append(" = 1")
+                SmartOperator.IS_FALSE, SmartOperator.IS_EMPTY -> sb.append(col).append(" = 0")
+                else -> sb.append(col).append(" = 1")
+            }
+            SmartFieldKind.BOOL -> when (cond.operator) {
+                SmartOperator.IS_TRUE -> sb.append(col).append(" = 1")
+                SmartOperator.IS_FALSE -> sb.append(col).append(" = 0")
+                else -> sb.append(col).append(" = 1")
+            }
+            SmartFieldKind.TEXT -> when (cond.operator) {
+                SmartOperator.CONTAINS -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" LIKE '%' || ? || '%' COLLATE NOCASE")
+                }
+                SmartOperator.NOT_CONTAINS -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" NOT LIKE '%' || ? || '%' COLLATE NOCASE")
+                }
+                SmartOperator.EQUALS -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" = ? COLLATE NOCASE")
+                }
+                SmartOperator.NOT_EQUALS -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" != ? COLLATE NOCASE")
+                }
+                SmartOperator.STARTS_WITH -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" LIKE ? || '%' COLLATE NOCASE")
+                }
+                SmartOperator.ENDS_WITH -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" LIKE '%' || ? COLLATE NOCASE")
+                }
+                SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF -> {
+                    val tokens = parseTokenList(cond.value)
+                    if (tokens.isEmpty()) {
+                        sb.append("1 = 1")
+                    } else {
+                        sb.append("LOWER(TRIM(").append(col)
+                        sb.append(if (cond.operator == SmartOperator.IS_ANY_OF) ")) IN (" else ")) NOT IN (")
+                        for (tIdx in 0 until tokens.size) {
+                            if (tIdx > 0) sb.append(',')
+                            sb.append('?')
+                            args.add(tokens[tIdx].lowercase())
+                        }
+                        sb.append(')')
+                    }
+                }
+                SmartOperator.IS_EMPTY -> sb.append('(').append(col).append(" IS NULL OR TRIM(").append(col).append(") = '')")
+                SmartOperator.IS_NOT_EMPTY -> sb.append('(').append(col).append(" IS NOT NULL AND TRIM(").append(col).append(") != '')")
+                else -> {
+                    args.add(cond.value)
+                    sb.append(col).append(" LIKE '%' || ? || '%' COLLATE NOCASE")
+                }
+            }
+            SmartFieldKind.NUMBER -> {
+                val n1 = cond.value.toDoubleOrNull() ?: 0.0
+                val n2 = cond.secondValue.toDoubleOrNull() ?: n1
+                when (cond.operator) {
+                    SmartOperator.EQUALS -> {
+                        args.add(n1)
+                        sb.append(col).append(" = ?")
+                    }
+                    SmartOperator.NOT_EQUALS -> {
+                        args.add(n1)
+                        sb.append(col).append(" != ?")
+                    }
+                    SmartOperator.GREATER_THAN -> {
+                        args.add(n1)
+                        sb.append(col).append(" > ?")
+                    }
+                    SmartOperator.GREATER_EQUAL -> {
+                        args.add(n1)
+                        sb.append(col).append(" >= ?")
+                    }
+                    SmartOperator.LESS_THAN -> {
+                        args.add(n1)
+                        if (cond.field == SmartField.LAST_PLAYED_DAYS_AGO) {
+                            sb.append("(lastPlayedAt > 0 AND ").append(col).append(" < ?)")
+                        } else {
+                            sb.append(col).append(" < ?")
+                        }
+                    }
+                    SmartOperator.LESS_EQUAL -> {
+                        args.add(n1)
+                        if (cond.field == SmartField.LAST_PLAYED_DAYS_AGO) {
+                            sb.append("(lastPlayedAt > 0 AND ").append(col).append(" <= ?)")
+                        } else {
+                            sb.append(col).append(" <= ?")
+                        }
+                    }
+                    SmartOperator.BETWEEN -> {
+                        args.add(minOf(n1, n2))
+                        args.add(maxOf(n1, n2))
+                        sb.append(col).append(" BETWEEN ? AND ?")
+                    }
+                    SmartOperator.IS_EMPTY -> sb.append('(').append(col).append(" = 0)")
+                    SmartOperator.IS_NOT_EMPTY -> sb.append('(').append(col).append(" > 0)")
+                    else -> {
+                        args.add(n1)
+                        sb.append(col).append(" >= ?")
+                    }
+                }
+            }
+        }
+    }
+
     private fun compileGroup(group: SmartRuleGroup, args: MutableList<Any>, nowMs: Long): String {
         val parts = mutableListOf<String>()
         for (cond in group.conditions) {
@@ -675,10 +833,14 @@ object SmartPlaylistEvaluator {
         }
     }
 
-    private fun buildOrderByClause(sorts: List<SmartSortSpec>): String {
-        if (sorts.isEmpty()) return "title COLLATE NOCASE ASC"
-        return sorts.joinToString(", ") { spec ->
-            val dir = if (spec.direction == SortDirection.ASC) "ASC" else "DESC"
+    private fun appendOrderByClause(sorts: List<SmartSortSpec>, sb: StringBuilder) {
+        if (sorts.isEmpty()) {
+            sb.append("title COLLATE NOCASE ASC")
+            return
+        }
+        for (i in 0 until sorts.size) {
+            if (i > 0) sb.append(", ")
+            val spec = sorts[i]
             val col = when (spec.field) {
                 SortField.TITLE -> "title COLLATE NOCASE"
                 SortField.ARTIST -> "artist COLLATE NOCASE"
@@ -700,8 +862,15 @@ object SmartPlaylistEvaluator {
                 SortField.SAMPLE_RATE -> "sampleRateHz"
                 SortField.SKIP_COUNT -> "skipCount"
             }
-            "$col $dir"
+            sb.append(col).append(if (spec.direction == SortDirection.ASC) " ASC" else " DESC")
         }
+    }
+
+    private fun buildOrderByClause(sorts: List<SmartSortSpec>): String {
+        if (sorts.isEmpty()) return "title COLLATE NOCASE ASC"
+        val sb = StringBuilder(48)
+        appendOrderByClause(sorts, sb)
+        return sb.toString()
     }
 
     fun defaultBuiltInSmartPlaylists(): List<SmartPlaylistEntity> {

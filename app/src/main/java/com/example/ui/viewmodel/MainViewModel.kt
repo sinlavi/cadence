@@ -296,7 +296,8 @@ data class MergeJobState(
 data class PostCreatePlaylistTrackPickerState(
     val playlistId: Long,
     val playlistName: String,
-    val preselectedTrackIds: List<Long> = emptyList()
+    val preselectedTrackIds: List<Long> = emptyList(),
+    val playlistDescription: String = ""
 )
 
 data class DemoModeUiState(
@@ -1696,17 +1697,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val clean = name.trim()
         if (clean.isBlank()) return
+        val distinctInitialIds = initialTrackIds.distinct()
+        if (distinctInitialIds.isEmpty()) {
+            if (openTrackPickerAfter) {
+                _pendingPlaylistTrackPicker.value = PostCreatePlaylistTrackPickerState(
+                    playlistId = 0L,
+                    playlistName = clean,
+                    preselectedTrackIds = emptyList(),
+                    playlistDescription = description.trim()
+                )
+            } else {
+                showMessage("Select at least 1 track to create a playlist.")
+            }
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val id = db.playlistDao().insertPlaylist(PlaylistEntity(name = clean, description = description))
-            if (initialTrackIds.isNotEmpty()) {
-                db.playlistDao().replacePlaylistTracks(id, initialTrackIds)
-            }
+            db.playlistDao().replacePlaylistTracks(id, distinctInitialIds)
             showMessage("Created playlist \"$clean\".")
             if (openTrackPickerAfter && id > 0L) {
                 _pendingPlaylistTrackPicker.value = PostCreatePlaylistTrackPickerState(
                     playlistId = id,
                     playlistName = clean,
-                    preselectedTrackIds = initialTrackIds
+                    preselectedTrackIds = distinctInitialIds,
+                    playlistDescription = description.trim()
                 )
             }
         }
@@ -1733,16 +1747,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playlistName: String,
         selectedTrackIds: List<Long>
     ) {
-        _pendingPlaylistTrackPicker.value = null
+        val draftDescription = _pendingPlaylistTrackPicker.value
+            ?.takeIf { it.playlistId == playlistId }
+            ?.playlistDescription
+            .orEmpty()
         val distinctIds = selectedTrackIds.distinct()
+        if (distinctIds.isEmpty()) {
+            showMessage("Select at least 1 track for \"$playlistName\".")
+            return
+        }
+        _pendingPlaylistTrackPicker.value = null
         viewModelScope.launch(Dispatchers.IO) {
-            db.playlistDao().replacePlaylistTracks(playlistId, distinctIds)
-            val msg = if (distinctIds.isEmpty()) {
-                "Updated \"$playlistName\" (empty)."
+            val targetPlaylistId = if (playlistId <= 0L) {
+                val clean = playlistName.trim()
+                if (clean.isBlank()) return@launch
+                db.playlistDao().insertPlaylist(
+                    PlaylistEntity(name = clean, description = draftDescription)
+                )
             } else {
-                "Saved ${distinctIds.size} track(s) to \"$playlistName\"."
+                playlistId
             }
-            showMessage(msg)
+            if (targetPlaylistId > 0L) {
+                db.playlistDao().replacePlaylistTracks(targetPlaylistId, distinctIds)
+                val msg = if (playlistId <= 0L) {
+                    "Created \"$playlistName\" with ${distinctIds.size} track(s)."
+                } else {
+                    "Saved ${distinctIds.size} track(s) to \"$playlistName\"."
+                }
+                showMessage(msg)
+            }
         }
     }
 
@@ -2114,6 +2147,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val pl = db.playlistDao().getAllPlaylistsOnce().firstOrNull { it.id == playlistId } ?: return@launch
             val tracks = db.playlistDao().getPlaylistTracksOnce(playlistId).map { it.id }
+            if (tracks.isEmpty()) {
+                showMessage("Cannot duplicate an empty playlist.")
+                return@launch
+            }
             val newId = db.playlistDao().insertPlaylist(PlaylistEntity(name = "${pl.name} (Copy)", description = pl.description))
             db.playlistDao().replacePlaylistTracks(newId, tracks)
             showMessage("Duplicated \"${pl.name}\".")
@@ -2433,7 +2470,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTrack(track: TrackEntity) {
         viewModelScope.launch {
             container.libraryScanner.deleteTrackFile(track)
-                .onSuccess { showMessage("Deleted \"${track.title}\".") }
+                .onSuccess {
+                    container.playerConnection.removeTracksByIds(setOf(track.id))
+                    showMessage("Deleted \"${track.title}\".")
+                }
                 .onFailure { showMessage(it.localizedMessage ?: "Delete failed.") }
         }
     }
@@ -2445,6 +2485,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (val out = container.libraryScanner.deleteTrackSmart(track)) {
                 is com.example.data.scanner.LibraryScanner.TrackDeleteOutcome.Deleted -> {
+                    container.playerConnection.removeTracksByIds(setOf(track.id))
                     showMessage("Deleted \"${track.title}\".")
                 }
                 is com.example.data.scanner.LibraryScanner.TrackDeleteOutcome.NeedsPermission -> {
@@ -2459,6 +2500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun finalizeDeletedTrack(track: TrackEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+            container.playerConnection.removeTracksByIds(setOf(track.id))
             db.trackDao().deleteTrackById(track.id)
             showMessage("Deleted \"${track.title}\".")
         }
@@ -2519,11 +2561,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTracks(tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            var deleted = 0
+            val deletedIds = HashSet<Long>()
             tracks.forEach { t ->
-                if (container.libraryScanner.deleteTrackFile(t).isSuccess) deleted++
+                if (container.libraryScanner.deleteTrackFile(t).isSuccess) deletedIds.add(t.id)
             }
-            showMessage("Deleted $deleted/${tracks.size} track(s).")
+            if (deletedIds.isNotEmpty()) {
+                container.playerConnection.removeTracksByIds(deletedIds)
+            }
+            showMessage("Deleted ${deletedIds.size}/${tracks.size} track(s).")
         }
     }
 
@@ -2846,15 +2891,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            var deletedCount = 0
+            val deletedIds = HashSet<Long>()
             val needsPermissionTracks = mutableListOf<TrackEntity>()
             for (t in tracks) {
                 val res = container.libraryScanner.deleteTrackFile(t)
                 if (res.isSuccess) {
-                    deletedCount++
+                    deletedIds.add(t.id)
                 } else {
                     needsPermissionTracks.add(t)
                 }
+            }
+            if (deletedIds.isNotEmpty()) {
+                container.playerConnection.removeTracksByIds(deletedIds)
             }
             if (needsPermissionTracks.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val uris = needsPermissionTracks.mapNotNull { runCatching { Uri.parse(it.contentUri) }.getOrNull() }
@@ -2864,12 +2912,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                     if (pi != null) {
                         onNeedsPermission(pi.intentSender, needsPermissionTracks)
-                        if (deletedCount > 0) scanDuplicates()
+                        if (deletedIds.isNotEmpty()) scanDuplicates()
                         return@launch
                     }
                 }
             }
-            showMessage("Removed $deletedCount/${tracks.size} duplicate file(s).")
+            showMessage("Removed ${deletedIds.size}/${tracks.size} duplicate file(s).")
             scanDuplicates()
         }
     }
@@ -2877,6 +2925,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun finalizeDeletedTracks(tracks: List<TrackEntity>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
+            container.playerConnection.removeTracksByIds(tracks.mapTo(HashSet(tracks.size)) { it.id })
             tracks.forEach { db.trackDao().deleteTrackById(it.id) }
             showMessage("Deleted ${tracks.size} duplicate file(s).")
             scanDuplicates()
@@ -5369,6 +5418,12 @@ internal fun computePrimaryArtistStats(
     }
 }
 
+private data class TrackDupTupleKey(
+    val title: String,
+    val artist: String,
+    val durationBucket: Long
+)
+
 internal fun detectDuplicateTrackGroups(
     tracks: List<TrackEntity>,
     strictExactOnly: Boolean = false
@@ -5391,26 +5446,46 @@ internal fun detectDuplicateTrackGroups(
     }
 
     if (strictExactOnly) {
-        for (t in tracks) {
+        val seenSize = HashMap<Long, TrackEntity>(tracks.size)
+        val exactMulti = HashMap<String, MutableList<TrackEntity>>()
+        for (i in 0 until tracks.size) {
+            val t = tracks[i]
             if (t.fileSizeBytes > 0L && t.durationMs > 0L) {
-                val key = "exact:${t.fileSizeBytes}:${t.durationMs / 1000L}"
-                buckets.getOrPut(key) { mutableListOf() }.add(t)
-                if (key !in reasons) {
-                    reasons[key] = "Identical file size (${TextNormalizer.formatFileSize(t.fileSizeBytes)}) & duration"
+                val prev = seenSize.putIfAbsent(t.fileSizeBytes, t)
+                if (prev != null) {
+                    val key = "exact:${t.fileSizeBytes}:${t.durationMs / 1000L}"
+                    val list = exactMulti.getOrPut(key) {
+                        ArrayList<TrackEntity>(2).also { arr ->
+                            if (prev.durationMs / 1000L == t.durationMs / 1000L) arr.add(prev)
+                        }
+                    }
+                    list.add(t)
+                    if (key !in reasons) {
+                        reasons[key] = "Identical file size (${TextNormalizer.formatFileSize(t.fileSizeBytes)}) & duration"
+                    }
                 }
             }
         }
+        for ((k, list) in exactMulti) {
+            if (list.size > 1) buckets[k] = list
+        }
     } else {
-        // Group by fileSizeBytes first so exact size+duration neighbor check is O(N) instead of O(N^2)
-        val bySize = HashMap<Long, MutableList<TrackEntity>>(tracks.size / 2 + 1)
-        for (t in tracks) {
+        // Group by fileSizeBytes first without allocating ArrayList unless a collision occurs
+        val firstBySize = HashMap<Long, TrackEntity>(tracks.size)
+        val multiBySize = HashMap<Long, ArrayList<TrackEntity>>()
+        for (i in 0 until tracks.size) {
+            val t = tracks[i]
             if (t.fileSizeBytes > 0L && t.durationMs > 0L) {
-                bySize.getOrPut(t.fileSizeBytes) { ArrayList(2) }.add(t)
+                val first = firstBySize.putIfAbsent(t.fileSizeBytes, t)
+                if (first != null) {
+                    multiBySize.getOrPut(t.fileSizeBytes) {
+                        ArrayList<TrackEntity>(2).apply { add(first) }
+                    }.add(t)
+                }
             }
         }
         val exactNeighborIds = HashSet<Long>()
-        for (sameSize in bySize.values) {
-            if (sameSize.size < 2) continue
+        for (sameSize in multiBySize.values) {
             if (sameSize.size == 2) {
                 if (abs(sameSize[0].durationMs - sameSize[1].durationMs) < 1200L) {
                     exactNeighborIds.add(sameSize[0].id)
@@ -5418,7 +5493,7 @@ internal fun detectDuplicateTrackGroups(
                 }
             } else {
                 sameSize.sortBy { it.durationMs }
-                for (i in sameSize.indices) {
+                for (i in 0 until sameSize.size) {
                     val dur = sameSize[i].durationMs
                     val prevMatch = i > 0 && (dur - sameSize[i - 1].durationMs) < 1200L
                     val nextMatch = i + 1 < sameSize.size && (sameSize[i + 1].durationMs - dur) < 1200L
@@ -5429,37 +5504,52 @@ internal fun detectDuplicateTrackGroups(
             }
         }
 
-        for (t in tracks) {
-            val isExactNeighbor = t.id in exactNeighborIds
-            if (isExactNeighbor) {
+        val firstByTag = HashMap<TrackDupTupleKey, TrackEntity>(tracks.size)
+        val multiByTag = linkedMapOf<TrackDupTupleKey, ArrayList<TrackEntity>>()
+        for (i in 0 until tracks.size) {
+            val t = tracks[i]
+            if (t.id in exactNeighborIds) {
                 val exactKey = "exact:${t.fileSizeBytes}:${t.durationMs / 1000L}"
                 reasons.putIfAbsent(exactKey, "Exact size & duration match")
-                buckets.getOrPut(exactKey) { mutableListOf() }.add(t)
+                buckets.getOrPut(exactKey) { ArrayList(2) }.add(t)
             } else {
                 val normTitle = TextNormalizer.normalizeForSearch(t.title)
-                if (normTitle.isNotBlank()) {
+                if (normTitle.isNotEmpty()) {
                     val normArtist = TextNormalizer.normalizeForSearch(t.artist)
-                    val durBucket = (t.durationMs / 3000L)
-                    val fuzzyKey = "tag:$normTitle::$normArtist::$durBucket"
-                    reasons.putIfAbsent(fuzzyKey, "Same title, artist & duration")
-                    buckets.getOrPut(fuzzyKey) { mutableListOf() }.add(t)
+                    val durBucket = t.durationMs / 3000L
+                    val tupleKey = TrackDupTupleKey(normTitle, normArtist, durBucket)
+                    val first = firstByTag.putIfAbsent(tupleKey, t)
+                    if (first != null) {
+                        multiByTag.getOrPut(tupleKey) {
+                            ArrayList<TrackEntity>(2).apply { add(first) }
+                        }.add(t)
+                    }
                 }
             }
         }
+        for ((tupleKey, list) in multiByTag) {
+            val fuzzyKey = "tag:${tupleKey.title}::${tupleKey.artist}::${tupleKey.durationBucket}"
+            reasons[fuzzyKey] = "Same title, artist & duration"
+            buckets[fuzzyKey] = list
+        }
     }
 
-    return buckets.entries
-        .filter { it.value.size > 1 }
-        .map { (key, list) ->
+    val out = ArrayList<DuplicateTrackGroup>()
+    for ((key, list) in buckets) {
+        if (list.size > 1) {
             val sorted = list.sortedByDescending { qualityScore(it) }
-            DuplicateTrackGroup(
-                groupKey = key,
-                matchReason = reasons[key] ?: "Duplicate candidate",
-                tracks = sorted,
-                recommendedKeepId = sorted.first().id
+            out.add(
+                DuplicateTrackGroup(
+                    groupKey = key,
+                    matchReason = reasons[key] ?: "Duplicate candidate",
+                    tracks = sorted,
+                    recommendedKeepId = sorted.first().id
+                )
             )
         }
-        .sortedByDescending { grp -> grp.tracks.sumOf { it.fileSizeBytes } }
+    }
+    out.sortByDescending { grp -> grp.tracks.sumOf { it.fileSizeBytes } }
+    return out
 }
 
 private fun asciiTrimLowerKey(raw: String): String {
@@ -6243,7 +6333,8 @@ internal fun computeAllSmartViewsCore(tracks: List<TrackEntity>): Map<SmartViewC
     val missingMeta = ArrayList<TrackEntity>(minOf(tracks.size, 256))
     val hiRes = ArrayList<TrackEntity>(minOf(tracks.size, 256))
     val suspicious = ArrayList<TrackEntity>(32)
-    val dupBuckets = HashMap<String, ArrayList<TrackEntity>>(tracks.size / 2 + 16)
+    val firstByDupKey = HashMap<TrackDupTupleKey, TrackEntity>(titleOrderedTracks.size)
+    val multiByDupKey = LinkedHashMap<TrackDupTupleKey, ArrayList<TrackEntity>>()
 
     // Single pass over titleOrderedTracks: preserves title sort order automatically!
     for (i in 0 until titleOrderedTracks.size) {
@@ -6269,8 +6360,17 @@ internal fun computeAllSmartViewsCore(tracks: List<TrackEntity>): Map<SmartViewC
         if (com.example.data.scanner.LibraryScanner.isDurationSuspicious(t.durationMs, t.fileSizeBytes, t.format, t.bitrateKbps)) {
             suspicious.add(t)
         }
-        val dKey = "${TextNormalizer.normalizeForSearch(t.title)}::${TextNormalizer.normalizeForSearch(t.artist)}::${t.durationMs / 2000L}"
-        dupBuckets.getOrPut(dKey) { ArrayList(2) }.add(t)
+        val dKey = TrackDupTupleKey(
+            title = TextNormalizer.normalizeForSearch(t.title),
+            artist = TextNormalizer.normalizeForSearch(t.artist),
+            durationBucket = t.durationMs / 2000L
+        )
+        val first = firstByDupKey.putIfAbsent(dKey, t)
+        if (first != null) {
+            multiByDupKey.getOrPut(dKey) {
+                ArrayList<TrackEntity>(2).apply { add(first) }
+            }.add(t)
+        }
     }
 
     recentAdded.sortByDescending { it.dateAddedSec }
@@ -6282,9 +6382,12 @@ internal fun computeAllSmartViewsCore(tracks: List<TrackEntity>): Map<SmartViewC
     val shortest = longest.asReversed()
     hiRes.sortByDescending { it.sampleRateHz }
 
-    val duplicates = ArrayList<TrackEntity>()
-    for (bucket in dupBuckets.values) {
-        if (bucket.size > 1) duplicates.addAll(bucket)
+    val duplicates = if (multiByDupKey.isEmpty()) {
+        emptyList()
+    } else {
+        ArrayList<TrackEntity>(multiByDupKey.size * 2).apply {
+            for (bucket in multiByDupKey.values) addAll(bucket)
+        }
     }
 
     val out = java.util.EnumMap<SmartViewCategory, List<TrackEntity>>(SmartViewCategory::class.java)
@@ -6328,14 +6431,29 @@ internal fun evaluateSmartViewCore(category: SmartViewCategory, tracks: List<Tra
             it.artist == "Unknown Artist" || it.album == "Unknown Album" || it.genre.isBlank() || it.year == 0
         }.sortedWith(titleCmp)
         SmartViewCategory.DUPLICATES -> {
-            val dupMap = HashMap<String, ArrayList<TrackEntity>>(tracks.size / 2 + 16)
-            for (t in tracks) {
-                val k = "${TextNormalizer.normalizeForSearch(t.title)}::${TextNormalizer.normalizeForSearch(t.artist)}::${t.durationMs / 2000L}"
-                dupMap.getOrPut(k) { ArrayList(2) }.add(t)
+            val firstByKey = HashMap<TrackDupTupleKey, TrackEntity>(tracks.size)
+            val multiByKey = LinkedHashMap<TrackDupTupleKey, ArrayList<TrackEntity>>()
+            for (i in 0 until tracks.size) {
+                val t = tracks[i]
+                val k = TrackDupTupleKey(
+                    title = TextNormalizer.normalizeForSearch(t.title),
+                    artist = TextNormalizer.normalizeForSearch(t.artist),
+                    durationBucket = t.durationMs / 2000L
+                )
+                val first = firstByKey.putIfAbsent(k, t)
+                if (first != null) {
+                    multiByKey.getOrPut(k) {
+                        ArrayList<TrackEntity>(2).apply { add(first) }
+                    }.add(t)
+                }
             }
-            val res = ArrayList<TrackEntity>()
-            for (b in dupMap.values) if (b.size > 1) res.addAll(b)
-            res
+            if (multiByKey.isEmpty()) {
+                emptyList()
+            } else {
+                ArrayList<TrackEntity>(multiByKey.size * 2).apply {
+                    for (b in multiByKey.values) addAll(b)
+                }
+            }
         }
         SmartViewCategory.LONGEST -> tracks.sortedByDescending { it.durationMs }
         SmartViewCategory.SHORTEST -> tracks.sortedBy { it.durationMs }

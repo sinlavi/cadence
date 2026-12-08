@@ -348,10 +348,10 @@ class AppSettingsAndViewPrefsTest {
     }
 
     @Test
-    fun `expanded gesture preferences default to enabled and round trip via json`() {
+    fun `expanded gesture preferences preserve defaults and round trip via json`() {
         val defaults = AppSettingsSnapshot()
-        assertTrue(defaults.swipeTrackRowActionsEnabled)
-        assertTrue(defaults.swipeCollectionRowActionsEnabled)
+        assertFalse(defaults.swipeTrackRowActionsEnabled)
+        assertFalse(defaults.swipeCollectionRowActionsEnabled)
         assertTrue(defaults.swipeLibraryTabsEnabled)
         assertTrue(defaults.doubleTapHeaderScrollTopEnabled)
         assertTrue(defaults.doubleTapSliderResetEnabled)
@@ -360,8 +360,8 @@ class AppSettingsAndViewPrefsTest {
         assertTrue(defaults.storyEdgeTapNavEnabled)
 
         val customized = AppSettingsSnapshot(
-            swipeTrackRowActionsEnabled = false,
-            swipeCollectionRowActionsEnabled = false,
+            swipeTrackRowActionsEnabled = true,
+            swipeCollectionRowActionsEnabled = true,
             swipeLibraryTabsEnabled = false,
             doubleTapHeaderScrollTopEnabled = false,
             doubleTapSliderResetEnabled = false,
@@ -370,8 +370,8 @@ class AppSettingsAndViewPrefsTest {
             storyEdgeTapNavEnabled = false
         )
         val decoded = json.decodeFromString<AppSettingsSnapshot>(json.encodeToString(customized))
-        assertFalse(decoded.swipeTrackRowActionsEnabled)
-        assertFalse(decoded.swipeCollectionRowActionsEnabled)
+        assertTrue(decoded.swipeTrackRowActionsEnabled)
+        assertTrue(decoded.swipeCollectionRowActionsEnabled)
         assertFalse(decoded.swipeLibraryTabsEnabled)
         assertFalse(decoded.doubleTapHeaderScrollTopEnabled)
         assertFalse(decoded.doubleTapSliderResetEnabled)

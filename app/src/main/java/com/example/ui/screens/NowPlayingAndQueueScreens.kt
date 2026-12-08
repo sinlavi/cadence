@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -28,8 +29,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -282,6 +281,8 @@ fun NowPlayingScreen(
     onPlaySimilarRadio: ((TrackEntity) -> Unit)? = null,
     onOpenTrimmer: (TrackEntity) -> Unit = {},
     onOpenMerger: (TrackEntity) -> Unit = {},
+    onRenameTrack: (TrackEntity) -> Unit = {},
+    onDeleteTrack: (TrackEntity) -> Unit = {},
     onOpenGestureSettings: () -> Unit = {},
     onOpenPlaybackSpeed: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
@@ -759,20 +760,33 @@ fun NowPlayingScreen(
             val gesturePrefs = LocalGesturePrefs.current
             val coverMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
             val reduceInlineMotion = ext.isLiteSpeed || ext.config.reducedMotion
+            val slotContainerModifier = if (fullWidthForLyrics) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier.width(maxOf(artSize, 260.dp)).fillMaxHeight()
+            }
             AnimatedContent(
                 targetState = showInlineLyrics,
                 transitionSpec = {
                     if (reduceInlineMotion) {
-                        EnterTransition.None togetherWith ExitTransition.None
+                        EnterTransition.None
+                            .togetherWith(ExitTransition.None)
+                            .using(SizeTransform(clip = false) { _, _ -> snap() })
                     } else {
-                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing)))
-                            .togetherWith(fadeOut(tween(160, easing = FastOutSlowInEasing)))
+                        fadeIn(tween(150, easing = FastOutSlowInEasing))
+                            .togetherWith(fadeOut(tween(130, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = false) { _, _ -> snap() })
                     }
                 },
+                contentAlignment = Alignment.Center,
+                modifier = slotContainerModifier,
                 label = "np_cover_lyrics_toggle"
             ) { showingInlineLyrics ->
             if (!showingInlineLyrics) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = ext.surfaceHigh,
@@ -875,6 +889,7 @@ fun NowPlayingScreen(
                         coverMenuSlot()
                     }
                 }
+                }
             } else {
                 val trackLyrics by remember(track.id) {
                     viewModel.container.database.lyricsDao().observeLyricsForTrack(track.id)
@@ -964,11 +979,7 @@ fun NowPlayingScreen(
                     )
                 }
 
-                val lyricsBoxModifier = if (fullWidthForLyrics) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.width(maxOf(artSize, 260.dp)).fillMaxHeight()
-                }
+                val lyricsBoxModifier = Modifier.fillMaxSize()
                 Box(
                     modifier = lyricsBoxModifier
                         .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
@@ -2056,6 +2067,22 @@ fun NowPlayingScreen(
                                         showOverflowMenu = false
                                         coverController.openLightbox()
                                     }) { Text("View Full Cover Art") }
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onRenameTrack(track)
+                                        },
+                                        enabled = !isWhiteNoiseLoop,
+                                        modifier = Modifier.testTag("np_menu_rename_file")
+                                    ) { Text("Rename Audio File") }
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onDeleteTrack(track)
+                                        },
+                                        enabled = !isWhiteNoiseLoop,
+                                        modifier = Modifier.testTag("np_menu_delete_file")
+                                    ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
                                 }
                             }
                         }
@@ -2077,7 +2104,7 @@ fun NowPlayingScreen(
                                 .fillMaxSize()
                                 .padding(
                                     horizontal = CadenceSpacing.lg,
-                                    vertical = if (showInlineLyrics) 0.dp else CadenceSpacing.md
+                                    vertical = CadenceSpacing.md
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xl)
@@ -2106,10 +2133,8 @@ fun NowPlayingScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 content = {
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = if (showInlineLyrics) 0.dp else minCoverVerticalPadding),
-                                        contentAlignment = if (showInlineLyrics) Alignment.TopCenter else Alignment.Center
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         SquareCoverBlock(artSize, fullWidthForLyrics = true)
                                     }
@@ -2124,7 +2149,7 @@ fun NowPlayingScreen(
                             ) { measurables, constraints ->
                                 val width = constraints.maxWidth
                                 val viewportHeightPx = availableHeight.roundToPx()
-                                val minLyricsHeightPx = artSize.roundToPx()
+                                val minSlotHeightPx = (artSize + minCoverVerticalPadding * 2).roundToPx()
                                 val itemConstraints = constraints.copy(
                                     minWidth = width,
                                     maxWidth = width,
@@ -2133,17 +2158,13 @@ fun NowPlayingScreen(
                                 )
                                 val controlsPlaceable = measurables[1].measure(itemConstraints)
                                 val remainingHeightPx = (viewportHeightPx - controlsPlaceable.height)
-                                    .coerceAtLeast(minLyricsHeightPx)
-                                val coverPlaceable = if (showInlineLyrics) {
-                                    measurables[0].measure(
-                                        itemConstraints.copy(
-                                            minHeight = remainingHeightPx,
-                                            maxHeight = remainingHeightPx
-                                        )
+                                    .coerceAtLeast(minSlotHeightPx)
+                                val coverPlaceable = measurables[0].measure(
+                                    itemConstraints.copy(
+                                        minHeight = remainingHeightPx,
+                                        maxHeight = remainingHeightPx
                                     )
-                                } else {
-                                    measurables[0].measure(itemConstraints)
-                                }
+                                )
 
                                 val coverSectionHeight = maxOf(
                                     coverPlaceable.height,
@@ -2152,12 +2173,7 @@ fun NowPlayingScreen(
                                 val totalHeight = coverSectionHeight + controlsPlaceable.height
 
                                 layout(width, totalHeight) {
-                                    val coverY = if (showInlineLyrics) {
-                                        0
-                                    } else {
-                                        ((coverSectionHeight - coverPlaceable.height) / 2).coerceAtLeast(0)
-                                    }
-                                    coverPlaceable.placeRelative(0, coverY)
+                                    coverPlaceable.placeRelative(0, 0)
                                     controlsPlaceable.placeRelative(0, coverSectionHeight)
                                 }
                             }
@@ -3023,7 +3039,9 @@ fun QueueScreen(
     onOpenTrimmer: (Long, String) -> Unit = { _, _ -> },
     onOpenMerger: (Long, String) -> Unit = { _, _ -> },
     onOpenArtist: ((String) -> Unit)? = null,
-    onOpenAlbum: ((String, String) -> Unit)? = null
+    onOpenAlbum: ((String, String) -> Unit)? = null,
+    onRenameTrack: (TrackEntity) -> Unit = {},
+    onDeleteTrack: (TrackEntity) -> Unit = {}
 ) {
     val queue by viewModel.queueItems.collectAsStateWithLifecycle()
     val history by viewModel.queueHistory.collectAsStateWithLifecycle()
@@ -3696,6 +3714,32 @@ fun QueueScreen(
                                                 onTrackMore(queueActionTrack)
                                             }) { Text("More Track Actions...") }
                                         }
+                                        val fileActionTrack = queueActionTrack ?: if (item.contentUri.isNotBlank()) {
+                                            TrackEntity(
+                                                id = item.trackId,
+                                                contentUri = item.contentUri,
+                                                title = item.title,
+                                                artist = item.artist,
+                                                album = item.album,
+                                                durationMs = item.durationMs
+                                            )
+                                        } else null
+                                        if (fileActionTrack != null && !WhiteNoiseEngine.isWhiteNoiseTrack(fileActionTrack)) {
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    itemMenuOpen = false
+                                                    onRenameTrack(fileActionTrack)
+                                                },
+                                                modifier = Modifier.testTag("queue_menu_rename_${rowPos}")
+                                            ) { Text("Rename Audio File") }
+                                            DropdownMenuItem(
+                                                onClick = {
+                                                    itemMenuOpen = false
+                                                    onDeleteTrack(fileActionTrack)
+                                                },
+                                                modifier = Modifier.testTag("queue_menu_delete_${rowPos}")
+                                            ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
+                                        }
                                         DropdownMenuItem(onClick = {
                                             itemMenuOpen = false
                                             viewModel.safeRemoveQueueItem(idx)
@@ -4172,63 +4216,28 @@ private fun InlineLyricsLazyList(
                 val isActive = idx == activeLineIdx
                 val isLineSelected = idx in selectedInlineIndices
                 val distance = if (isSynced && activeLineIdx >= 0) abs(idx - activeLineIdx) else 1
-                val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
-                val rowBg by animateColorAsState(
-                    targetValue = when {
-                        isLineSelected -> ext.primaryContainer.copy(alpha = 0.55f)
-                        isActive && karaokeEnabled -> accentColor.copy(alpha = 0.16f)
-                        isActive -> accentColor.copy(alpha = 0.11f)
-                        else -> Color.Transparent
-                    },
-                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
-                    label = "inline_lyric_row_bg"
-                )
-                val targetLineColor = when {
+                val rowBg = when {
+                    isLineSelected -> ext.primaryContainer.copy(alpha = 0.55f)
+                    isActive && karaokeEnabled -> accentColor.copy(alpha = 0.16f)
+                    isActive -> accentColor.copy(alpha = 0.11f)
+                    else -> Color.Transparent
+                }
+                val lineTextColor = when {
                     isLineSelected -> ext.onPrimaryContainer
                     isActive -> accentColor
                     else -> MaterialTheme.colors.onBackground
                 }
-                val lineTextColor by animateColorAsState(
-                    targetValue = targetLineColor,
-                    animationSpec = if (reduceMotion) snap() else tween(220, easing = CadenceMotion.DecelCurve),
-                    label = "inline_lyric_text_color"
-                )
-                val targetAlpha = when {
+                val lineFocusAlpha = when {
                     isLineSelected || isActive || !isSynced -> 1f
                     distance == 1 -> 0.78f
                     distance == 2 -> 0.58f
                     else -> 0.42f
                 }
-                val lineFocusAlpha by animateFloatAsState(
-                    targetValue = targetAlpha,
-                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
-                    label = "inline_lyric_focus_alpha"
-                )
-                val targetScale = when {
-                    isActive && !inlineSelectionMode -> 1.04f
-                    !isSynced || distance <= 1 -> 1f
-                    else -> 0.985f
-                }
-                val lineFocusScale by animateFloatAsState(
-                    targetValue = targetScale,
-                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
-                    label = "inline_lyric_focus_scale"
-                )
-                val indicatorHeight by animateDpAsState(
-                    targetValue = if (isActive && !inlineSelectionMode) 22.dp else 0.dp,
-                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
-                    label = "inline_lyric_bar_height"
-                )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer {
-                                scaleX = lineFocusScale
-                                scaleY = lineFocusScale
-                                alpha = lineFocusAlpha
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                            }
+                            .graphicsLayer { alpha = lineFocusAlpha }
                             .clip(RoundedCornerShape(10.dp))
                             .background(rowBg)
                             .combinedClickable(
@@ -4249,11 +4258,11 @@ private fun InlineLyricsLazyList(
                             .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isSynced && !inlineSelectionMode && indicatorHeight > 0.5.dp) {
+                        if (isSynced && isActive && !inlineSelectionMode) {
                             Box(
                                 modifier = Modifier
                                     .width(3.dp)
-                                    .height(indicatorHeight)
+                                    .height(22.dp)
                                     .clip(CircleShape)
                                     .background(accentColor)
                             )

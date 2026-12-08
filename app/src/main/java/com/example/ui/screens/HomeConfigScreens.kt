@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -92,10 +94,12 @@ import com.example.ui.components.CollectionListRow
 import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FastScrollLazyListOverlay
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
+import com.example.ui.components.SmartSearchMainFab
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cleanDisplayTag
@@ -1093,7 +1097,8 @@ fun ShortcutsSettingsScreen(
     }
 }
 
-private enum class ShortcutPickerTab(val label: String, val kind: HomeShortcutKind) {
+private enum class ShortcutPickerTab(val label: String, val kind: HomeShortcutKind?) {
+    SELECTED("Selected", null),
     PLAYLISTS("Playlists", HomeShortcutKind.PLAYLIST),
     ALBUMS("Albums", HomeShortcutKind.ALBUM),
     ARTISTS("Artists", HomeShortcutKind.ARTIST),
@@ -1201,7 +1206,7 @@ private fun ShortcutLeadingVisual(
 }
 
 @Composable
-private fun ShortcutPickerDialog(
+internal fun ShortcutPickerDialog(
     activeShortcutIds: Set<String>,
     playlists: List<com.example.data.db.PlaylistWithCount>,
     smartPlaylists: List<com.example.data.db.SmartPlaylistEntity>,
@@ -1224,22 +1229,37 @@ private fun ShortcutPickerDialog(
     val vocalRemoverSupported = remember(context, devOverridesVersion) { isVocalRemoverSupportedDevice(context) }
 
     val tabs = ShortcutPickerTab.entries
-    var selectedTabIdx by remember { mutableIntStateOf(0) }
+    var selectedTabIdx by remember { mutableIntStateOf(ShortcutPickerTab.PLAYLISTS.ordinal) }
     val activeTab = tabs[selectedTabIdx.coerceIn(0, tabs.lastIndex)]
     var query by remember { mutableStateOf("") }
+    var searchAllCategories by remember { mutableStateOf(false) }
+    var focusSearchTrigger by remember { mutableIntStateOf(0) }
+    val searchFocusRequester = remember { FocusRequester() }
     val normalizedQuery = remember(query) { TextNormalizer.normalizeForSearch(query.trim()) }
     var pendingSelections by remember { mutableStateOf<Map<String, HomeShortcutItem>>(emptyMap()) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(focusSearchTrigger) {
+        if (focusSearchTrigger > 0) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(activeTab, searchAllCategories) {
+        listState.scrollToItem(0)
+    }
 
     data class ShortcutCandidate(
         val item: HomeShortcutItem,
         val subtitle: String,
+        val tabLabel: String,
+        val searchKey: String,
         val alreadyOnHome: Boolean,
         val albumSummary: AlbumSummary? = null,
         val artistSummary: ArtistSummary? = null
     )
 
-    val allCandidatesForTab = remember(
-        activeTab,
+    val allCandidates = remember(
         playlists,
         albums,
         artists,
@@ -1253,6 +1273,7 @@ private fun ShortcutPickerDialog(
         activeShortcutIds
     ) {
         fun buildCandidate(
+            tabLabel: String,
             kind: HomeShortcutKind,
             title: String,
             targetKey: String,
@@ -1272,114 +1293,139 @@ private fun ShortcutPickerDialog(
                     isUserAdded = true
                 ),
                 subtitle = subtitle,
+                tabLabel = tabLabel,
+                searchKey = TextNormalizer.normalizeForSearch("$title $subtitle $tabLabel"),
                 alreadyOnHome = id in activeShortcutIds,
                 albumSummary = albumSummary,
                 artistSummary = artistSummary
             )
         }
 
-        when (activeTab) {
-            ShortcutPickerTab.PLAYLISTS -> playlists.map { pl ->
-                buildCandidate(
-                    kind = HomeShortcutKind.PLAYLIST,
-                    title = pl.name,
-                    targetKey = pl.id.toString(),
-                    subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}"
-                )
-            }
-            ShortcutPickerTab.ALBUMS -> albums.map { alb ->
-                buildCandidate(
-                    kind = HomeShortcutKind.ALBUM,
-                    title = cleanDisplayTag(alb.album, stripUrls),
-                    targetKey = "${alb.album}||${alb.albumArtist}",
-                    subtitle = buildString {
-                        append(cleanDisplayTag(alb.albumArtist, stripUrls))
-                        append(" • ${alb.trackCount} tracks")
-                        if (alb.year > 0) append(" • ${alb.year}")
-                    },
-                    extraMeta = cleanDisplayTag(alb.albumArtist, stripUrls),
-                    albumSummary = alb
-                )
-            }
-            ShortcutPickerTab.ARTISTS -> artists.map { art ->
-                buildCandidate(
-                    kind = HomeShortcutKind.ARTIST,
-                    title = cleanDisplayTag(art.artist, stripUrls),
-                    targetKey = art.artist,
-                    subtitle = "${art.albumCount} albums • ${art.trackCount} tracks",
-                    artistSummary = art
-                )
-            }
-            ShortcutPickerTab.MIXES -> mixes.map { mix ->
-                buildCandidate(
-                    kind = HomeShortcutKind.MIX,
-                    title = mix.title,
-                    targetKey = mix.id,
-                    subtitle = "${mix.trackIds.size} tracks • ${mix.subtitle}",
-                    extraMeta = mix.badge
-                )
-            }
-            ShortcutPickerTab.SMART_LISTS -> smartPlaylists.map { sp ->
-                buildCandidate(
-                    kind = HomeShortcutKind.SMART_PLAYLIST,
-                    title = sp.name,
-                    targetKey = sp.id.toString(),
-                    subtitle = sp.description.ifBlank { "Dynamic rule-based playlist" }
-                )
-            }
-            ShortcutPickerTab.GENRES -> genres.map { g ->
-                buildCandidate(
-                    kind = HomeShortcutKind.GENRE,
-                    title = cleanDisplayTag(g.genre, stripUrls),
-                    targetKey = g.genre,
-                    subtitle = "${g.trackCount} tracks • ${TextNormalizer.formatDuration(g.totalDurationMs)}"
-                )
-            }
-            ShortcutPickerTab.FOLDERS -> folders.map { f ->
-                buildCandidate(
-                    kind = HomeShortcutKind.FOLDER,
-                    title = f.folderName,
-                    targetKey = f.folderPath,
-                    subtitle = "${f.trackCount} tracks • ${f.folderPath}"
-                )
-            }
-            ShortcutPickerTab.YEARS -> years.map { y ->
-                buildCandidate(
-                    kind = HomeShortcutKind.YEAR,
-                    title = y.year.toString(),
-                    targetKey = y.year.toString(),
-                    subtitle = "${y.trackCount} tracks"
-                )
-            }
-            ShortcutPickerTab.TOOLS -> buildList {
-                if (vocalRemoverSupported) {
-                    add(buildCandidate(HomeShortcutKind.TOOL, "Vocal Remover", "vocal_remover", "Real-time AI & spectral vocal removal"))
-                }
-                add(buildCandidate(HomeShortcutKind.TOOL, "Audio Trimmer", "trimmer", "Cut lossless clips & ringtones"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Audio Merger", "merger", "Join multiple audio tracks"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Equalizer", "eq", "10-band EQ & bass boost"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Stats & Insights", "insights", "Listening habits & trends"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Tag Fixer", "tag_fixer", "Batch match & repair metadata"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Lyric Fetcher", "lyric_fetcher", "Fetch synced .lrc & plain lyrics"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Duplicate Finder", "dedup", "Scan & review duplicate tracks"))
-                add(buildCandidate(HomeShortcutKind.TOOL, "Library Tools", "tools_hub", "All audio & metadata utilities"))
-            }
-            ShortcutPickerTab.ACTIONS -> listOf(
-                buildCandidate(HomeShortcutKind.ACTION, "Shuffle Albums", "shuffle_albums", "Shuffle through full albums"),
-                buildCandidate(HomeShortcutKind.ACTION, "Hi-Res / Lossless", "lossless", "Play FLAC, ALAC & hi-res tracks"),
-                buildCandidate(HomeShortcutKind.ACTION, "Unplayed", "unplayed", "Discover unheard tracks"),
-                buildCandidate(HomeShortcutKind.ACTION, "Shuffle Favorites", "shuffle_favorites", "Shuffle your liked songs"),
-                buildCandidate(HomeShortcutKind.ACTION, "Smart Lists", "smart_lists", "Open dynamic smart views")
+        val byTab = linkedMapOf<ShortcutPickerTab, List<ShortcutCandidate>>()
+        byTab[ShortcutPickerTab.PLAYLISTS] = playlists.map { pl ->
+            buildCandidate(
+                tabLabel = "Playlist",
+                kind = HomeShortcutKind.PLAYLIST,
+                title = pl.name,
+                targetKey = pl.id.toString(),
+                subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}"
             )
+        }
+        byTab[ShortcutPickerTab.ALBUMS] = albums.map { alb ->
+            buildCandidate(
+                tabLabel = "Album",
+                kind = HomeShortcutKind.ALBUM,
+                title = cleanDisplayTag(alb.album, stripUrls),
+                targetKey = "${alb.album}||${alb.albumArtist}",
+                subtitle = buildString {
+                    append(cleanDisplayTag(alb.albumArtist, stripUrls))
+                    append(" • ${alb.trackCount} tracks")
+                    if (alb.year > 0) append(" • ${alb.year}")
+                },
+                extraMeta = cleanDisplayTag(alb.albumArtist, stripUrls),
+                albumSummary = alb
+            )
+        }
+        byTab[ShortcutPickerTab.ARTISTS] = artists.map { art ->
+            buildCandidate(
+                tabLabel = "Artist",
+                kind = HomeShortcutKind.ARTIST,
+                title = cleanDisplayTag(art.artist, stripUrls),
+                targetKey = art.artist,
+                subtitle = "${art.albumCount} albums • ${art.trackCount} tracks",
+                artistSummary = art
+            )
+        }
+        byTab[ShortcutPickerTab.MIXES] = mixes.map { mix ->
+            buildCandidate(
+                tabLabel = "Mix",
+                kind = HomeShortcutKind.MIX,
+                title = mix.title,
+                targetKey = mix.id,
+                subtitle = "${mix.trackIds.size} tracks • ${mix.subtitle}",
+                extraMeta = mix.badge
+            )
+        }
+        byTab[ShortcutPickerTab.SMART_LISTS] = smartPlaylists.map { sp ->
+            buildCandidate(
+                tabLabel = "Smart List",
+                kind = HomeShortcutKind.SMART_PLAYLIST,
+                title = sp.name,
+                targetKey = sp.id.toString(),
+                subtitle = sp.description.ifBlank { "Dynamic rule-based playlist" }
+            )
+        }
+        byTab[ShortcutPickerTab.GENRES] = genres.map { g ->
+            buildCandidate(
+                tabLabel = "Genre",
+                kind = HomeShortcutKind.GENRE,
+                title = cleanDisplayTag(g.genre, stripUrls),
+                targetKey = g.genre,
+                subtitle = "${g.trackCount} tracks • ${TextNormalizer.formatDuration(g.totalDurationMs)}"
+            )
+        }
+        byTab[ShortcutPickerTab.FOLDERS] = folders.map { f ->
+            buildCandidate(
+                tabLabel = "Folder",
+                kind = HomeShortcutKind.FOLDER,
+                title = f.folderName,
+                targetKey = f.folderPath,
+                subtitle = "${f.trackCount} tracks • ${f.folderPath}"
+            )
+        }
+        byTab[ShortcutPickerTab.YEARS] = years.map { y ->
+            buildCandidate(
+                tabLabel = "Year",
+                kind = HomeShortcutKind.YEAR,
+                title = y.year.toString(),
+                targetKey = y.year.toString(),
+                subtitle = "${y.trackCount} tracks"
+            )
+        }
+        byTab[ShortcutPickerTab.TOOLS] = buildList {
+            if (vocalRemoverSupported) {
+                add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Vocal Remover", "vocal_remover", "Real-time AI & spectral vocal removal"))
+            }
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Audio Trimmer", "trimmer", "Cut lossless clips & ringtones"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Audio Merger", "merger", "Join multiple audio tracks"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Equalizer", "eq", "10-band EQ & bass boost"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Stats & Insights", "insights", "Listening habits & trends"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Tag Fixer", "tag_fixer", "Batch match & repair metadata"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Lyric Fetcher", "lyric_fetcher", "Fetch synced .lrc & plain lyrics"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Duplicate Finder", "dedup", "Scan & review duplicate tracks"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Library Tools", "tools_hub", "All audio & metadata utilities"))
+        }
+        byTab[ShortcutPickerTab.ACTIONS] = listOf(
+            buildCandidate("Action", HomeShortcutKind.ACTION, "Shuffle Albums", "shuffle_albums", "Shuffle through full albums"),
+            buildCandidate("Action", HomeShortcutKind.ACTION, "Hi-Res / Lossless", "lossless", "Play FLAC, ALAC & hi-res tracks"),
+            buildCandidate("Action", HomeShortcutKind.ACTION, "Unplayed", "unplayed", "Discover unheard tracks"),
+            buildCandidate("Action", HomeShortcutKind.ACTION, "Shuffle Favorites", "shuffle_favorites", "Shuffle your liked songs"),
+            buildCandidate("Action", HomeShortcutKind.ACTION, "Smart Lists", "smart_lists", "Open dynamic smart views")
+        )
+        byTab
+    }
+
+    val allFlatCandidates = remember(allCandidates) {
+        allCandidates.values.flatten()
+    }
+    val candidateById = remember(allFlatCandidates) {
+        allFlatCandidates.associateBy { it.item.id }
+    }
+
+    val baseCandidatesForView = remember(activeTab, searchAllCategories, allCandidates, allFlatCandidates, pendingSelections, candidateById) {
+        when {
+            searchAllCategories -> allFlatCandidates
+            activeTab == ShortcutPickerTab.SELECTED -> pendingSelections.keys.mapNotNull { candidateById[it] }
+            else -> allCandidates[activeTab].orEmpty()
         }
     }
 
-    val filteredCandidates = remember(allCandidatesForTab, normalizedQuery, pendingSelections) {
-        val base = if (normalizedQuery.isBlank()) allCandidatesForTab
-        else allCandidatesForTab.filter { cand ->
-            TextNormalizer.normalizeForSearch("${cand.item.title} ${cand.subtitle}").contains(normalizedQuery)
+    val filteredCandidates = remember(baseCandidatesForView, normalizedQuery) {
+        if (normalizedQuery.isBlank()) {
+            baseCandidatesForView
+        } else {
+            baseCandidatesForView.filter { cand -> cand.searchKey.contains(normalizedQuery) }
         }
-        base.sortedByDescending { it.item.id in pendingSelections }
     }
 
     fun toggleCandidate(candidate: ShortcutCandidate) {
@@ -1388,6 +1434,22 @@ private fun ShortcutPickerDialog(
             pendingSelections - id
         } else {
             pendingSelections + (id to candidate.item)
+        }
+    }
+
+    val tabLabels = remember(pendingSelections.size) {
+        tabs.map { tab ->
+            if (tab == ShortcutPickerTab.SELECTED && pendingSelections.isNotEmpty()) {
+                "Selected (${pendingSelections.size})"
+            } else {
+                tab.label
+            }
+        }
+    }
+    val tabTags = remember {
+        tabs.mapIndexed { idx, tab ->
+            if (tab == ShortcutPickerTab.SELECTED) "shortcut_picker_tab_selected"
+            else "shortcut_picker_tab_$idx"
         }
     }
 
@@ -1459,13 +1521,14 @@ private fun ShortcutPickerDialog(
                         )
 
                         CadenceStringTabStrip(
-                            tabs = tabs.map { it.label },
+                            tabs = tabLabels,
                             selectedIndex = selectedTabIdx,
                             onSelectTab = { idx ->
                                 selectedTabIdx = idx
+                                searchAllCategories = false
                                 focusManager.clearFocus()
                             },
-                            tagPrefix = "shortcut_picker_tab_",
+                            tabTags = tabTags,
                             backgroundColor = Color.Transparent
                         )
                     }
@@ -1474,14 +1537,56 @@ private fun ShortcutPickerDialog(
                 CadenceInlineSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    placeholder = "Search ${activeTab.label.lowercase()}...",
+                    placeholder = if (searchAllCategories) {
+                        "Search playlists, albums, artists, tools..."
+                    } else if (activeTab == ShortcutPickerTab.SELECTED) {
+                        "Search selected shortcuts..."
+                    } else {
+                        "Search ${activeTab.label.lowercase()}..."
+                    },
                     resultCount = if (query.isNotBlank()) filteredCandidates.size else null,
-                    inputTestTag = "shortcut_picker_search"
+                    inputTestTag = "shortcut_picker_search",
+                    externalFocusRequester = searchFocusRequester
                 )
 
+                if (searchAllCategories) {
+                    Surface(color = ext.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = CadenceSpacing.lg, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.AutoAwesome,
+                                contentDescription = null,
+                                tint = ext.onPrimaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "All Categories (${filteredCandidates.size} items)",
+                                style = MaterialTheme.typography.caption.tabular(),
+                                color = ext.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { searchAllCategories = false },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("shortcut_picker_clear_search_all_btn")
+                            ) {
+                                SingleLineButtonLabel("TAB ONLY", color = ext.onPrimaryContainer)
+                            }
+                        }
+                    }
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
+
                 val candidateIds = remember(filteredCandidates) { filteredCandidates.map { it.item.id } }
-                val selectedInTabCount = candidateIds.count { it in pendingSelections }
-                val allInTabSelected = candidateIds.isNotEmpty() && selectedInTabCount == candidateIds.size
+                val selectedInViewCount = candidateIds.count { it in pendingSelections }
+                val allInViewSelected = candidateIds.isNotEmpty() && selectedInViewCount == candidateIds.size
 
                 Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1490,11 +1595,12 @@ private fun ShortcutPickerDialog(
                             .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val scopeLabel = if (searchAllCategories) "all categories" else activeTab.label.lowercase()
                         Text(
-                            text = if (selectedInTabCount > 0) {
-                                "$selectedInTabCount of ${candidateIds.size} selected in ${activeTab.label.lowercase()}"
+                            text = if (selectedInViewCount > 0) {
+                                "$selectedInViewCount of ${candidateIds.size} selected in $scopeLabel"
                             } else {
-                                "${candidateIds.size} items in ${activeTab.label.lowercase()}"
+                                "${candidateIds.size} items in $scopeLabel"
                             },
                             style = MaterialTheme.typography.caption.tabular(),
                             color = ext.subtleText,
@@ -1513,91 +1619,140 @@ private fun ShortcutPickerDialog(
                 ) {
                     if (filteredCandidates.isEmpty()) {
                         EmptyStateView(
-                            title = "No ${activeTab.label} Found",
-                            subtitle = if (normalizedQuery.isNotBlank()) "No items match \"$query\"." else "Nothing available in this category yet.",
+                            title = if (activeTab == ShortcutPickerTab.SELECTED && !searchAllCategories && normalizedQuery.isBlank()) {
+                                "No Shortcuts Selected"
+                            } else if (searchAllCategories) {
+                                "No Shortcuts Found"
+                            } else {
+                                "No ${activeTab.label} Found"
+                            },
+                            subtitle = when {
+                                normalizedQuery.isNotBlank() -> "No items match \"$query\"."
+                                activeTab == ShortcutPickerTab.SELECTED && !searchAllCategories ->
+                                    "Pick playlists, albums, artists, mixes & tools from other tabs or search."
+                                else -> "Nothing available in this category yet."
+                            },
                             icon = AppIcons.Bookmark
                         )
                     } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 88.dp)
-                        ) {
-                            items(filteredCandidates, key = { it.item.id }) { cand ->
-                                val isChecked = cand.item.id in pendingSelections
-                                val trailingLabel = when {
-                                    cand.alreadyOnHome && isChecked -> "Update"
-                                    cand.alreadyOnHome -> "On Home"
-                                    else -> null
-                                }
-                                if (cand.artistSummary != null) {
-                                    ArtistRowItem(
-                                        artist = cand.artistSummary,
-                                        isSelected = isChecked,
-                                        selectionMode = true,
-                                        showMoreButton = false,
-                                        onToggleSelection = { toggleCandidate(cand) },
-                                        onClick = { toggleCandidate(cand) },
-                                        onLongClick = { toggleCandidate(cand) },
-                                        onMoreClick = {},
-                                        trailingExtraContent = if (trailingLabel != null) {
-                                            {
-                                                Surface(
-                                                    shape = RoundedCornerShape(50),
-                                                    color = ext.primaryContainer,
-                                                    modifier = Modifier.padding(start = 6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = trailingLabel,
-                                                        style = MaterialTheme.typography.overline,
-                                                        color = ext.onPrimaryContainer,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                    )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("shortcut_picker_list"),
+                                contentPadding = PaddingValues(bottom = 148.dp)
+                            ) {
+                                items(filteredCandidates, key = { it.item.id }) { cand ->
+                                    val isChecked = cand.item.id in pendingSelections
+                                    val trailingLabel = when {
+                                        cand.alreadyOnHome && isChecked -> "Update"
+                                        cand.alreadyOnHome -> "On Home"
+                                        else -> null
+                                    }
+                                    val showCategoryTag = searchAllCategories || activeTab == ShortcutPickerTab.SELECTED
+                                    val resolvedSubtitle = if (showCategoryTag) {
+                                        "${cand.tabLabel} • ${cand.subtitle}"
+                                    } else {
+                                        cand.subtitle
+                                    }
+                                    if (cand.artistSummary != null) {
+                                        ArtistRowItem(
+                                            artist = cand.artistSummary,
+                                            isSelected = isChecked,
+                                            selectionMode = true,
+                                            showMoreButton = false,
+                                            onToggleSelection = { toggleCandidate(cand) },
+                                            onClick = { toggleCandidate(cand) },
+                                            onLongClick = { toggleCandidate(cand) },
+                                            onMoreClick = {},
+                                            trailingExtraContent = if (trailingLabel != null || showCategoryTag) {
+                                                {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(50),
+                                                        color = if (trailingLabel != null) ext.primaryContainer else ext.surfaceHigh,
+                                                        modifier = Modifier.padding(start = 6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = trailingLabel ?: cand.tabLabel,
+                                                            style = MaterialTheme.typography.overline,
+                                                            color = if (trailingLabel != null) ext.onPrimaryContainer else ext.subtleText,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                        )
+                                                    }
                                                 }
-                                            }
-                                        } else null
-                                    )
-                                } else {
-                                    CollectionListRow(
-                                        title = cand.item.title,
-                                        subtitle = cand.subtitle,
-                                        trailingMeta = trailingLabel,
-                                        customLeading = {
-                                            ShortcutLeadingVisual(
-                                                item = cand.item,
-                                                albumSummary = cand.albumSummary,
-                                                artistSummary = null,
-                                                playlistCoverMap = playlistCoverMap,
-                                                mixCoverMap = mixCoverMap,
-                                                size = 44.dp
-                                            )
-                                        },
-                                        isSelected = isChecked,
-                                        selectionMode = true,
-                                        showMoreButton = false,
-                                        onToggleSelection = { toggleCandidate(cand) },
-                                        onClick = { toggleCandidate(cand) },
-                                        onLongClick = { toggleCandidate(cand) }
-                                    )
+                                            } else null
+                                        )
+                                    } else {
+                                        CollectionListRow(
+                                            title = cand.item.title,
+                                            subtitle = resolvedSubtitle,
+                                            trailingMeta = trailingLabel,
+                                            customLeading = {
+                                                ShortcutLeadingVisual(
+                                                    item = cand.item,
+                                                    albumSummary = cand.albumSummary,
+                                                    artistSummary = null,
+                                                    playlistCoverMap = playlistCoverMap,
+                                                    mixCoverMap = mixCoverMap,
+                                                    size = 44.dp
+                                                )
+                                            },
+                                            isSelected = isChecked,
+                                            selectionMode = true,
+                                            showMoreButton = false,
+                                            onToggleSelection = { toggleCandidate(cand) },
+                                            onClick = { toggleCandidate(cand) },
+                                            onLongClick = { toggleCandidate(cand) }
+                                        )
+                                    }
                                 }
                             }
+                            FastScrollLazyListOverlay(
+                                listState = listState,
+                                itemCount = filteredCandidates.size,
+                                labelForIndex = { idx ->
+                                    filteredCandidates.getOrNull(idx)?.item?.title?.firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+                                }
+                            )
                         }
                     }
 
-                    if (filteredCandidates.isNotEmpty() || pendingSelections.isNotEmpty()) {
-                        SelectAllMiniFab(
-                            allSelected = allInTabSelected,
-                            contentDescription = if (allInTabSelected) "Deselect All in Tab" else "Select All in Tab",
-                            onToggleSelectAll = {
-                                pendingSelections = if (allInTabSelected) {
-                                    pendingSelections - candidateIds.toSet()
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp)
+                    ) {
+                        if (filteredCandidates.isNotEmpty() || pendingSelections.isNotEmpty()) {
+                            SelectAllMiniFab(
+                                allSelected = allInViewSelected,
+                                contentDescription = if (allInViewSelected) "Deselect All in View" else "Select All in View",
+                                onToggleSelectAll = {
+                                    pendingSelections = if (allInViewSelected) {
+                                        pendingSelections - candidateIds.toSet()
+                                    } else {
+                                        pendingSelections + filteredCandidates.associate { it.item.id to it.item }
+                                    }
+                                },
+                                testTag = "shortcut_picker_select_all_fab"
+                            )
+                        }
+                        SmartSearchMainFab(
+                            isActive = searchAllCategories,
+                            onClick = {
+                                if (!searchAllCategories) {
+                                    searchAllCategories = true
+                                    focusSearchTrigger++
+                                } else if (query.isBlank()) {
+                                    searchAllCategories = false
                                 } else {
-                                    pendingSelections + filteredCandidates.associate { it.item.id to it.item }
+                                    focusSearchTrigger++
                                 }
                             },
-                            testTag = "shortcut_picker_select_all_fab",
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(16.dp)
+                            contentDescription = if (searchAllCategories) "Search All Categories Active" else "Search All Categories",
+                            testTag = "shortcut_picker_search_fab"
                         )
                     }
                 }

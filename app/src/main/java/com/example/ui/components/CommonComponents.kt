@@ -453,19 +453,11 @@ fun TrackListItem(
         isCompact -> CadenceSpacing.md
         else -> CadenceSpacing.lg
     }
-    val animateMotion = !(ext.isLiteSpeed || ext.config.reducedMotion)
-    val targetBgColor = when {
+    val bgColor = when {
         isSelected -> ext.primaryContainer.copy(alpha = 0.55f)
         isPlayingCurrent -> ext.primaryContainer.copy(alpha = 0.25f)
         else -> MaterialTheme.colors.surface
     }
-    val bgColor = if (animateMotion) {
-        animateColorAsState(
-            targetValue = targetBgColor,
-            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
-            label = "track_row_bg"
-        ).value
-    } else targetBgColor
     val dividerColor = ext.dividerColor
     val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
 
@@ -1153,15 +1145,7 @@ fun CollectionListRow(
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
     val hStartPad = if (isCompact && selectionMode) CadenceSpacing.sm else CadenceSpacing.lg
     val hEndPad = if (showMoreButton) CadenceSpacing.xs else CadenceSpacing.md
-    val animateMotion = !(ext.isLiteSpeed || ext.config.reducedMotion)
-    val targetBgColor = if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
-    val bgColor = if (animateMotion) {
-        animateColorAsState(
-            targetValue = targetBgColor,
-            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
-            label = "collection_row_bg"
-        ).value
-    } else targetBgColor
+    val bgColor = if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
     val dividerColor = ext.dividerColor
     val hasArtworkLeading = customLeading != null || artworkUri != null || fallbackContentUri != null
     val indentDp = when {
@@ -9142,19 +9126,9 @@ fun CadenceAutocompleteDropdown(
     }
 }
 
-fun LazyItemScope.cadenceAnimateItem(enabled: Boolean): Modifier =
-    if (!enabled) Modifier else Modifier.animateItem(
-        fadeInSpec = tween(150, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
-        placementSpec = com.example.ui.theme.CadenceMotion.crispSpring(),
-        fadeOutSpec = tween(110, easing = com.example.ui.theme.CadenceMotion.StandardCurve)
-    )
+fun LazyItemScope.cadenceAnimateItem(enabled: Boolean): Modifier = Modifier
 
-fun LazyGridItemScope.cadenceAnimateGridItem(enabled: Boolean): Modifier =
-    if (!enabled) Modifier else Modifier.animateItem(
-        fadeInSpec = tween(150, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
-        placementSpec = com.example.ui.theme.CadenceMotion.crispSpring(),
-        fadeOutSpec = tween(110, easing = com.example.ui.theme.CadenceMotion.StandardCurve)
-    )
+fun LazyGridItemScope.cadenceAnimateGridItem(enabled: Boolean): Modifier = Modifier
 
 
 

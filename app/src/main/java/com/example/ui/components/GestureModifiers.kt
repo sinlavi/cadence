@@ -73,8 +73,8 @@ import kotlin.math.abs
 import kotlin.math.max
 
 data class GesturePrefsState(
-    val swipeTrackRowActions: Boolean = true,
-    val swipeCollectionRowActions: Boolean = true,
+    val swipeTrackRowActions: Boolean = false,
+    val swipeCollectionRowActions: Boolean = false,
     val swipeLibraryTabs: Boolean = true,
     val doubleTapHeaderScrollTop: Boolean = true,
     val doubleTapSliderReset: Boolean = true,

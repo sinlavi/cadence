@@ -910,6 +910,36 @@ class PlayerConnection(
         return true
     }
 
+    fun removeTracksByIds(trackIds: Set<Long>) {
+        if (trackIds.isEmpty()) return
+        val mc = controller
+        if (mc != null && mc.mediaItemCount > 0) {
+            for (idx in (mc.mediaItemCount - 1) downTo 0) {
+                val itemId = mc.getMediaItemAt(idx).mediaId.toLongOrNull()
+                if (itemId != null && itemId in trackIds) {
+                    mc.removeMediaItem(idx)
+                }
+            }
+            if (mc.mediaItemCount == 0) {
+                mc.stop()
+            }
+            syncStateFromController(mc)
+        }
+        scope.launch(Dispatchers.IO) {
+            queueDbMutex.withLock {
+                val ids = queueDao.getQueueTrackIdsOnce()
+                val filtered = ids.filterNot { it in trackIds }
+                if (filtered.size != ids.size) {
+                    if (filtered.isEmpty()) {
+                        queueDao.clearQueue()
+                    } else {
+                        queueDao.replaceQueue(filtered)
+                    }
+                }
+            }
+        }
+    }
+
     fun clearQueue(): Boolean {
         val hadDemo = demoQueueTracks.isNotEmpty() || _uiState.value.currentTrack?.isDemoTrack() == true
         clearDemoPlaybackStateIfActive()

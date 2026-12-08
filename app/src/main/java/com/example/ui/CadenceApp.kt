@@ -3078,7 +3078,9 @@ fun CadenceApp(
                                                 },
                                                 onOpenAlbum = { albName, albArtist ->
                                                     navController.navigate(CadenceRoute.AlbumDetail(albName, albArtist))
-                                                }
+                                                },
+                                                onRenameTrack = { tr -> renameTrackTarget = tr },
+                                                onDeleteTrack = { tr -> deleteConfirmTrack = tr }
                                             )
                                         }
 
@@ -3683,7 +3685,9 @@ fun CadenceApp(
                                 enabled = isPlayerOverlayOpen &&
                                     !modalSheetState.isVisible &&
                                     playlistTargetIds == null &&
-                                    artistChooserTarget == null
+                                    artistChooserTarget == null &&
+                                    renameTrackTarget == null &&
+                                    deleteConfirmTrack == null
                             ) {
                                 closeNowPlaying(immediate = false)
                             }
@@ -3750,6 +3754,8 @@ fun CadenceApp(
                                             navController.navigate(CadenceRoute.ToolMerger(externalUrisCsv = Uri.encode(tr.contentUri)))
                                         }
                                     },
+                                    onRenameTrack = { tr -> renameTrackTarget = tr },
+                                    onDeleteTrack = { tr -> deleteConfirmTrack = tr },
                                     onOpenGestureSettings = {
                                         closeNowPlaying(immediate = false)
                                         navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true }

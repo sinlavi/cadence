@@ -266,7 +266,7 @@ fun LibraryScreen(
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var selectedCollectionKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
 
-    val tgTabEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val tgTabEasing = remember { com.example.ui.theme.CadenceMotion.DecelCurve }
     suspend fun switchPagerTabSmooth(targetIdx: Int) {
         if (targetIdx !in 0 until tabs.size) return
         if (ext.config.reducedMotion || ext.isLiteSpeed) {
@@ -274,13 +274,13 @@ fun LibraryScreen(
         } else {
             val cur = pagerState.currentPage
             if (abs(cur - targetIdx) > 1) {
-                val near = if (targetIdx > cur) targetIdx - 1 else targetIdx + 1
-                pagerState.scrollToPage(near)
+                pagerState.scrollToPage(targetIdx)
+            } else {
+                pagerState.animateScrollToPage(
+                    page = targetIdx,
+                    animationSpec = tween(durationMillis = 105, easing = tgTabEasing)
+                )
             }
-            pagerState.animateScrollToPage(
-                page = targetIdx,
-                animationSpec = tween(durationMillis = 175, easing = tgTabEasing)
-            )
         }
     }
 
