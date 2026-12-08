@@ -25,7 +25,7 @@ import kotlin.math.abs
 class PerformanceBenchmarkTest {
 
     private fun buildSyntheticTracks(count: Int): List<TrackEntity> {
-        val formats = arrayOf("MP3", "FLAC", "M4A", "OPUS")
+        val formats = arrayOf("MP3", "FLAC", "M4A", "OPUS", "WAV")
         return List(count) { i ->
             val artistBase = when (i % 6) {
                 0 -> "Daft Punk feat. Pharrell Williams"
@@ -50,7 +50,25 @@ class PerformanceBenchmarkTest {
                 bitrateKbps = 320,
                 playCount = i % 35,
                 totalListenMs = (i % 35) * 180_000L,
-                year = 2010 + (i % 16)
+                year = 2010 + (i % 16),
+                dateAddedSec = 1_700_000_000L + i * 60L,
+                lastPlayedAt = if (i % 4 == 0) 1_700_100_000_000L + i * 1000L else 0L,
+                lastResumePosMs = if (i % 20 == 0) 45_000L else 0L,
+                rating = i % 6,
+                isFavorite = (i % 7 == 0),
+                skipCount = i % 5,
+                hasLyrics = (i % 3 != 0),
+                hasEmbeddedArtwork = (i % 2 == 0),
+                artworkUri = if (i % 3 == 0) "art://track/$i" else null,
+                normalizedSearch = TextNormalizer.buildTrackSearchIndex(
+                    title = titlePromo,
+                    artist = artistBase,
+                    album = "Album ${i % 250}",
+                    albumArtist = artistBase,
+                    genre = "Electronic",
+                    composer = if (i % 5 == 0) "Composer ${i % 40}" else "",
+                    folderName = "Folder ${i % 30}"
+                )
             )
         }
     }
@@ -160,6 +178,155 @@ class PerformanceBenchmarkTest {
                 "(guards=$normAcc,$stripAcc,$durAcc,$syncAcc,${statsOut.size},$smartAcc,${dupGroups.size})"
         )
         assertTrue(normAcc > 0 && stripAcc > 0 && durAcc > 0 && statsOut.isNotEmpty() && smartAcc > 0 && dupGroups.isNotEmpty())
+    }
+
+    @Test
+    fun benchmark_4000TrackLibrary() {
+        val tracks = buildSyntheticTracks(4_000)
+        val daily = List(14) { idx ->
+            com.example.data.db.DailyListeningSummary("2026-12-${(idx + 1).toString().padStart(2, '0')}", 1_200_000L, 18)
+        }
+        val genres = listOf(com.example.data.db.GenreSummary("Electronic", 4_000, 800_000_000L))
+        val folders = (0 until 30).map { com.example.data.db.FolderSummary("/music/folder_$it", "Folder $it", 130, 25_000_000L) }
+        val years = (2010..2025).map { com.example.data.db.YearSummary(it, 250) }
+
+        val smartDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "root4k",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition("1", SmartField.PLAY_COUNT, SmartOperator.GREATER_THAN, "5"),
+                    SmartCondition("2", SmartField.ARTIST, SmartOperator.CONTAINS, "Daft"),
+                    SmartCondition("3", SmartField.IS_LOSSLESS, SmartOperator.IS_TRUE, "")
+                )
+            )
+        )
+
+        val sampleLrc = buildString {
+            for (line in 0 until 120) {
+                val m = (line * 2) / 60
+                val s = (line * 2) % 60
+                appendLine(String.format(java.util.Locale.US, "[%02d:%02d.00]Midnight echoes flowing smoothly number %d", m, s, line))
+            }
+        }
+        val parsedLines = LrcParser.parse(sampleLrc).lines
+
+        // JIT warmup
+        repeat(2) {
+            val a = com.example.ui.viewmodel.groupTracksToAlbumSummariesCore(tracks)
+            val r = com.example.ui.viewmodel.aggregateArtistsCore(tracks) { t -> t.artist }
+            com.example.ui.viewmodel.computeHomeShelvesCore(tracks, a, com.example.core.model.RatingSystemMode.HEARTS)
+            com.example.ui.viewmodel.computePersonalizedMixesCore(tracks, com.example.core.model.RatingSystemMode.HEARTS)
+            com.example.ui.viewmodel.computeInsightsSummaryCore(tracks, r, a, daily)
+            com.example.ui.viewmodel.computeAllSmartViewsCore(tracks)
+            SmartPlaylistEvaluator.evaluateInMemory(tracks, smartDef)
+            val warmIdx = com.example.ui.viewmodel.computeAutocompleteSuggestionsIndexedCore(
+                SmartField.TITLE, tracks, r, a, r, emptyList(), genres, folders, years
+            )
+            TextNormalizer.rankIndexedSuggestions(warmIdx, "midnight track 12", limit = 10)
+            LyricsSyncEngine.computeSmartWordSweep(parsedLines[10], parsedLines[11].timeMs, 240_000L, 20_850L)
+        }
+
+        // Measure albums grouping (4,000 tracks)
+        var t0 = System.nanoTime()
+        val albumSummaries = com.example.ui.viewmodel.groupTracksToAlbumSummariesCore(tracks)
+        val albumsMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure artists aggregation (4,000 tracks)
+        t0 = System.nanoTime()
+        val artistSummaries = com.example.ui.viewmodel.aggregateArtistsCore(tracks) { it.artist }
+        val artistsMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Home Shelves (4,000 tracks)
+        t0 = System.nanoTime()
+        val shelves = com.example.ui.viewmodel.computeHomeShelvesCore(
+            tracks, albumSummaries, com.example.core.model.RatingSystemMode.STARS
+        )
+        val homeShelvesMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Personalized Mixes (4,000 tracks)
+        t0 = System.nanoTime()
+        val mixes = com.example.ui.viewmodel.computePersonalizedMixesCore(
+            tracks, com.example.core.model.RatingSystemMode.STARS
+        )
+        val mixesMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Insights Summary (4,000 tracks)
+        t0 = System.nanoTime()
+        val insights = com.example.ui.viewmodel.computeInsightsSummaryCore(tracks, artistSummaries, albumSummaries, daily)
+        val insightsMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure All 15 Smart Views (4,000 tracks)
+        t0 = System.nanoTime()
+        val smartViews = com.example.ui.viewmodel.computeAllSmartViewsCore(tracks)
+        val smartViewsMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure SmartPlaylistEvaluator.evaluateInMemory x 10 (4,000 tracks)
+        t0 = System.nanoTime()
+        var smartEvalCount = 0
+        repeat(10) {
+            smartEvalCount += SmartPlaylistEvaluator.evaluateInMemory(tracks, smartDef).size
+        }
+        val smartEvalMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Indexed Autocomplete build + 20 ranked keystroke queries (4,000 distinct titles + artists)
+        t0 = System.nanoTime()
+        val indexedSuggestions = com.example.ui.viewmodel.computeAutocompleteSuggestionsIndexedCore(
+            SmartField.TITLE, tracks, artistSummaries, albumSummaries, artistSummaries, emptyList(), genres, folders, years
+        )
+        var acHits = 0
+        repeat(20) {
+            acHits += TextNormalizer.rankIndexedSuggestions(indexedSuggestions, "midnight track 12", limit = 10).size
+        }
+        val autocompleteMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Library Search / Multi-token relevance filtering x 20 queries (4,000 tracks)
+        t0 = System.nanoTime()
+        var searchHits = 0
+        repeat(20) { qIdx ->
+            val qNorm = TextNormalizer.normalizeForSearch(if (qIdx % 2 == 0) "daft midnight" else "chavoshi")
+            val qTokens = TextNormalizer.splitSearchTokens(qNorm)
+            searchHits += tracks.count { t ->
+                val idx = t.normalizedSearch.ifBlank {
+                    TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
+                }
+                TextNormalizer.matchesAllSearchTokens(idx, qNorm, qTokens)
+            }
+        }
+        val searchFilterMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Duplicate Detection (4,000 tracks)
+        t0 = System.nanoTime()
+        val dupGroups4k = detectDuplicateTrackGroups(tracks, strictExactOnly = false)
+        val dup4kMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Measure Karaoke Word Sweep 5,000 frame ticks
+        t0 = System.nanoTime()
+        var sweepTokensAcc = 0
+        repeat(5_000) { tick ->
+            val line = parsedLines[tick % (parsedLines.size - 1)]
+            val nextT = parsedLines[(tick % (parsedLines.size - 1)) + 1].timeMs
+            sweepTokensAcc += LyricsSyncEngine.computeSmartWordSweep(line, nextT, 240_000L, (line.timeMs ?: 0L) + 400L).size
+        }
+        val wordSweepMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        val totalPipelineMs = albumsMs + artistsMs + homeShelvesMs + mixesMs + insightsMs + smartViewsMs + smartEvalMs + autocompleteMs + searchFilterMs + dup4kMs + wordSweepMs
+        println(
+            "[BENCHMARK_4000] total=${"%.2f".format(totalPipelineMs)}ms | " +
+                "albums=${"%.2f".format(albumsMs)}ms | " +
+                "artists=${"%.2f".format(artistsMs)}ms | " +
+                "homeShelves=${"%.2f".format(homeShelvesMs)}ms | " +
+                "mixes=${"%.2f".format(mixesMs)}ms | " +
+                "insights=${"%.2f".format(insightsMs)}ms | " +
+                "smartViews15=${"%.2f".format(smartViewsMs)}ms | " +
+                "smartEval10x=${"%.2f".format(smartEvalMs)}ms | " +
+                "autocomplete20x=${"%.2f".format(autocompleteMs)}ms | " +
+                "search20x=${"%.2f".format(searchFilterMs)}ms | " +
+                "dup4k=${"%.2f".format(dup4kMs)}ms | " +
+                "wordSweep5k=${"%.2f".format(wordSweepMs)}ms " +
+                "(guards=${albumSummaries.size},${artistSummaries.size},${shelves.mostPlayed.size},${mixes.size},${insights.totalTrackCount},${smartViews.size},$smartEvalCount,$acHits,$searchHits,${dupGroups4k.size},$sweepTokensAcc)"
+        )
+        assertTrue(albumSummaries.isNotEmpty() && artistSummaries.isNotEmpty() && smartViews.isNotEmpty() && smartEvalCount > 0 && acHits > 0)
     }
 
     @Test

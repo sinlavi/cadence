@@ -91,6 +91,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -117,9 +119,11 @@ import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
+import com.example.ui.components.CadenceAutocompleteDropdown
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CadencePullRefreshBox
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
 import com.example.ui.components.CreatePlaylistDialog
@@ -135,10 +139,14 @@ import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.SwipeableRowContainer
 import com.example.ui.components.TrackArtwork
+import com.example.ui.components.applyAutocompleteSelection
+import com.example.ui.components.cadenceAnimateGridItem
+import com.example.ui.components.cadenceAnimateItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadenceHoldToInspect
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSliderDoubleTapReset
+import com.example.ui.components.rememberRankedAutocompleteMatches
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
@@ -167,6 +175,7 @@ fun PlaylistsLibraryPane(
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
     val smartPlaylists by viewModel.smartPlaylists.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
@@ -200,9 +209,13 @@ fun PlaylistsLibraryPane(
     val indexedSmartPlaylists = remember(smartPlaylists) {
         smartPlaylists.map { it to TextNormalizer.normalizeForSearch("${it.name} ${it.description}") }
     }
-    val normSearch = remember(activeQuery) { TextNormalizer.normalizeForSearch(activeQuery.trim()) }
-    val filteredPlaylists = remember(indexedPlaylists, normSearch, sortOption, sortDirection) {
-        val base = if (normSearch.isBlank()) playlists else indexedPlaylists.filter { it.second.contains(normSearch) }.map { it.first }
+    val searchTokens = remember(activeQuery) {
+        TextNormalizer.splitSearchTokens(TextNormalizer.normalizeForSearch(activeQuery))
+    }
+    val filteredPlaylists = remember(indexedPlaylists, searchTokens, sortOption, sortDirection) {
+        val base = if (searchTokens.isEmpty()) playlists else indexedPlaylists.mapNotNull { (pl, hay) ->
+            if (TextNormalizer.matchesAllSearchTokens(hay, searchTokens)) pl else null
+        }
         val cmp: Comparator<PlaylistWithCount> = when (sortOption.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<PlaylistWithCount> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             CollectionSortOption.DURATION_DESC -> compareBy<PlaylistWithCount> { it.totalDurationMs }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
@@ -212,8 +225,10 @@ fun PlaylistsLibraryPane(
         val finalCmp = if (sortDirection == SortDirection.DESC) cmp.reversed() else cmp
         base.sortedWith(finalCmp)
     }
-    val filteredSmartPlaylists = remember(indexedSmartPlaylists, normSearch, sortOption, sortDirection) {
-        val base = if (normSearch.isBlank()) smartPlaylists else indexedSmartPlaylists.filter { it.second.contains(normSearch) }.map { it.first }
+    val filteredSmartPlaylists = remember(indexedSmartPlaylists, searchTokens, sortOption, sortDirection) {
+        val base = if (searchTokens.isEmpty()) smartPlaylists else indexedSmartPlaylists.mapNotNull { (sp, hay) ->
+            if (TextNormalizer.matchesAllSearchTokens(hay, searchTokens)) sp else null
+        }
         val cmp: Comparator<SmartPlaylistEntity> = when (sortOption.canonical()) {
             CollectionSortOption.YEAR_DESC -> compareBy<SmartPlaylistEntity> { it.createdAt }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             else -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.name }
@@ -506,125 +521,134 @@ fun PlaylistsLibraryPane(
             }
             Divider(color = ext.dividerColor)
 
-            if (filteredPlaylists.isEmpty()) {
-                EmptyStateView(
-                    title = if (activeQuery.isNotBlank()) "No Matching Playlists" else "No Playlists Yet",
-                    subtitle = if (activeQuery.isNotBlank()) "Try another search keyword." else "Create a custom playlist or import an existing .m3u / .m3u8 file.",
-                    actionLabel = if (activeQuery.isNotBlank()) null else "Create Playlist",
-                    onAction = if (activeQuery.isNotBlank()) null else { { showCreatePlaylistDialog = true } },
-                    icon = AppIcons.PlaylistPlay,
-                    scrollable = true,
-                    minHeight = 220.dp,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
-            } else if (playlistsGridMode) {
-                val gridCols = if (settings.gridColumnCount > 0) {
-                    GridCells.Fixed(settings.gridColumnCount)
-                } else {
-                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
-                }
-                LazyVerticalGrid(
-                    columns = gridCols,
-                    contentPadding = PaddingValues(
-                        start = hPad,
-                        top = hPad,
-                        end = hPad,
-                        bottom = gridBottomPad
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredPlaylists, key = { "plg_${it.id}" }, contentType = { "playlist_grid" }) { pl ->
-                        val isSelected = pl.id in selectedPlaylistIds
-                        val coverItems = playlistCoverMap[pl.id].orEmpty()
-                        PlaylistCardGridItem(
-                            title = pl.name,
-                            subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
-                            coverItems = coverItems,
-                            fallbackIcon = AppIcons.PlaylistPlay,
-                            isSelected = isSelected,
-                            selectionMode = selectedPlaylistIds.isNotEmpty(),
-                            onClick = {
-                                if (selectedPlaylistIds.isNotEmpty()) {
-                                    selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
-                                } else {
-                                    onOpenPlaylist(pl.id)
-                                }
-                            },
-                            onLongClick = {
-                                selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
-                            },
-                            onMoreClick = { onPlaylistMore(pl) },
-                            modifier = Modifier.testTag("playlist_card_${pl.id}")
-                        )
+            CadencePullRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.pullToScanLibrary() },
+                indicatorTag = "playlists_pull_refresh",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                if (filteredPlaylists.isEmpty()) {
+                    EmptyStateView(
+                        title = if (activeQuery.isNotBlank()) "No Matching Playlists" else "No Playlists Yet",
+                        subtitle = if (activeQuery.isNotBlank()) "Try another search keyword." else "Create a custom playlist or import an existing .m3u / .m3u8 file.",
+                        actionLabel = if (activeQuery.isNotBlank()) null else "Create Playlist",
+                        onAction = if (activeQuery.isNotBlank()) null else { { showCreatePlaylistDialog = true } },
+                        icon = AppIcons.PlaylistPlay,
+                        scrollable = true,
+                        minHeight = 220.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (playlistsGridMode) {
+                    val gridCols = if (settings.gridColumnCount > 0) {
+                        GridCells.Fixed(settings.gridColumnCount)
+                    } else {
+                        GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
                     }
-                    if (onOpenShortcut != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "pl_grid_shortcuts") {
-                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                    LazyVerticalGrid(
+                        columns = gridCols,
+                        contentPadding = PaddingValues(
+                            start = hPad,
+                            top = hPad,
+                            end = hPad,
+                            bottom = gridBottomPad
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredPlaylists, key = { "plg_${it.id}" }, contentType = { "playlist_grid" }) { pl ->
+                            val isSelected = pl.id in selectedPlaylistIds
+                            val coverItems = playlistCoverMap[pl.id].orEmpty()
+                            PlaylistCardGridItem(
+                                title = pl.name,
+                                subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
+                                coverItems = coverItems,
+                                fallbackIcon = AppIcons.PlaylistPlay,
+                                isSelected = isSelected,
+                                selectionMode = selectedPlaylistIds.isNotEmpty(),
+                                onClick = {
+                                    if (selectedPlaylistIds.isNotEmpty()) {
+                                        selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
+                                    } else {
+                                        onOpenPlaylist(pl.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
+                                },
+                                onMoreClick = { onPlaylistMore(pl) },
+                                modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                    .testTag("playlist_card_${pl.id}")
+                            )
+                        }
+                        if (onOpenShortcut != null) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "pl_grid_shortcuts") {
+                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                            }
                         }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = listBottomPad)
-                ) {
-                    items(filteredPlaylists, key = { "pl_${it.id}" }, contentType = { "playlist_row" }) { pl ->
-                        val isSelected = pl.id in selectedPlaylistIds
-                        val coverItems = playlistCoverMap[pl.id].orEmpty()
-                        CollectionListRow(
-                            title = pl.name,
-                            subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
-                            customLeading = {
-                                PlaylistCollageArtwork(
-                                    items = coverItems,
-                                    playlistName = pl.name,
-                                    modifier = Modifier.size(if (isCompact) 44.dp else 48.dp),
-                                    cornerRadius = 8.dp
-                                )
-                            },
-                            isSelected = isSelected,
-                            selectionMode = selectedPlaylistIds.isNotEmpty(),
-                            onClick = {
-                                if (selectedPlaylistIds.isNotEmpty()) {
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = listBottomPad)
+                    ) {
+                        items(filteredPlaylists, key = { "pl_${it.id}" }, contentType = { "playlist_row" }) { pl ->
+                            val isSelected = pl.id in selectedPlaylistIds
+                            val coverItems = playlistCoverMap[pl.id].orEmpty()
+                            CollectionListRow(
+                                title = pl.name,
+                                subtitle = "${pl.trackCount} tracks • ${TextNormalizer.formatDuration(pl.totalDurationMs)}",
+                                customLeading = {
+                                    PlaylistCollageArtwork(
+                                        items = coverItems,
+                                        playlistName = pl.name,
+                                        modifier = Modifier.size(if (isCompact) 44.dp else 48.dp),
+                                        cornerRadius = 8.dp
+                                    )
+                                },
+                                isSelected = isSelected,
+                                selectionMode = selectedPlaylistIds.isNotEmpty(),
+                                onClick = {
+                                    if (selectedPlaylistIds.isNotEmpty()) {
+                                        selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
+                                    } else {
+                                        onOpenPlaylist(pl.id)
+                                    }
+                                },
+                                onLongClick = {
                                     selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
-                                } else {
-                                    onOpenPlaylist(pl.id)
-                                }
-                            },
-                            onLongClick = {
-                                selectedPlaylistIds = if (isSelected) selectedPlaylistIds - pl.id else selectedPlaylistIds + pl.id
-                            },
-                            onMoreClick = { onPlaylistMore(pl) },
-                            onSwipePlayNext = {
-                                scope.launch {
-                                    val tracks = withContext(Dispatchers.IO) {
-                                        viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
+                                },
+                                onMoreClick = { onPlaylistMore(pl) },
+                                onSwipePlayNext = {
+                                    scope.launch {
+                                        val tracks = withContext(Dispatchers.IO) {
+                                            viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
+                                        }
+                                        if (tracks.isNotEmpty()) {
+                                            viewModel.container.playerConnection.addPlayNext(tracks)
+                                            viewModel.showMessage("Queued \"${pl.name}\" next.")
+                                        }
                                     }
-                                    if (tracks.isNotEmpty()) {
-                                        viewModel.container.playerConnection.addPlayNext(tracks)
-                                        viewModel.showMessage("Queued \"${pl.name}\" next.")
+                                },
+                                onSwipeAddToQueue = {
+                                    scope.launch {
+                                        val tracks = withContext(Dispatchers.IO) {
+                                            viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
+                                        }
+                                        if (tracks.isNotEmpty()) {
+                                            viewModel.container.playerConnection.addToEnd(tracks)
+                                            viewModel.showMessage("Added \"${pl.name}\" to queue.")
+                                        }
                                     }
-                                }
-                            },
-                            onSwipeAddToQueue = {
-                                scope.launch {
-                                    val tracks = withContext(Dispatchers.IO) {
-                                        viewModel.container.database.playlistDao().getPlaylistTracksOnce(pl.id)
-                                    }
-                                    if (tracks.isNotEmpty()) {
-                                        viewModel.container.playerConnection.addToEnd(tracks)
-                                        viewModel.showMessage("Added \"${pl.name}\" to queue.")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.testTag("playlist_card_${pl.id}")
-                        )
-                    }
-                    if (onOpenShortcut != null) {
-                        item(key = "pl_list_shortcuts") {
-                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                                },
+                                modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                    .testTag("playlist_card_${pl.id}")
+                            )
+                        }
+                        if (onOpenShortcut != null) {
+                            item(key = "pl_list_shortcuts") {
+                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                            }
                         }
                     }
                 }
@@ -688,71 +712,80 @@ fun PlaylistsLibraryPane(
                 }
             }
             Divider(color = ext.dividerColor)
-            if (filteredSmartPlaylists.isEmpty()) {
-                EmptyStateView(
-                    title = "No Smart Rules Match",
-                    subtitle = "Clear your filter or create a new rule group.",
-                    icon = AppIcons.AutoAwesome,
-                    scrollable = true,
-                    minHeight = 220.dp,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
-            } else if (playlistsGridMode) {
-                val gridCols = if (settings.gridColumnCount > 0) {
-                    GridCells.Fixed(settings.gridColumnCount)
-                } else {
-                    GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
-                }
-                LazyVerticalGrid(
-                    columns = gridCols,
-                    contentPadding = PaddingValues(
-                        start = hPad,
-                        top = hPad,
-                        end = hPad,
-                        bottom = gridBottomPad
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredSmartPlaylists, key = { "spg_${it.id}" }, contentType = { "smart_grid" }) { sp ->
-                        PlaylistCardGridItem(
-                            title = sp.name,
-                            subtitle = sp.description.ifBlank { "Dynamic smart rule set" },
-                            badgeText = if (sp.isBuiltIn) "Preset" else null,
-                            fallbackIcon = AppIcons.AutoAwesome,
-                            onClick = { onOpenSmartPlaylist(sp.id) },
-                            onLongClick = { onSmartPlaylistMore(sp) },
-                            onMoreClick = { onSmartPlaylistMore(sp) },
-                            modifier = Modifier.testTag("smart_playlist_card_${sp.id}")
-                        )
+            CadencePullRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.pullToScanLibrary() },
+                indicatorTag = "smart_playlists_pull_refresh",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                if (filteredSmartPlaylists.isEmpty()) {
+                    EmptyStateView(
+                        title = "No Smart Rules Match",
+                        subtitle = "Clear your filter or create a new rule group.",
+                        icon = AppIcons.AutoAwesome,
+                        scrollable = true,
+                        minHeight = 220.dp,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (playlistsGridMode) {
+                    val gridCols = if (settings.gridColumnCount > 0) {
+                        GridCells.Fixed(settings.gridColumnCount)
+                    } else {
+                        GridCells.Adaptive(minSize = if (isCompact) 136.dp else 156.dp)
                     }
-                    if (onOpenShortcut != null) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "sp_grid_shortcuts") {
-                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                    LazyVerticalGrid(
+                        columns = gridCols,
+                        contentPadding = PaddingValues(
+                            start = hPad,
+                            top = hPad,
+                            end = hPad,
+                            bottom = gridBottomPad
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(if (isCompact) CadenceSpacing.sm else CadenceSpacing.md),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredSmartPlaylists, key = { "spg_${it.id}" }, contentType = { "smart_grid" }) { sp ->
+                            PlaylistCardGridItem(
+                                title = sp.name,
+                                subtitle = sp.description.ifBlank { "Dynamic smart rule set" },
+                                badgeText = if (sp.isBuiltIn) "Preset" else null,
+                                fallbackIcon = AppIcons.AutoAwesome,
+                                onClick = { onOpenSmartPlaylist(sp.id) },
+                                onLongClick = { onSmartPlaylistMore(sp) },
+                                onMoreClick = { onSmartPlaylistMore(sp) },
+                                modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                    .testTag("smart_playlist_card_${sp.id}")
+                            )
+                        }
+                        if (onOpenShortcut != null) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "sp_grid_shortcuts") {
+                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = 0.dp)
+                            }
                         }
                     }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = listBottomPad)
-                ) {
-                    items(filteredSmartPlaylists, key = { "sp_${it.id}" }, contentType = { "smart_row" }) { sp ->
-                        CollectionListRow(
-                            title = sp.name,
-                            subtitle = sp.description.ifBlank { "Dynamic smart rule set" },
-                            trailingMeta = if (sp.isBuiltIn) "Preset" else null,
-                            leadingIcon = AppIcons.AutoAwesome,
-                            onClick = { onOpenSmartPlaylist(sp.id) },
-                            onLongClick = { onSmartPlaylistMore(sp) },
-                            onMoreClick = { onSmartPlaylistMore(sp) },
-                            modifier = Modifier.testTag("smart_playlist_card_${sp.id}")
-                        )
-                    }
-                    if (onOpenShortcut != null) {
-                        item(key = "sp_list_shortcuts") {
-                            ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = listBottomPad)
+                    ) {
+                        items(filteredSmartPlaylists, key = { "sp_${it.id}" }, contentType = { "smart_row" }) { sp ->
+                            CollectionListRow(
+                                title = sp.name,
+                                subtitle = sp.description.ifBlank { "Dynamic smart rule set" },
+                                trailingMeta = if (sp.isBuiltIn) "Preset" else null,
+                                leadingIcon = AppIcons.AutoAwesome,
+                                onClick = { onOpenSmartPlaylist(sp.id) },
+                                onLongClick = { onSmartPlaylistMore(sp) },
+                                onMoreClick = { onSmartPlaylistMore(sp) },
+                                modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                    .testTag("smart_playlist_card_${sp.id}")
+                            )
+                        }
+                        if (onOpenShortcut != null) {
+                            item(key = "sp_list_shortcuts") {
+                                ScreenFooterShortcutsSection(viewModel = viewModel, onOpenShortcut = onOpenShortcut, horizontalPadding = hPad)
+                            }
                         }
                     }
                 }
@@ -952,6 +985,7 @@ fun SmartRuleEditorScreen(
                 showPreviewTracks = showPreviewTracks,
                 onTogglePreviewTracks = { showPreviewTracks = !showPreviewTracks },
                 suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
+                indexedSuggestionsProvider = { field -> viewModel.libraryIndexedAutocompleteSuggestions(field) },
                 metadataHeaderSlot = {
                     Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -1050,6 +1084,7 @@ internal fun SmartRuleEditorContent(
     onViewAllMatches: (() -> Unit)? = null,
     defaultMaxSliderValue: Int = 50,
     suggestionsProvider: ((SmartField) -> List<String>)? = null,
+    indexedSuggestionsProvider: ((SmartField) -> List<TextNormalizer.IndexedSuggestion>)? = null,
     autoFocusEmptyField: Boolean = false,
     metadataHeaderSlot: (@Composable () -> Unit)? = null,
     bottomBarSlot: @Composable () -> Unit
@@ -1235,6 +1270,7 @@ internal fun SmartRuleEditorContent(
                 onChange = { updatedRoot -> onDefinitionChange(definition.copy(rootGroup = updatedRoot)) },
                 onRemoveGroup = null,
                 suggestionsProvider = suggestionsProvider,
+                indexedSuggestionsProvider = indexedSuggestionsProvider,
                 autoFocusEmptyField = autoFocusEmptyField
             )
 
@@ -1332,6 +1368,7 @@ internal fun RuleGroupEditorCard(
     onChange: (SmartRuleGroup) -> Unit,
     onRemoveGroup: (() -> Unit)?,
     suggestionsProvider: ((SmartField) -> List<String>)? = null,
+    indexedSuggestionsProvider: ((SmartField) -> List<TextNormalizer.IndexedSuggestion>)? = null,
     autoFocusEmptyField: Boolean = false
 ) {
     val ext = LocalCadenceTheme.current
@@ -1385,9 +1422,13 @@ internal fun RuleGroupEditorCard(
                 val suggestions = remember(cond.field, suggestionsProvider) {
                     suggestionsProvider?.invoke(cond.field).orEmpty()
                 }
+                val indexedSuggestions = remember(cond.field, indexedSuggestionsProvider) {
+                    indexedSuggestionsProvider?.invoke(cond.field).orEmpty()
+                }
                 ConditionRowEditor(
                     condition = cond,
                     suggestions = suggestions,
+                    indexedSuggestions = indexedSuggestions,
                     autoFocusOnMount = autoFocusEmptyField && idx == firstEmptyConditionIdx,
                     onUpdate = { updated ->
                         val next = group.conditions.toMutableList()
@@ -1418,6 +1459,7 @@ internal fun RuleGroupEditorCard(
                         onChange(group.copy(childGroups = nextGroups))
                     },
                     suggestionsProvider = suggestionsProvider,
+                    indexedSuggestionsProvider = indexedSuggestionsProvider,
                     autoFocusEmptyField = autoFocusEmptyField && firstEmptyConditionIdx < 0 && gIdx == 0
                 )
             }
@@ -1480,12 +1522,14 @@ internal fun RuleGroupEditorCard(
 internal fun ConditionRowEditor(
     condition: SmartCondition,
     suggestions: List<String> = emptyList(),
+    indexedSuggestions: List<TextNormalizer.IndexedSuggestion> = emptyList(),
     autoFocusOnMount: Boolean = false,
     onUpdate: (SmartCondition) -> Unit,
     onDelete: () -> Unit
 ) {
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
+    val density = LocalDensity.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     var fieldMenu by remember { mutableStateOf(false) }
@@ -1493,6 +1537,7 @@ internal fun ConditionRowEditor(
     val valueFocusRequester = remember { FocusRequester() }
     var valueFocused by remember { mutableStateOf(false) }
     var dismissedSuggestionForValue by remember { mutableStateOf<String?>(null) }
+    var valueFieldWidthPx by remember { mutableIntStateOf(0) }
     var didAutoFocus by remember(condition.id) { mutableStateOf(false) }
 
     val allowedOps = remember(condition.field) {
@@ -1527,28 +1572,18 @@ internal fun ConditionRowEditor(
         }
     }
 
-    val filteredSuggestions = remember(condition.value, suggestions) {
-        if (suggestions.isEmpty()) emptyList()
-        else {
-            val q = condition.value.trim()
-            if (q.isBlank()) {
-                suggestions.take(1)
-            } else {
-                val nq = TextNormalizer.normalizeForSearch(q)
-                val matches = suggestions.filter { cand ->
-                    !cand.equals(q, ignoreCase = true) &&
-                        TextNormalizer.normalizeForSearch(cand).contains(nq)
-                }
-                val best = matches.firstOrNull { cand ->
-                    TextNormalizer.normalizeForSearch(cand).startsWith(nq)
-                } ?: matches.firstOrNull()
-                listOfNotNull(best)
-            }
-        }
-    }
+    val isMultiCommaOp = condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)
+    val rankedSuggestions = rememberRankedAutocompleteMatches(
+        rawQuery = condition.value,
+        indexedSuggestions = indexedSuggestions,
+        plainSuggestions = suggestions,
+        limit = 8,
+        multiTokenComma = isMultiCommaOp
+    )
     val showSuggestionsMenu = valueFocused &&
-        filteredSuggestions.isNotEmpty() &&
+        rankedSuggestions.isNotEmpty() &&
         dismissedSuggestionForValue != condition.value
+    val valueFieldWidthDp = with(density) { valueFieldWidthPx.toDp() }
 
     SwipeableRowContainer(
         enabled = gesturePrefs.swipeTrackRowActions,
@@ -1713,25 +1748,51 @@ internal fun ConditionRowEditor(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        OutlinedTextField(
-                            value = condition.value,
-                            onValueChange = {
-                                dismissedSuggestionForValue = null
-                                onUpdate(condition.copy(value = it))
-                            },
-                            label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
-                            placeholder = hintText?.let { { Text(it) } },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = kb),
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .focusRequester(valueFocusRequester)
-                                .onFocusChanged { fs ->
-                                    valueFocused = fs.isFocused
-                                    if (!fs.isFocused) dismissedSuggestionForValue = null
+                                .onGloballyPositioned { coords ->
+                                    if (coords.size.width > 0 && coords.size.width != valueFieldWidthPx) {
+                                        valueFieldWidthPx = coords.size.width
+                                    }
                                 }
-                                .testTag("smart_condition_value_${condition.id}")
-                        )
+                        ) {
+                            OutlinedTextField(
+                                value = condition.value,
+                                onValueChange = {
+                                    dismissedSuggestionForValue = null
+                                    onUpdate(condition.copy(value = it))
+                                },
+                                label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
+                                placeholder = hintText?.let { { Text(it) } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = kb),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(valueFocusRequester)
+                                    .onFocusChanged { fs ->
+                                        valueFocused = fs.isFocused
+                                        if (!fs.isFocused) dismissedSuggestionForValue = null
+                                    }
+                                    .testTag("smart_condition_value_${condition.id}")
+                            )
+                            CadenceAutocompleteDropdown(
+                                expanded = showSuggestionsMenu,
+                                matches = rankedSuggestions,
+                                anchorWidthDp = valueFieldWidthDp,
+                                onSelect = { suggestion ->
+                                    val nextValue = applyAutocompleteSelection(
+                                        currentValue = condition.value,
+                                        selectedValue = suggestion,
+                                        multiTokenComma = isMultiCommaOp
+                                    )
+                                    dismissedSuggestionForValue = nextValue
+                                    onUpdate(condition.copy(value = nextValue))
+                                },
+                                onDismiss = { dismissedSuggestionForValue = condition.value },
+                                testTagPrefix = "smart_autocomplete_${condition.id}"
+                            )
+                        }
                         if (condition.operator == SmartOperator.BETWEEN) {
                             OutlinedTextField(
                                 value = condition.secondValue,
@@ -1741,56 +1802,6 @@ internal fun ConditionRowEditor(
                                 keyboardOptions = KeyboardOptions(keyboardType = kb),
                                 modifier = Modifier.weight(1f)
                             )
-                        }
-                    }
-                    if (showSuggestionsMenu) {
-                        val suggestion = filteredSuggestions.first()
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = ext.tonalSurface,
-                            border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.45f)),
-                            elevation = 0.dp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        dismissedSuggestionForValue = suggestion
-                                        onUpdate(condition.copy(value = suggestion))
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colors.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = suggestion,
-                                    style = MaterialTheme.typography.caption,
-                                    color = MaterialTheme.colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { dismissedSuggestionForValue = condition.value },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Dismiss suggestion",
-                                        tint = ext.subtleText,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
                         }
                     }
                 }

@@ -10,6 +10,26 @@ object TextNormalizer {
     private val unsafeFilenameRegex = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
     private val whitespaceSplitRegex = Regex("\\s+")
 
+    enum class AutocompleteMatchKind(val label: String?) {
+        EXACT("Exact"),
+        STARTS_WITH("Starts with"),
+        WORD_PREFIX("Match"),
+        CONTAINS(null),
+        FUZZY("Close"),
+        POPULAR("Popular")
+    }
+
+    data class IndexedSuggestion(
+        val value: String,
+        val normalized: String,
+        val frequency: Int = 1
+    )
+
+    data class ScoredAutocompleteMatch(
+        val value: String,
+        val matchKind: AutocompleteMatchKind
+    )
+
     private const val MAX_CACHE_ENTRIES = 2048
     private val searchNormCache = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<String, String>(512, 0.75f, true) {
@@ -214,18 +234,245 @@ object TextNormalizer {
             }
     }
 
+    fun splitSearchTokens(normalizedQuery: String): List<String> {
+        if (normalizedQuery.isEmpty()) return emptyList()
+        if (normalizedQuery.indexOf(' ') < 0) return listOf(normalizedQuery)
+        val tokens = ArrayList<String>(4)
+        var i = 0
+        val len = normalizedQuery.length
+        while (i < len) {
+            while (i < len && normalizedQuery[i] == ' ') i++
+            if (i >= len) break
+            var end = i + 1
+            while (end < len && normalizedQuery[end] != ' ') end++
+            tokens.add(normalizedQuery.substring(i, end))
+            i = end
+        }
+        return tokens
+    }
+
+    fun matchesAllSearchTokens(
+        normalizedHaystack: String,
+        normalizedQuery: String,
+        preSplitTokens: List<String>? = null
+    ): Boolean {
+        if (normalizedQuery.isEmpty()) return true
+        if (normalizedQuery.indexOf(' ') < 0) {
+            return normalizedHaystack.contains(normalizedQuery)
+        }
+        if (normalizedHaystack.contains(normalizedQuery)) return true
+        val tokens = preSplitTokens ?: splitSearchTokens(normalizedQuery)
+        for (i in 0 until tokens.size) {
+            if (!normalizedHaystack.contains(tokens[i])) return false
+        }
+        return tokens.isNotEmpty()
+    }
+
+    fun matchesAllSearchTokens(
+        normalizedHaystack: String,
+        tokens: List<String>
+    ): Boolean {
+        if (tokens.isEmpty()) return true
+        for (i in 0 until tokens.size) {
+            if (!normalizedHaystack.contains(tokens[i])) return false
+        }
+        return true
+    }
+
+    /**
+     * Scores a normalized search candidate for relevance ordering (Higher = better match, -1 = no match).
+     */
+    fun scoreSearchCandidate(
+        normalizedHaystack: String,
+        normalizedQuery: String,
+        tokens: List<String> = splitSearchTokens(normalizedQuery)
+    ): Int {
+        if (normalizedQuery.isEmpty()) return 1
+        if (normalizedHaystack == normalizedQuery) return 10_000
+        if (normalizedHaystack.startsWith(normalizedQuery)) return 8_000
+        if (hasWordPrefixMatch(normalizedHaystack, normalizedQuery)) return 6_500
+        if (normalizedHaystack.contains(normalizedQuery)) return 4_800
+        if (tokens.size > 1) {
+            var allMatched = true
+            var prefixHits = 0
+            for (i in 0 until tokens.size) {
+                val tok = tokens[i]
+                if (!normalizedHaystack.contains(tok)) {
+                    allMatched = false
+                    break
+                }
+                if (hasWordPrefixMatch(normalizedHaystack, tok)) prefixHits++
+            }
+            if (allMatched) return 3_200 + (prefixHits * 250)
+        }
+        return -1
+    }
+
+    fun hasWordPrefixMatch(normalizedHaystack: String, normalizedToken: String): Boolean {
+        if (normalizedToken.isEmpty() || normalizedHaystack.isEmpty()) return false
+        if (normalizedHaystack.startsWith(normalizedToken)) return true
+        val tLen = normalizedToken.length
+        val hLen = normalizedHaystack.length
+        if (tLen >= hLen) return false
+        var idx = normalizedHaystack.indexOf(normalizedToken, startIndex = 1)
+        while (idx > 0) {
+            val prev = normalizedHaystack[idx - 1]
+            if (prev == ' ' || prev == '|' || prev == '-' || prev == '_' || prev == '/' || prev == '(' || prev == '[') {
+                return true
+            }
+            idx = normalizedHaystack.indexOf(normalizedToken, startIndex = idx + 1)
+        }
+        return false
+    }
+
+    fun isSubsequenceMatch(query: String, candidate: String): Boolean {
+        val qLen = query.length
+        val cLen = candidate.length
+        if (qLen == 0) return true
+        if (qLen > cLen) return false
+        var qi = 0
+        var ci = 0
+        while (qi < qLen && ci < cLen) {
+            if (query[qi] == candidate[ci]) {
+                qi++
+            }
+            ci++
+        }
+        return qi == qLen
+    }
+
+    fun rankIndexedSuggestions(
+        entries: List<IndexedSuggestion>,
+        rawQuery: String,
+        limit: Int = 10,
+        excludeExactMatch: Boolean = true
+    ): List<ScoredAutocompleteMatch> {
+        if (entries.isEmpty() || limit <= 0) return emptyList()
+        val normQ = normalizeForSearch(rawQuery)
+        if (normQ.isEmpty()) {
+            val count = min(limit, entries.size)
+            val out = ArrayList<ScoredAutocompleteMatch>(count)
+            for (i in 0 until count) {
+                out.add(ScoredAutocompleteMatch(entries[i].value, AutocompleteMatchKind.POPULAR))
+            }
+            return out
+        }
+
+        val tokens = splitSearchTokens(normQ)
+        val allowFuzzy = normQ.length >= 3 && tokens.size == 1
+
+        class RankedCandidate(
+            val value: String,
+            val kind: AutocompleteMatchKind,
+            val score: Int
+        )
+
+        val top = ArrayList<RankedCandidate>(limit + 1)
+        val fuzzyBackups = if (allowFuzzy) ArrayList<RankedCandidate>(limit) else null
+
+        fun insertTop(cand: RankedCandidate) {
+            if (top.size == limit && cand.score <= top[top.lastIndex].score) return
+            var pos = top.size
+            while (pos > 0 && top[pos - 1].score < cand.score) {
+                pos--
+            }
+            if (top.size < limit) {
+                top.add(pos, cand)
+            } else {
+                top.add(pos, cand)
+                top.removeAt(top.lastIndex)
+            }
+        }
+
+        for (i in 0 until entries.size) {
+            val entry = entries[i]
+            val normCand = entry.normalized
+            if (excludeExactMatch && normCand == normQ) continue
+
+            val freqBonus = min(entry.frequency, 400) * 2
+            val lenPenalty = min(entry.value.length, 60)
+
+            var kind: AutocompleteMatchKind? = null
+            var baseScore = 0
+            when {
+                normCand == normQ -> {
+                    kind = AutocompleteMatchKind.EXACT
+                    baseScore = 10_000_000
+                }
+                normCand.startsWith(normQ) -> {
+                    kind = AutocompleteMatchKind.STARTS_WITH
+                    baseScore = 8_000_000
+                }
+                hasWordPrefixMatch(normCand, normQ) -> {
+                    kind = AutocompleteMatchKind.WORD_PREFIX
+                    baseScore = 6_000_000
+                }
+                tokens.size == 1 && normCand.contains(normQ) -> {
+                    kind = AutocompleteMatchKind.CONTAINS
+                    baseScore = 4_000_000
+                }
+                tokens.size > 1 && matchesAllSearchTokens(normCand, normQ, tokens) -> {
+                    kind = AutocompleteMatchKind.CONTAINS
+                    baseScore = 3_500_000
+                }
+                fuzzyBackups != null && fuzzyBackups.size < limit && isSubsequenceMatch(normQ, normCand) -> {
+                    fuzzyBackups.add(
+                        RankedCandidate(
+                            value = entry.value,
+                            kind = AutocompleteMatchKind.FUZZY,
+                            score = 1_000_000 + freqBonus - lenPenalty
+                        )
+                    )
+                }
+            }
+            if (kind != null) {
+                insertTop(
+                    RankedCandidate(
+                        value = entry.value,
+                        kind = kind,
+                        score = baseScore + freqBonus - lenPenalty
+                    )
+                )
+            }
+        }
+
+        val out = ArrayList<ScoredAutocompleteMatch>(limit)
+        for (i in 0 until top.size) {
+            val item = top[i]
+            out.add(ScoredAutocompleteMatch(item.value, item.kind))
+        }
+        if (out.size < limit && fuzzyBackups != null && fuzzyBackups.isNotEmpty()) {
+            fuzzyBackups.sortByDescending { it.score }
+            val remaining = limit - out.size
+            for (i in 0 until min(remaining, fuzzyBackups.size)) {
+                val f = fuzzyBackups[i]
+                out.add(ScoredAutocompleteMatch(f.value, f.kind))
+            }
+        }
+        return out
+    }
+
     fun formatDuration(ms: Long): String {
-        val totalSec = ms.coerceAtLeast(0L) / 1000L
+        val totalSec = if (ms <= 0L) 0L else ms / 1000L
         val hours = totalSec / 3600L
-        val mins = (totalSec % 3600L) / 60L
-        val secs = totalSec % 60L
-        val sb = StringBuilder(8)
+        val mins = ((totalSec % 3600L) / 60L).toInt()
+        val secs = (totalSec % 60L).toInt()
+        if (hours == 0L && mins < 100) {
+            val buf = CharArray(5)
+            buf[0] = ('0'.code + mins / 10).toChar()
+            buf[1] = ('0'.code + mins % 10).toChar()
+            buf[2] = ':'
+            buf[3] = ('0'.code + secs / 10).toChar()
+            buf[4] = ('0'.code + secs % 10).toChar()
+            return String(buf)
+        }
+        val sb = StringBuilder(9)
         if (hours > 0L) {
             sb.append(hours).append(':')
         }
-        if (mins < 10L) sb.append('0')
+        if (mins < 10) sb.append('0')
         sb.append(mins).append(':')
-        if (secs < 10L) sb.append('0')
+        if (secs < 10) sb.append('0')
         sb.append(secs)
         return sb.toString()
     }
@@ -378,6 +625,26 @@ object TextNormalizer {
     private val trailingBarOrDotRegex = Regex("""\s*[|•]\s*$""")
     private val leadingBarOrDotRegex = Regex("""^\s*[|•-]\s*""")
 
+    private val COMMON_URL_TLDS = arrayOf(
+        ".com", ".net", ".org", ".ir", ".fm", ".co", ".io", ".tv", ".me",
+        ".info", ".biz", ".cc", ".music", ".xyz"
+    )
+
+    private fun containsPotentialUrlOrDomain(s: String): Boolean {
+        if (s.contains("http", ignoreCase = true) ||
+            s.contains("www.", ignoreCase = true) ||
+            s.contains("t.me/", ignoreCase = true) ||
+            s.contains("telegram.me/", ignoreCase = true)
+        ) {
+            return true
+        }
+        if (s.indexOf('.') < 0) return false
+        for (i in COMMON_URL_TLDS.indices) {
+            if (s.contains(COMMON_URL_TLDS[i], ignoreCase = true)) return true
+        }
+        return false
+    }
+
     /**
      * Strips URLs and common promotional domain watermarks for clean UI rendering
      * without mutating underlying audio file tags on disk.
@@ -393,37 +660,42 @@ object TextNormalizer {
         val trimmed = if (start == 0 && end == len - 1) raw else raw.substring(start, end + 1)
         if (!enabled) return trimmed
 
-        var hasTrigger = trimmed[0] == '-' || trimmed[0] == '_' ||
+        var hasEdgeNoise = trimmed[0] == '-' || trimmed[0] == '_' ||
             trimmed[trimmed.lastIndex] == '-' || trimmed[trimmed.lastIndex] == '_'
-        if (!hasTrigger) {
-            var prevSpace = false
-            for (i in trimmed.indices) {
-                val c = trimmed[i]
-                if (c == '.' || c == ':' || c == '|' || c == '•' || c == '\t' || c == '\n' || c == '\r') {
-                    hasTrigger = true
-                    break
-                }
-                if (c == ' ') {
-                    if (prevSpace) {
-                        hasTrigger = true
-                        break
-                    }
-                    prevSpace = true
-                } else {
-                    prevSpace = false
-                }
+        var hasMultiSpace = false
+        var hasDotOrScheme = false
+        var prevSpace = false
+        for (i in 0 until trimmed.length) {
+            val c = trimmed[i]
+            if (c == '.' || c == ':') {
+                hasDotOrScheme = true
+            } else if (c == '|' || c == '•' || c == '\t' || c == '\n' || c == '\r') {
+                hasEdgeNoise = true
+            }
+            if (c == ' ') {
+                if (prevSpace) hasMultiSpace = true
+                prevSpace = true
+            } else {
+                prevSpace = false
             }
         }
-        if (!hasTrigger) return trimmed
+        if (!hasDotOrScheme && !hasEdgeNoise && !hasMultiSpace) return trimmed
 
         if (trimmed.length <= 160) {
             displayStripCache[trimmed]?.let { return it }
         }
 
-        var s = bracketedUrlRegex.replace(trimmed, " ")
-        s = schemeOrWwwUrlRegex.replace(s, " ")
-        s = trailingSiteRegex.replace(s, " ")
-        s = inlineDomainRegex.replace(s, " ")
+        val hasUrlLike = if (hasDotOrScheme) containsPotentialUrlOrDomain(trimmed) else false
+        var s = trimmed
+        if (hasUrlLike) {
+            s = bracketedUrlRegex.replace(s, " ")
+            s = schemeOrWwwUrlRegex.replace(s, " ")
+            s = trailingSiteRegex.replace(s, " ")
+            s = inlineDomainRegex.replace(s, " ")
+        } else if (!hasEdgeNoise && !hasMultiSpace) {
+            if (trimmed.length <= 160) displayStripCache[trimmed] = trimmed
+            return trimmed
+        }
         s = trailingBarOrDotRegex.replace(s, "")
         s = leadingBarOrDotRegex.replace(s, "")
         s = multiSpaceCollapseRegex.replace(s, " ").trim().trim('-', '_', '|', '•', ' ')

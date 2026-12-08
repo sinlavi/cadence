@@ -82,6 +82,7 @@ import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceFilterChip
+import com.example.ui.components.CadencePullRefreshBox
 import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.CollectionSheetTarget
@@ -94,6 +95,7 @@ import com.example.ui.components.ScreenFooterShortcutsSection
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
+import com.example.ui.components.cadenceAnimateItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
@@ -126,6 +128,7 @@ fun AlbumDetailScreen(
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val tracks by remember(albumName, albumArtist) {
         viewModel.observeTracksForScreen(
             "album_$albumName",
@@ -443,11 +446,21 @@ fun AlbumDetailScreen(
         }
 
         if (sortedTracks.isEmpty()) {
-            EmptyStateView(
-                title = "No Tracks Found",
-                subtitle = "No audio tracks currently match this album.",
-                icon = AppIcons.Album
-            )
+            CadencePullRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.pullToScanLibrary() },
+                indicatorTag = "album_detail_pull_refresh",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                EmptyStateView(
+                    title = "No Tracks Found",
+                    subtitle = "No audio tracks currently match this album.",
+                    icon = AppIcons.Album,
+                    scrollable = true,
+                    minHeight = 220.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
             val albumFabVisible = settings.albumPlayFabAction != PlayShuffleFabAction.HIDDEN &&
@@ -597,7 +610,12 @@ fun AlbumDetailScreen(
                 }
 
                 val albumTracksPane: @Composable (Modifier) -> Unit = { paneModifier ->
-                    Box(modifier = paneModifier) {
+                    CadencePullRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = { viewModel.pullToScanLibrary() },
+                        indicatorTag = "album_detail_pull_refresh",
+                        modifier = paneModifier
+                    ) {
                         LazyColumn(
                             state = albumListState,
                             modifier = Modifier.fillMaxSize(),
@@ -668,7 +686,8 @@ fun AlbumDetailScreen(
                                         onSwipeAddToQueue = {
                                             viewModel.container.playerConnection.addToEnd(listOf(track))
                                             viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                        }
+                                        },
+                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                             }
@@ -792,6 +811,7 @@ fun ArtistDetailScreen(
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val artistArtworkSearchState by viewModel.artistArtworkSearchState.collectAsStateWithLifecycle()
     val albumsAsList = settings.artistDetailAlbumsAsList
     val (albumSortOption, albumSortDirection) = settings.effectiveCollectionSort("artist_albums", CollectionSortOption.YEAR_DESC)
@@ -1113,11 +1133,21 @@ fun ArtistDetailScreen(
         }
 
         if (tracks.isEmpty()) {
-            EmptyStateView(
-                title = "No Tracks Found",
-                subtitle = "No audio tracks currently match this artist.",
-                icon = AppIcons.Person
-            )
+            CadencePullRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel.pullToScanLibrary() },
+                indicatorTag = "artist_detail_pull_refresh",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                EmptyStateView(
+                    title = "No Tracks Found",
+                    subtitle = "No audio tracks currently match this artist.",
+                    icon = AppIcons.Person,
+                    scrollable = true,
+                    minHeight = 220.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
             val albumsHeaderCount = if (albums.isNotEmpty()) {
@@ -1225,7 +1255,12 @@ fun ArtistDetailScreen(
                 }
 
                 val artistDetailPane: @Composable (Modifier) -> Unit = { paneModifier ->
-                    Box(modifier = paneModifier) {
+                    CadencePullRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = { viewModel.pullToScanLibrary() },
+                        indicatorTag = "artist_detail_pull_refresh",
+                        modifier = paneModifier
+                    ) {
                         LazyColumn(
                             state = artistListState,
                             modifier = Modifier.fillMaxSize(),
@@ -1302,7 +1337,8 @@ fun ArtistDetailScreen(
                                                     viewModel.container.playerConnection.addToEnd(aTracks)
                                                     viewModel.showMessage("Added album to queue: ${TextNormalizer.stripUrlsForDisplay(album.album, true)}")
                                                 }
-                                            }
+                                            },
+                                            modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                         )
                                     }
                                 } else {
@@ -1397,7 +1433,8 @@ fun ArtistDetailScreen(
                                     onSwipeAddToQueue = {
                                         viewModel.container.playerConnection.addToEnd(listOf(track))
                                         viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                    }
+                                    },
+                                    modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                 )
                             }
 

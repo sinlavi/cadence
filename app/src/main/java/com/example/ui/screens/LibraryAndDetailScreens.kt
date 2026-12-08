@@ -67,6 +67,7 @@ import androidx.compose.material.minimumInteractiveComponentSize
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -116,6 +117,7 @@ import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAlbumCard
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CadencePullRefreshBox
 import com.example.ui.components.CadenceTopTabStrip
 import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.CollectionListRow
@@ -138,6 +140,8 @@ import com.example.ui.components.SortAndFilterDialog
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackCardGridItem
 import com.example.ui.components.TrackListItem
+import com.example.ui.components.cadenceAnimateGridItem
+import com.example.ui.components.cadenceAnimateItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePinchGridColumns
 import com.example.ui.components.cadencePressScale
@@ -227,6 +231,7 @@ fun LibraryScreen(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val libraryStats by viewModel.libraryStats.collectAsStateWithLifecycle()
     val noTracksIndexed = (libraryStats?.totalTracks ?: 0) == 0
 
@@ -367,6 +372,7 @@ fun LibraryScreen(
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
     val normFilter = remember(filterQuery) { TextNormalizer.normalizeForSearch(filterQuery.trim()) }
+    val filterTokens = remember(normFilter) { TextNormalizer.splitSearchTokens(normFilter) }
     val (albumsSort, albumsSortDir) = settings.effectiveCollectionSort("lib_ALBUMS", CollectionSortOption.NAME_ASC)
     val (artistsSort, artistsSortDir) = settings.effectiveCollectionSort("lib_ARTISTS", CollectionSortOption.NAME_ASC)
     val (albumArtistsSort, albumArtistsSortDir) = settings.effectiveCollectionSort("lib_ALBUM_ARTISTS", CollectionSortOption.NAME_ASC)
@@ -375,15 +381,15 @@ fun LibraryScreen(
     val (genresSort, genresSortDir) = settings.effectiveCollectionSort("lib_GENRES", CollectionSortOption.NAME_ASC)
     val (yearsSort, yearsSortDir) = settings.effectiveCollectionSort("lib_YEARS", CollectionSortOption.YEAR_DESC)
 
-    val filteredSongs = remember(songs, normFilter) {
-        if (normFilter.isBlank()) {
+    val filteredSongs = remember(songs, filterTokens) {
+        if (filterTokens.isEmpty()) {
             songs
         } else {
             songs.filter {
                 val hay = it.normalizedSearch.ifBlank {
                     TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
                 }
-                hay.contains(normFilter)
+                TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
             }
         }
     }
@@ -409,11 +415,11 @@ fun LibraryScreen(
         SmartViewCategory.entries.map { it to TextNormalizer.normalizeForSearch("${it.label} ${it.description}") }
     }
 
-    val filteredAlbums = remember(albums, indexedAlbums, normFilter, albumsSort, albumsSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredAlbums = remember(albums, indexedAlbums, filterTokens, albumsSort, albumsSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             albums
         } else {
-            indexedAlbums.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedAlbums.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         val cmp: Comparator<AlbumSummary> = when (albumsSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<AlbumSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
@@ -423,27 +429,27 @@ fun LibraryScreen(
         }
         if (albumsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredArtists = remember(artists, indexedArtists, normFilter, artistsSort, artistsSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredArtists = remember(artists, indexedArtists, filterTokens, artistsSort, artistsSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             artists
         } else {
-            indexedArtists.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedArtists.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         sortArtists(base, artistsSort, artistsSortDir)
     }
-    val filteredAlbumArtists = remember(albumArtists, indexedAlbumArtists, normFilter, albumArtistsSort, albumArtistsSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredAlbumArtists = remember(albumArtists, indexedAlbumArtists, filterTokens, albumArtistsSort, albumArtistsSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             albumArtists
         } else {
-            indexedAlbumArtists.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedAlbumArtists.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         sortArtists(base, albumArtistsSort, albumArtistsSortDir)
     }
-    val filteredGenres = remember(genres, indexedGenres, normFilter, genresSort, genresSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredGenres = remember(genres, indexedGenres, filterTokens, genresSort, genresSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             genres
         } else {
-            indexedGenres.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedGenres.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         val cmp: Comparator<GenreSummary> = when (genresSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<GenreSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.genre }
@@ -452,27 +458,30 @@ fun LibraryScreen(
         }
         if (genresSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredComposers = remember(composers, indexedComposers, normFilter, composersSort, composersSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredComposers = remember(composers, indexedComposers, filterTokens, composersSort, composersSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             composers
         } else {
-            indexedComposers.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedComposers.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         sortArtists(base, composersSort, composersSortDir)
     }
-    val filteredYears = remember(years, normFilter, yearsSort, yearsSortDir) {
-        val base = if (normFilter.isBlank()) years else years.filter { it.year.toString().contains(normFilter) }
+    val filteredYears = remember(years, filterTokens, yearsSort, yearsSortDir) {
+        val base = if (filterTokens.isEmpty()) years else years.filter {
+            val y = it.year.toString()
+            TextNormalizer.matchesAllSearchTokens(y, filterTokens)
+        }
         val cmp: Comparator<YearSummary> = when (yearsSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC, CollectionSortOption.DURATION_DESC -> compareBy<YearSummary> { it.trackCount }.thenBy { it.year }
             else -> compareBy { it.year }
         }
         if (yearsSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredFolders = remember(folders, indexedFolders, normFilter, foldersSort, foldersSortDir) {
-        val base = if (normFilter.isBlank()) {
+    val filteredFolders = remember(folders, indexedFolders, filterTokens, foldersSort, foldersSortDir) {
+        val base = if (filterTokens.isEmpty()) {
             folders
         } else {
-            indexedFolders.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedFolders.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
         val cmp: Comparator<FolderSummary> = when (foldersSort.canonical()) {
             CollectionSortOption.TRACK_COUNT_DESC -> compareBy<FolderSummary> { it.trackCount }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.folderName }
@@ -481,19 +490,19 @@ fun LibraryScreen(
         }
         if (foldersSortDir == SortDirection.DESC) base.sortedWith(cmp.reversed()) else base.sortedWith(cmp)
     }
-    val filteredSmartViews = remember(indexedSmartViews, normFilter) {
-        if (normFilter.isBlank()) {
+    val filteredSmartViews = remember(indexedSmartViews, filterTokens) {
+        if (filterTokens.isEmpty()) {
             SmartViewCategory.entries
         } else {
-            indexedSmartViews.mapNotNull { (item, key) -> if (key.contains(normFilter)) item else null }
+            indexedSmartViews.mapNotNull { (item, key) -> if (TextNormalizer.matchesAllSearchTokens(key, filterTokens)) item else null }
         }
     }
-    val filteredSmartViewTracks = remember(smartViewTracks, normFilter) {
-        if (normFilter.isBlank()) smartViewTracks else smartViewTracks.filter {
+    val filteredSmartViewTracks = remember(smartViewTracks, filterTokens) {
+        if (filterTokens.isEmpty()) smartViewTracks else smartViewTracks.filter {
             val hay = it.normalizedSearch.ifBlank {
                 TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
             }
-            hay.contains(normFilter)
+            TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
         }
     }
 
@@ -835,21 +844,14 @@ fun LibraryScreen(
             selectedTab != LibraryTabKey.BOOKMARKS &&
             selectedTab != LibraryTabKey.TOOLS
 
-        val activeSelectableTrackIds = when {
-            selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
-            selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks.map { it.id }
-            else -> emptyList()
+        val activeSelectableTrackIds = remember(selectedTab, activeSmartView, filteredSongs, filteredSmartViewTracks) {
+            when {
+                selectedTab == LibraryTabKey.SONGS -> filteredSongs.map { it.id }
+                selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks.map { it.id }
+                else -> emptyList()
+            }
         }
-        val activeSelectableCollectionKeys = when (selectedTab) {
-            LibraryTabKey.ALBUMS -> filteredAlbums.map { "${it.album}::${it.albumArtist}" }
-            LibraryTabKey.ARTISTS -> filteredArtists.map { it.artist }
-            LibraryTabKey.ALBUM_ARTISTS -> filteredAlbumArtists.map { it.artist }
-            LibraryTabKey.COMPOSERS -> filteredComposers.map { it.artist }
-            LibraryTabKey.GENRES -> filteredGenres.map { it.genre }
-            LibraryTabKey.YEARS -> filteredYears.map { it.year.toString() }
-            LibraryTabKey.FOLDERS -> filteredFolders.map { it.folderPath }
-            else -> emptyList()
-        }
+        val activeSelectableCollectionKeys = allCollectionKeysForTab
         val isTrackSelectableTab = selectedTab == LibraryTabKey.SONGS ||
             (selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null)
         val isCollectionSelectableTab = selectedTab in setOf(
@@ -861,17 +863,27 @@ fun LibraryScreen(
             LibraryTabKey.YEARS,
             LibraryTabKey.FOLDERS
         )
-        val showLibrarySelectAllFab = when {
-            isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() || selectedTrackIds.isNotEmpty()
-            isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() || selectedCollectionKeys.isNotEmpty()
-            else -> false
+        val showLibrarySelectAllFab by remember(isTrackSelectableTab, isCollectionSelectableTab, activeSelectableTrackIds, activeSelectableCollectionKeys, selectedTrackIds, selectedCollectionKeys) {
+            derivedStateOf {
+                when {
+                    isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() || selectedTrackIds.isNotEmpty()
+                    isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() || selectedCollectionKeys.isNotEmpty()
+                    else -> false
+                }
+            }
         }
-        val libraryAllSelected = when {
-            isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() &&
-                activeSelectableTrackIds.all { it in selectedTrackIds }
-            isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() &&
-                activeSelectableCollectionKeys.all { it in selectedCollectionKeys }
-            else -> false
+        val libraryAllSelected by remember(isTrackSelectableTab, isCollectionSelectableTab, activeSelectableTrackIds, activeSelectableCollectionKeys, selectedTrackIds, selectedCollectionKeys) {
+            derivedStateOf {
+                when {
+                    isTrackSelectableTab -> activeSelectableTrackIds.isNotEmpty() &&
+                        selectedTrackIds.size >= activeSelectableTrackIds.size &&
+                        activeSelectableTrackIds.all { it in selectedTrackIds }
+                    isCollectionSelectableTab -> activeSelectableCollectionKeys.isNotEmpty() &&
+                        selectedCollectionKeys.size >= activeSelectableCollectionKeys.size &&
+                        activeSelectableCollectionKeys.all { it in selectedCollectionKeys }
+                    else -> false
+                }
+            }
         }
         val fabOverlayBottomPad = when {
             showLibrarySearchFab && showLibrarySelectAllFab -> 144.dp
@@ -1027,6 +1039,12 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.pullToScanLibrary() },
+                            indicatorTag = "songs_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         if (filteredSongs.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1051,7 +1069,7 @@ fun LibraryScreen(
                                 icon = AppIcons.MusicNote,
                                 scrollable = true,
                                 minHeight = 220.dp,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else if (settings.songsGridMode) {
                             val songGridCols = if (settings.gridColumnCount > 0) {
@@ -1095,7 +1113,8 @@ fun LibraryScreen(
                                         onLongClick = {
                                             selectedTrackIds = if (isSelected) selectedTrackIds - track.id else selectedTrackIds + track.id
                                         },
-                                        onMoreClick = { onTrackMore(track) }
+                                        onMoreClick = { onTrackMore(track) },
+                                        modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                                 if (onOpenShortcut != null) {
@@ -1137,7 +1156,8 @@ fun LibraryScreen(
                                             onSwipeAddToQueue = {
                                                 viewModel.container.playerConnection.addToEnd(listOf(track))
                                                 viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            }
+                                            },
+                                            modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                         )
                                     }
                                     if (onOpenShortcut != null) {
@@ -1154,6 +1174,7 @@ fun LibraryScreen(
                                     }
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -1207,6 +1228,12 @@ fun LibraryScreen(
                             }
                         }
                         Divider(color = ext.dividerColor)
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.pullToScanLibrary() },
+                            indicatorTag = "albums_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         if (filteredAlbums.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1221,7 +1248,7 @@ fun LibraryScreen(
                                 icon = AppIcons.Album,
                                 scrollable = true,
                                 minHeight = 220.dp,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else if (albumsGridMode) {
                             val albumGridCols = if (settings.gridColumnCount > 0) {
@@ -1272,7 +1299,7 @@ fun LibraryScreen(
                                             selectedCollectionKeys = if (isSelected) selectedCollectionKeys - key else selectedCollectionKeys + key
                                         },
                                         onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(album)) },
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion)).fillMaxWidth()
                                     )
                                 }
                                 if (onOpenShortcut != null) {
@@ -1326,7 +1353,8 @@ fun LibraryScreen(
                                             ) {
                                                 it.album == album.album && (it.albumArtist.ifBlank { it.artist }) == album.albumArtist
                                             }
-                                        }
+                                        },
+                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                                 if (onOpenShortcut != null) {
@@ -1335,6 +1363,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1419,6 +1448,12 @@ fun LibraryScreen(
                             }
                         }
                         Divider(color = ext.dividerColor)
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.pullToScanLibrary() },
+                            indicatorTag = "folders_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         if (filteredFolders.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1433,7 +1468,7 @@ fun LibraryScreen(
                                 icon = AppIcons.Folder,
                                 scrollable = true,
                                 minHeight = 220.dp,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             LazyColumn(
@@ -1472,10 +1507,12 @@ fun LibraryScreen(
                                                 addToEnd = true,
                                                 successMessage = "Added folder to queue: ${folder.folderName}"
                                             ) { it.folderPath == folder.folderPath }
-                                        }
+                                        },
+                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1535,6 +1572,12 @@ fun LibraryScreen(
                             )
                         }
                         Divider(color = ext.dividerColor)
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.pullToScanLibrary() },
+                            indicatorTag = "genres_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         if (filteredGenres.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1549,7 +1592,7 @@ fun LibraryScreen(
                                 icon = AppIcons.Category,
                                 scrollable = true,
                                 minHeight = 220.dp,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             LazyColumn(
@@ -1588,10 +1631,12 @@ fun LibraryScreen(
                                                 addToEnd = true,
                                                 successMessage = "Added genre to queue: ${g.genre}"
                                             ) { it.genre.equals(g.genre, ignoreCase = true) }
-                                        }
+                                        },
+                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1651,6 +1696,12 @@ fun LibraryScreen(
                             )
                         }
                         Divider(color = ext.dividerColor)
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel.pullToScanLibrary() },
+                            indicatorTag = "years_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         if (filteredYears.isEmpty()) {
                             val showScanSettingsAction = filterQuery.isBlank() && noTracksIndexed
                             EmptyStateView(
@@ -1665,7 +1716,7 @@ fun LibraryScreen(
                                 icon = AppIcons.CalendarToday,
                                 scrollable = true,
                                 minHeight = 220.dp,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                modifier = Modifier.fillMaxSize()
                             )
                         } else {
                             LazyColumn(
@@ -1704,10 +1755,12 @@ fun LibraryScreen(
                                                 addToEnd = true,
                                                 successMessage = "Added $k tracks to queue"
                                             ) { it.year == y.year }
-                                        }
+                                        },
+                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1745,6 +1798,12 @@ fun LibraryScreen(
                                 }
                             }
                             Divider(color = ext.dividerColor)
+                            CadencePullRefreshBox(
+                                isRefreshing = isRefreshing,
+                                onRefresh = { viewModel.pullToScanLibrary() },
+                                indicatorTag = "smart_views_pull_refresh",
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            ) {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(bottom = listFabBottomPad)
@@ -1850,6 +1909,7 @@ fun LibraryScreen(
                                     }
                                 }
                             }
+                            }
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -1934,13 +1994,19 @@ fun LibraryScreen(
                                     else -> Unit
                                 }
                             }
+                            CadencePullRefreshBox(
+                                isRefreshing = isRefreshing,
+                                onRefresh = { viewModel.pullToScanLibrary() },
+                                indicatorTag = "smart_view_tracks_pull_refresh",
+                                modifier = Modifier.weight(1f).fillMaxWidth()
+                            ) {
                             if (filteredSmartViewTracks.isEmpty()) {
                                 EmptyStateView(
                                     title = "No Tracks",
                                     subtitle = "No tracks currently belong to ${activeSmartView!!.label}.",
                                     scrollable = true,
                                     minHeight = 220.dp,
-                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             } else {
                                 LazyColumn(
@@ -1973,10 +2039,12 @@ fun LibraryScreen(
                                             onSwipeAddToQueue = {
                                                 viewModel.container.playerConnection.addToEnd(listOf(track))
                                                 viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(track.title, true)}")
-                                            }
+                                            },
+                                            modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                         )
                                     }
                                 }
+                            }
                             }
                         }
                     }
@@ -2049,11 +2117,11 @@ fun LibraryScreen(
                             val pool = when {
                                 selectedTab == LibraryTabKey.SONGS -> filteredSongs
                                 selectedTab == LibraryTabKey.COLLECTIONS && activeSmartView != null -> filteredSmartViewTracks
-                                normFilter.isNotBlank() -> viewModel.allTracks.value.filter {
+                                filterTokens.isNotEmpty() -> viewModel.allTracks.value.filter {
                                     val hay = it.normalizedSearch.ifBlank {
                                         TextNormalizer.normalizeForSearch("${it.title} ${it.artist} ${it.album}")
                                     }
-                                    hay.contains(normFilter)
+                                    TextNormalizer.matchesAllSearchTokens(hay, filterTokens)
                                 }
                                 else -> viewModel.allTracks.value
                             }
@@ -2211,6 +2279,7 @@ private fun ArtistListPane(
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val scope = rememberCoroutineScope()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val artistListState = rememberLazyListState()
     val artistGridState = rememberLazyGridState()
     Column(modifier = Modifier.fillMaxSize()) {
@@ -2259,6 +2328,12 @@ private fun ArtistListPane(
             }
         }
         Divider(color = ext.dividerColor)
+        CadencePullRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.pullToScanLibrary() },
+            indicatorTag = "artists_pull_refresh",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
         if (items.isEmpty()) {
             EmptyStateView(
                 title = if (onOpenScanSettings != null) "No Tracks Indexed Yet" else "No Artists Found",
@@ -2272,7 +2347,7 @@ private fun ArtistListPane(
                 icon = AppIcons.Person,
                 scrollable = true,
                 minHeight = 220.dp,
-                modifier = Modifier.weight(1f).fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             )
         } else if (gridMode) {
             val selectionActive = selectedKeys.isNotEmpty()
@@ -2316,7 +2391,8 @@ private fun ArtistListPane(
                         },
                         onLongClick = { onToggleSelect(artist.artist) },
                         onToggleCheck = { onToggleSelect(artist.artist) },
-                        onMoreClick = { onMore(artist) }
+                        onMoreClick = { onMore(artist) },
+                        modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                     )
                 }
                 if (onOpenShortcut != null) {
@@ -2359,7 +2435,8 @@ private fun ArtistListPane(
                                 playNext = false,
                                 successMessage = "Added artist to queue: ${TextNormalizer.stripUrlsForDisplay(artist.artist, textPrefs.stripUrlsFromTags)}"
                             )
-                        }
+                        },
+                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                     )
                 }
                 if (onOpenShortcut != null) {
@@ -2368,6 +2445,7 @@ private fun ArtistListPane(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -2413,6 +2491,7 @@ fun TrackCollectionDetailScreen(
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val vmSettings by (viewModel?.settings ?: remember { kotlinx.coroutines.flow.MutableStateFlow(com.example.data.preferences.AppSettingsSnapshot()) }).collectAsStateWithLifecycle()
+    val isRefreshing by (viewModel?.isLibraryRefreshing ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var menuOpen by remember { mutableStateOf(false) }
     var sortMenuOpen by remember { mutableStateOf(false) }
@@ -2458,13 +2537,22 @@ fun TrackCollectionDetailScreen(
         }
     }
 
-    val displayedRows = remember(orderedRows, filterQuery, showFilterBar, trackSortIdx, trackSortAsc) {
-        val q = if (showFilterBar) TextNormalizer.normalizeForSearch(filterQuery.trim()) else ""
-        val filtered = if (q.isBlank()) orderedRows else orderedRows.filter { (_, t) ->
+    val detailFilterTokens = remember(filterQuery, showFilterBar) {
+        if (showFilterBar) TextNormalizer.splitSearchTokens(TextNormalizer.normalizeForSearch(filterQuery)) else emptyList()
+    }
+    val originalTrackIndexById = remember(tracks) {
+        HashMap<Long, Int>(tracks.size).apply {
+            tracks.forEachIndexed { idx, tr ->
+                if (!containsKey(tr.id)) put(tr.id, idx)
+            }
+        }
+    }
+    val displayedRows = remember(orderedRows, detailFilterTokens, trackSortIdx, trackSortAsc) {
+        val filtered = if (detailFilterTokens.isEmpty()) orderedRows else orderedRows.filter { (_, t) ->
             val hay = t.normalizedSearch.ifBlank {
                 TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album}")
             }
-            hay.contains(q)
+            TextNormalizer.matchesAllSearchTokens(hay, detailFilterTokens)
         }
         when (trackSortIdx) {
             1 -> {
@@ -2801,20 +2889,31 @@ fun TrackCollectionDetailScreen(
         }
 
         if (tracks.isEmpty()) {
-            EmptyStateView(
-                title = "No Tracks",
-                subtitle = if (onAddTracksFromPicker != null) {
-                    "Browse your library to add songs, albums, or artists to this playlist."
-                } else {
-                    "No matching audio files in this collection."
-                },
-                actionLabel = when {
-                    onAddTracksFromPicker != null -> "Add Tracks"
-                    onEditSmartRules != null -> "Edit Rules"
-                    else -> null
-                },
-                onAction = onAddTracksFromPicker ?: onEditSmartRules
-            )
+            CadencePullRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = { viewModel?.pullToScanLibrary() },
+                enabled = viewModel != null,
+                indicatorTag = "detail_pull_refresh",
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                EmptyStateView(
+                    title = "No Tracks",
+                    subtitle = if (onAddTracksFromPicker != null) {
+                        "Browse your library to add songs, albums, or artists to this playlist."
+                    } else {
+                        "No matching audio files in this collection."
+                    },
+                    actionLabel = when {
+                        onAddTracksFromPicker != null -> "Add Tracks"
+                        onEditSmartRules != null -> "Edit Rules"
+                        else -> null
+                    },
+                    onAction = onAddTracksFromPicker ?: onEditSmartRules,
+                    scrollable = true,
+                    minHeight = 220.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             val gesturePrefs = LocalGesturePrefs.current
             val effectiveCoverItems = remember(playlistCoverItems, tracks) {
@@ -3192,7 +3291,13 @@ fun TrackCollectionDetailScreen(
                             tracksToolbar()
                             Divider(color = ext.dividerColor)
                         }
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        CadencePullRefreshBox(
+                            isRefreshing = isRefreshing,
+                            onRefresh = { viewModel?.pullToScanLibrary() },
+                            enabled = viewModel != null && !reorderMode,
+                            indicatorTag = "detail_pull_refresh",
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                             if (detailGridMode) {
                                 val gridCols = if (vmSettings.gridColumnCount > 0) {
                                     GridCells.Fixed(vmSettings.gridColumnCount)
@@ -3238,7 +3343,7 @@ fun TrackCollectionDetailScreen(
                                     } else {
                                         itemsIndexed(displayedRows, key = { _, row -> "${row.uid}_g" }, contentType = { _, _ -> "track_grid" }) { idx, row ->
                                             val track = row.track
-                                            val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                                            val originalIdx = originalTrackIndexById[track.id] ?: idx
                                             val isSelected = track.id in selectedIds
                                             TrackCardGridItem(
                                                 track = track,
@@ -3255,7 +3360,8 @@ fun TrackCollectionDetailScreen(
                                                 onLongClick = {
                                                     selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
                                                 },
-                                                onMoreClick = { onTrackMore(track) }
+                                                onMoreClick = { onTrackMore(track) },
+                                                modifier = cadenceAnimateGridItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                             )
                                         }
                                     }
@@ -3295,7 +3401,7 @@ fun TrackCollectionDetailScreen(
                                         } else {
                                             itemsIndexed(displayedRows, key = { _, row -> row.uid }, contentType = { _, _ -> "track" }) { idx, row ->
                                                 val track = row.track
-                                                val originalIdx = tracks.indexOfFirst { it.id == track.id }.coerceAtLeast(idx)
+                                                val originalIdx = originalTrackIndexById[track.id] ?: idx
                                                 val isSelected = track.id in selectedIds
                                                 if (reorderMode && supportsReorder) {
                                                     Row(
@@ -3345,7 +3451,8 @@ fun TrackCollectionDetailScreen(
                                                         onMoreClick = { onTrackMore(track) },
                                                         onToggleFavorite = { onToggleFavorite(track) },
                                                         onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                                        onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                                        onSwipeAddToQueue = { onQueueTracks(listOf(track)) },
+                                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
                                                     )
                                                 }
                                             }

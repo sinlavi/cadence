@@ -105,7 +105,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +123,7 @@ import coil.compose.AsyncImage
 import com.example.core.model.EditableTrackTags
 import com.example.core.model.MetadataCandidate
 import com.example.core.model.ProviderId
+import com.example.core.model.SmartField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.data.metadata.MetadataLookupResult
@@ -128,6 +131,7 @@ import com.example.data.tagger.BatchFieldSelection
 import com.example.data.tagger.ReadTagResult
 import com.example.data.tagger.TagWriteOutcome
 import com.example.ui.components.CadenceAdaptiveTopBar
+import com.example.ui.components.CadenceAutocompleteDropdown
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
@@ -138,6 +142,7 @@ import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.prepareArtworkBytesForEmbed
+import com.example.ui.components.rememberRankedAutocompleteMatches
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.CadenceRadius
@@ -174,21 +179,20 @@ fun TagEditorScreen(
     val libraryAlbumArtists by viewModel.albumArtists.collectAsStateWithLifecycle()
     val libraryGenres by viewModel.genres.collectAsStateWithLifecycle()
     val libraryComposers by viewModel.composers.collectAsStateWithLifecycle()
-    val artistSuggestions = remember(libraryArtists) {
-        libraryArtists.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
-    }
-    val albumSuggestions = remember(libraryAlbums) {
-        libraryAlbums.map { it.album }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
-    }
-    val albumArtistSuggestions = remember(libraryAlbumArtists) {
-        libraryAlbumArtists.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
-    }
-    val genreSuggestions = remember(libraryGenres) {
-        libraryGenres.map { it.genre }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
-    }
-    val composerSuggestions = remember(libraryComposers) {
-        libraryComposers.map { it.artist }.filter { it.isNotBlank() && !it.startsWith("<unknown>", ignoreCase = true) }.distinct()
-    }
+    val allTracksForSuggestions by viewModel.allTracks.collectAsStateWithLifecycle()
+    val indexedTitleSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.TITLE) }
+    val indexedArtistSuggestions = remember(allTracksForSuggestions, libraryArtists) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.ARTIST) }
+    val indexedAlbumSuggestions = remember(allTracksForSuggestions, libraryAlbums) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.ALBUM) }
+    val indexedAlbumArtistSuggestions = remember(allTracksForSuggestions, libraryAlbumArtists) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.ALBUM_ARTIST) }
+    val indexedGenreSuggestions = remember(allTracksForSuggestions, libraryGenres) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.GENRE) }
+    val indexedYearSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.YEAR) }
+    val indexedComposerSuggestions = remember(allTracksForSuggestions, libraryComposers) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.COMPOSER) }
+    val indexedConductorSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.CONDUCTOR) }
+    val indexedLanguageSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.LANGUAGE) }
+    val indexedGroupingSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.GROUPING) }
+    val indexedRecordLabelSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.RECORD_LABEL) }
+    val indexedPublisherSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.PUBLISHER) }
+    val indexedCopyrightSuggestions = remember(allTracksForSuggestions) { viewModel.libraryIndexedAutocompleteSuggestions(SmartField.COPYRIGHT) }
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
@@ -1206,23 +1210,23 @@ fun TagEditorScreen(
                             horizontalPadding = hPad
                         ) {
                             if (!isBatch) {
-                                TagFieldRow("Title", tags.title, false, false, onCheck = {}) {
+                                TagFieldRow("Title", tags.title, false, false, onCheck = {}, indexedSuggestions = indexedTitleSuggestions) {
                                     updateTags(tags.copy(title = it))
                                 }
                             }
-                            TagFieldRow("Artist", tags.artist, isBatch, batchSel.artist, { batchSel = batchSel.copy(artist = it) }, suggestions = artistSuggestions) {
+                            TagFieldRow("Artist", tags.artist, isBatch, batchSel.artist, { batchSel = batchSel.copy(artist = it) }, indexedSuggestions = indexedArtistSuggestions) {
                                 updateTags(tags.copy(artist = it))
                                 if (isBatch) batchSel = batchSel.copy(artist = true)
                             }
-                            TagFieldRow("Album", tags.album, isBatch, batchSel.album, { batchSel = batchSel.copy(album = it) }, suggestions = albumSuggestions) {
+                            TagFieldRow("Album", tags.album, isBatch, batchSel.album, { batchSel = batchSel.copy(album = it) }, indexedSuggestions = indexedAlbumSuggestions) {
                                 updateTags(tags.copy(album = it))
                                 if (isBatch) batchSel = batchSel.copy(album = true)
                             }
-                            TagFieldRow("Album Artist", tags.albumArtist, isBatch, batchSel.albumArtist, { batchSel = batchSel.copy(albumArtist = it) }, suggestions = albumArtistSuggestions) {
+                            TagFieldRow("Album Artist", tags.albumArtist, isBatch, batchSel.albumArtist, { batchSel = batchSel.copy(albumArtist = it) }, indexedSuggestions = indexedAlbumArtistSuggestions) {
                                 updateTags(tags.copy(albumArtist = it))
                                 if (isBatch) batchSel = batchSel.copy(albumArtist = true)
                             }
-                            TagFieldRow("Genre", tags.genre, isBatch, batchSel.genre, { batchSel = batchSel.copy(genre = it) }, suggestions = genreSuggestions) {
+                            TagFieldRow("Genre", tags.genre, isBatch, batchSel.genre, { batchSel = batchSel.copy(genre = it) }, indexedSuggestions = indexedGenreSuggestions) {
                                 updateTags(tags.copy(genre = it))
                                 if (isBatch) batchSel = batchSel.copy(genre = true)
                             }
@@ -1232,7 +1236,8 @@ fun TagEditorScreen(
                                 showCheckbox = isBatch,
                                 checked = batchSel.year,
                                 onCheck = { batchSel = batchSel.copy(year = it) },
-                                keyboardType = KeyboardType.Number
+                                keyboardType = KeyboardType.Number,
+                                indexedSuggestions = indexedYearSuggestions
                             ) {
                                 updateTags(tags.copy(year = it.take(4), releaseDate = it))
                                 if (isBatch) batchSel = batchSel.copy(year = true)
@@ -1291,11 +1296,11 @@ fun TagEditorScreen(
                             onToggle = { showCreditsSection = !showCreditsSection },
                             horizontalPadding = hPad
                         ) {
-                            TagFieldRow("Composer", tags.composer, isBatch, batchSel.composer, { batchSel = batchSel.copy(composer = it) }, suggestions = composerSuggestions) {
+                            TagFieldRow("Composer", tags.composer, isBatch, batchSel.composer, { batchSel = batchSel.copy(composer = it) }, indexedSuggestions = indexedComposerSuggestions) {
                                 updateTags(tags.copy(composer = it))
                                 if (isBatch) batchSel = batchSel.copy(composer = true)
                             }
-                            TagFieldRow("Conductor", tags.conductor, isBatch, batchSel.conductor, { batchSel = batchSel.copy(conductor = it) }) {
+                            TagFieldRow("Conductor", tags.conductor, isBatch, batchSel.conductor, { batchSel = batchSel.copy(conductor = it) }, indexedSuggestions = indexedConductorSuggestions) {
                                 updateTags(tags.copy(conductor = it))
                                 if (isBatch) batchSel = batchSel.copy(conductor = true)
                             }
@@ -1384,13 +1389,13 @@ fun TagEditorScreen(
                                     updateTags(tags.copy(bpm = it))
                                     batchSel = batchSel.copy(bpm = true)
                                 }
-                                TagFieldRow("Language", tags.language, true, batchSel.language, { batchSel = batchSel.copy(language = it) }) {
+                                TagFieldRow("Language", tags.language, true, batchSel.language, { batchSel = batchSel.copy(language = it) }, indexedSuggestions = indexedLanguageSuggestions) {
                                     updateTags(tags.copy(language = it))
                                     batchSel = batchSel.copy(language = true)
                                 }
                             }
 
-                            TagFieldRow("Grouping", tags.grouping, isBatch, batchSel.grouping, { batchSel = batchSel.copy(grouping = it) }) {
+                            TagFieldRow("Grouping", tags.grouping, isBatch, batchSel.grouping, { batchSel = batchSel.copy(grouping = it) }, indexedSuggestions = indexedGroupingSuggestions) {
                                 updateTags(tags.copy(grouping = it))
                                 if (isBatch) batchSel = batchSel.copy(grouping = true)
                             }
@@ -1424,15 +1429,15 @@ fun TagEditorScreen(
                             onToggle = { showReleaseSection = !showReleaseSection },
                             horizontalPadding = hPad
                         ) {
-                            TagFieldRow("Record Label", tags.recordLabel, isBatch, batchSel.recordLabel, { batchSel = batchSel.copy(recordLabel = it) }) {
+                            TagFieldRow("Record Label", tags.recordLabel, isBatch, batchSel.recordLabel, { batchSel = batchSel.copy(recordLabel = it) }, indexedSuggestions = indexedRecordLabelSuggestions) {
                                 updateTags(tags.copy(recordLabel = it))
                                 if (isBatch) batchSel = batchSel.copy(recordLabel = true)
                             }
-                            TagFieldRow("Publisher", tags.publisher, isBatch, batchSel.publisher, { batchSel = batchSel.copy(publisher = it) }) {
+                            TagFieldRow("Publisher", tags.publisher, isBatch, batchSel.publisher, { batchSel = batchSel.copy(publisher = it) }, indexedSuggestions = indexedPublisherSuggestions) {
                                 updateTags(tags.copy(publisher = it))
                                 if (isBatch) batchSel = batchSel.copy(publisher = true)
                             }
-                            TagFieldRow("Copyright", tags.copyright, isBatch, batchSel.copyright, { batchSel = batchSel.copy(copyright = it) }) {
+                            TagFieldRow("Copyright", tags.copyright, isBatch, batchSel.copyright, { batchSel = batchSel.copy(copyright = it) }, indexedSuggestions = indexedCopyrightSuggestions) {
                                 updateTags(tags.copy(copyright = it))
                                 if (isBatch) batchSel = batchSel.copy(copyright = true)
                             }
@@ -2153,37 +2158,38 @@ private fun TagFieldRow(
     onCheck: (Boolean) -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
     suggestions: List<String> = emptyList(),
+    indexedSuggestions: List<TextNormalizer.IndexedSuggestion> = emptyList(),
     onValueChange: (String) -> Unit
 ) {
+    val density = LocalDensity.current
     var focused by remember { mutableStateOf(false) }
     var dismissedForValue by remember { mutableStateOf<String?>(null) }
-    val filteredSuggestions = remember(value, suggestions) {
-        if (suggestions.isEmpty()) emptyList()
-        else {
-            val q = value.trim()
-            if (q.isBlank()) {
-                suggestions.take(1)
-            } else {
-                val nq = TextNormalizer.normalizeForSearch(q)
-                val matches = suggestions.filter { cand ->
-                    !cand.equals(q, ignoreCase = true) &&
-                        TextNormalizer.normalizeForSearch(cand).contains(nq)
-                }
-                val best = matches.firstOrNull { cand ->
-                    TextNormalizer.normalizeForSearch(cand).startsWith(nq)
-                } ?: matches.firstOrNull()
-                listOfNotNull(best)
-            }
-        }
+    var anchorWidthPx by remember { mutableIntStateOf(0) }
+    val rankedMatches = rememberRankedAutocompleteMatches(
+        rawQuery = value,
+        indexedSuggestions = indexedSuggestions,
+        plainSuggestions = suggestions,
+        limit = 8
+    )
+    val showMenu = focused && rankedMatches.isNotEmpty() && dismissedForValue != value
+    val anchorWidthDp = with(density) { anchorWidthPx.toDp() }
+    val tagKey = remember(label) {
+        label.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "_").trim('_')
     }
-    val showMenu = focused && filteredSuggestions.isNotEmpty() && dismissedForValue != value
 
-    val ext = LocalCadenceTheme.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            if (showCheckbox) {
-                Checkbox(checked = checked, onCheckedChange = onCheck)
-            }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        if (showCheckbox) {
+            Checkbox(checked = checked, onCheckedChange = onCheck)
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .onGloballyPositioned { coords ->
+                    if (coords.size.width > 0 && coords.size.width != anchorWidthPx) {
+                        anchorWidthPx = coords.size.width
+                    }
+                }
+        ) {
             OutlinedTextField(
                 value = value,
                 onValueChange = {
@@ -2194,62 +2200,23 @@ private fun TagFieldRow(
                 keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                 singleLine = true,
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .onFocusChanged { fs ->
                         focused = fs.isFocused
                         if (!fs.isFocused) dismissedForValue = null
                     }
             )
-        }
-        if (showMenu) {
-            val suggestion = filteredSuggestions.first()
-            Surface(
-                shape = RoundedCornerShape(CadenceRadius.xs),
-                color = ext.tonalSurface,
-                border = BorderStroke(0.8.dp, MaterialTheme.colors.primary.copy(alpha = 0.45f)),
-                elevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = if (showCheckbox) 40.dp else 0.dp, top = 6.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            dismissedForValue = suggestion
-                            onValueChange(suggestion)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colors.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = suggestion,
-                        style = MaterialTheme.typography.caption,
-                        color = MaterialTheme.colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { dismissedForValue = value },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Dismiss suggestion",
-                            tint = ext.subtleText,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
+            CadenceAutocompleteDropdown(
+                expanded = showMenu,
+                matches = rankedMatches,
+                anchorWidthDp = anchorWidthDp,
+                onSelect = { suggestion ->
+                    dismissedForValue = suggestion
+                    onValueChange(suggestion)
+                },
+                onDismiss = { dismissedForValue = value },
+                testTagPrefix = "tag_autocomplete_$tagKey"
+            )
         }
     }
 }

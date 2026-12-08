@@ -553,6 +553,7 @@ fun SmartSearchScreen(
                         },
                         onRemoveGroup = null,
                         suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
+                        indexedSuggestionsProvider = { field -> viewModel.libraryIndexedAutocompleteSuggestions(field) },
                         autoFocusEmptyField = autoFocusEmptyField
                     )
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)

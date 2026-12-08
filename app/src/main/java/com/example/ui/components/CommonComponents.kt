@@ -31,6 +31,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -63,6 +65,7 @@ import kotlin.math.abs
 import kotlin.math.sign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -93,8 +96,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
@@ -158,6 +163,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.minimumInteractiveComponentSize
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -228,6 +236,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.PopupProperties
 import com.example.core.model.CardAppearance
 import com.example.core.model.CollectionSortOption
 import com.example.core.model.DoubleTapCoverAction
@@ -334,16 +343,40 @@ fun CadenceFilterChip(
     leadingIcon: ImageVector? = null
 ) {
     val ext = LocalCadenceTheme.current
+    val animateMotion = !(ext.isLiteSpeed || ext.config.reducedMotion)
+    val targetBg = if (selected) ext.primaryContainer else ext.tonalSurface
+    val targetFg = if (selected) MaterialTheme.colors.primary else ext.subtleText
+    val chipBg = if (animateMotion) {
+        animateColorAsState(
+            targetValue = targetBg,
+            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+            label = "chip_bg"
+        ).value
+    } else targetBg
+    val chipFg = if (animateMotion) {
+        animateColorAsState(
+            targetValue = targetFg,
+            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+            label = "chip_fg"
+        ).value
+    } else targetFg
+    val chipScale = if (animateMotion) {
+        animateFloatAsState(
+            targetValue = if (selected) 1.02f else 1f,
+            animationSpec = com.example.ui.theme.CadenceMotion.crispSpring(),
+            label = "chip_scale"
+        ).value
+    } else 1f
     CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
         FilterChip(
             selected = selected,
             onClick = onClick,
             border = null,
             colors = ChipDefaults.filterChipColors(
-                backgroundColor = ext.tonalSurface,
-                contentColor = ext.subtleText,
-                selectedBackgroundColor = ext.primaryContainer,
-                selectedContentColor = MaterialTheme.colors.primary
+                backgroundColor = chipBg,
+                contentColor = chipFg,
+                selectedBackgroundColor = chipBg,
+                selectedContentColor = chipFg
             ),
             leadingIcon = if (leadingIcon != null) {
                 {
@@ -354,7 +387,14 @@ fun CadenceFilterChip(
                     )
                 }
             } else null,
-            modifier = modifier
+            modifier = modifier.then(
+                if (animateMotion) {
+                    Modifier.graphicsLayer {
+                        scaleX = chipScale
+                        scaleY = chipScale
+                    }
+                } else Modifier
+            )
         ) {
             SingleLineButtonLabel(
                 text = label,
@@ -413,11 +453,19 @@ fun TrackListItem(
         isCompact -> CadenceSpacing.md
         else -> CadenceSpacing.lg
     }
-    val bgColor = when {
+    val animateMotion = !(ext.isLiteSpeed || ext.config.reducedMotion)
+    val targetBgColor = when {
         isSelected -> ext.primaryContainer.copy(alpha = 0.55f)
         isPlayingCurrent -> ext.primaryContainer.copy(alpha = 0.25f)
         else -> MaterialTheme.colors.surface
     }
+    val bgColor = if (animateMotion) {
+        animateColorAsState(
+            targetValue = targetBgColor,
+            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+            label = "track_row_bg"
+        ).value
+    } else targetBgColor
     val dividerColor = ext.dividerColor
     val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
 
@@ -1105,7 +1153,15 @@ fun CollectionListRow(
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
     val hStartPad = if (isCompact && selectionMode) CadenceSpacing.sm else CadenceSpacing.lg
     val hEndPad = if (showMoreButton) CadenceSpacing.xs else CadenceSpacing.md
-    val bgColor = if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
+    val animateMotion = !(ext.isLiteSpeed || ext.config.reducedMotion)
+    val targetBgColor = if (isSelected) ext.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colors.surface
+    val bgColor = if (animateMotion) {
+        animateColorAsState(
+            targetValue = targetBgColor,
+            animationSpec = tween(160, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+            label = "collection_row_bg"
+        ).value
+    } else targetBgColor
     val dividerColor = ext.dividerColor
     val hasArtworkLeading = customLeading != null || artworkUri != null || fallbackContentUri != null
     val indentDp = when {
@@ -2471,9 +2527,15 @@ fun PersistentMiniPlayer(
                             AnimatedContent(
                                 targetState = track.id,
                                 transitionSpec = {
-                                    fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing))
+                                    (fadeIn(animationSpec = tween(170, easing = com.example.ui.theme.CadenceMotion.DecelCurve)) +
+                                        slideInHorizontally(animationSpec = tween(170, easing = com.example.ui.theme.CadenceMotion.DecelCurve)) {
+                                            lastSwipeDir * (it / 8)
+                                        })
                                         .togetherWith(
-                                            fadeOut(animationSpec = tween(110, easing = FastOutSlowInEasing))
+                                            fadeOut(animationSpec = tween(120, easing = com.example.ui.theme.CadenceMotion.StandardCurve)) +
+                                                slideOutHorizontally(animationSpec = tween(120, easing = com.example.ui.theme.CadenceMotion.StandardCurve)) {
+                                                    -lastSwipeDir * (it / 8)
+                                                }
                                         )
                                 },
                                 label = "mini_track_transition",
@@ -2605,6 +2667,22 @@ fun PersistentMiniPlayer(
                                                 .size(20.dp)
                                                 .testTag("mini_play_buffering_spinner")
                                         )
+                                    } else if (animationsEnabled) {
+                                        AnimatedContent(
+                                            targetState = isPlaying,
+                                            transitionSpec = {
+                                                (fadeIn(tween(140)) + scaleIn(initialScale = 0.80f, animationSpec = tween(140)))
+                                                    .togetherWith(fadeOut(tween(110)) + scaleOut(targetScale = 0.80f, animationSpec = tween(110)))
+                                            },
+                                            label = "mini_play_icon"
+                                        ) { playing ->
+                                            Icon(
+                                                imageVector = if (playing) AppIcons.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = "Play or Pause",
+                                                tint = if (playing) MaterialTheme.colors.onPrimary else MaterialTheme.colors.onSurface,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     } else {
                                         Icon(
                                             imageVector = if (isPlaying) AppIcons.Pause else Icons.Default.PlayArrow,
@@ -8868,4 +8946,215 @@ fun CadenceContextualHintBanner(
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
     }
 }
+
+@OptIn(ExperimentalMaterialApi::class)
+@Composable
+fun CadencePullRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    indicatorTag: String? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val ext = LocalCadenceTheme.current
+    val pullRefreshState = rememberPullRefreshState(
+        refreshing = isRefreshing,
+        onRefresh = onRefresh
+    )
+    Box(
+        modifier = modifier.pullRefresh(pullRefreshState, enabled = enabled)
+    ) {
+        content()
+        PullRefreshIndicator(
+            refreshing = isRefreshing,
+            state = pullRefreshState,
+            backgroundColor = ext.elevatedSurface,
+            contentColor = MaterialTheme.colors.primary,
+            scale = true,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(8f)
+                .let { if (indicatorTag != null) it.testTag(indicatorTag) else it }
+        )
+    }
+}
+
+@Composable
+fun rememberRankedAutocompleteMatches(
+    rawQuery: String,
+    indexedSuggestions: List<TextNormalizer.IndexedSuggestion>,
+    plainSuggestions: List<String> = emptyList(),
+    limit: Int = 8,
+    multiTokenComma: Boolean = false
+): List<TextNormalizer.ScoredAutocompleteMatch> {
+    val effectiveIndexed = remember(indexedSuggestions, plainSuggestions) {
+        if (indexedSuggestions.isNotEmpty() || plainSuggestions.isEmpty()) {
+            indexedSuggestions
+        } else {
+            plainSuggestions.mapNotNull { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) null
+                else TextNormalizer.IndexedSuggestion(
+                    value = trimmed,
+                    normalized = TextNormalizer.normalizeForSearch(trimmed),
+                    frequency = 1
+                )
+            }
+        }
+    }
+    val effectiveQuery = remember(rawQuery, multiTokenComma) {
+        if (!multiTokenComma) {
+            rawQuery
+        } else {
+            val lastSep = maxOf(rawQuery.lastIndexOf(','), rawQuery.lastIndexOf(';'))
+            if (lastSep >= 0) rawQuery.substring(lastSep + 1) else rawQuery
+        }
+    }
+    return remember(effectiveQuery, effectiveIndexed, limit) {
+        TextNormalizer.rankIndexedSuggestions(
+            entries = effectiveIndexed,
+            rawQuery = effectiveQuery,
+            limit = limit,
+            excludeExactMatch = true
+        )
+    }
+}
+
+fun applyAutocompleteSelection(
+    currentValue: String,
+    selectedValue: String,
+    multiTokenComma: Boolean
+): String {
+    if (!multiTokenComma) return selectedValue
+    val lastSep = maxOf(currentValue.lastIndexOf(','), currentValue.lastIndexOf(';'))
+    if (lastSep < 0) return selectedValue
+    val prefix = currentValue.substring(0, lastSep + 1).trimEnd()
+    return "$prefix $selectedValue"
+}
+
+@Composable
+fun CadenceAutocompleteDropdown(
+    expanded: Boolean,
+    matches: List<TextNormalizer.ScoredAutocompleteMatch>,
+    anchorWidthDp: Dp,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+    testTagPrefix: String = "autocomplete",
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    DropdownMenu(
+        expanded = expanded && matches.isNotEmpty(),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = false),
+        modifier = modifier
+            .widthIn(min = anchorWidthDp.coerceAtLeast(200.dp), max = anchorWidthDp.coerceAtLeast(340.dp))
+            .heightIn(max = 256.dp)
+            .background(ext.elevatedSurface)
+            .testTag("${testTagPrefix}_dropdown")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)
+        ) {
+            Text(
+                text = "Suggestions (${matches.size})",
+                style = MaterialTheme.typography.overline,
+                color = ext.subtleText,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .size(28.dp)
+                    .testTag("${testTagPrefix}_dismiss_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close suggestions",
+                    tint = ext.subtleText,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+        matches.forEachIndexed { index, match ->
+            DropdownMenuItem(
+                onClick = { onSelect(match.value) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("${testTagPrefix}_item_$index")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = when (match.matchKind) {
+                            TextNormalizer.AutocompleteMatchKind.EXACT,
+                            TextNormalizer.AutocompleteMatchKind.STARTS_WITH -> AppIcons.AutoAwesome
+                            TextNormalizer.AutocompleteMatchKind.POPULAR -> AppIcons.TrendingUp
+                            else -> Icons.Default.Search
+                        },
+                        contentDescription = null,
+                        tint = if (index == 0) MaterialTheme.colors.primary else ext.subtleText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = match.value,
+                        style = MaterialTheme.typography.body2,
+                        fontWeight = if (index == 0) FontWeight.Medium else FontWeight.Normal,
+                        color = MaterialTheme.colors.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val badge = match.matchKind.label
+                    if (badge != null) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (index == 0) {
+                                MaterialTheme.colors.primary.copy(alpha = 0.14f)
+                            } else {
+                                ext.tonalSurface
+                            },
+                            elevation = 0.dp
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.overline,
+                                color = if (index == 0) MaterialTheme.colors.primary else ext.subtleText,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            if (index < matches.lastIndex) {
+                Divider(color = ext.dividerColor.copy(alpha = 0.5f), thickness = 0.5.dp)
+            }
+        }
+    }
+}
+
+fun LazyItemScope.cadenceAnimateItem(enabled: Boolean): Modifier =
+    if (!enabled) Modifier else Modifier.animateItem(
+        fadeInSpec = tween(150, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+        placementSpec = com.example.ui.theme.CadenceMotion.crispSpring(),
+        fadeOutSpec = tween(110, easing = com.example.ui.theme.CadenceMotion.StandardCurve)
+    )
+
+fun LazyGridItemScope.cadenceAnimateGridItem(enabled: Boolean): Modifier =
+    if (!enabled) Modifier else Modifier.animateItem(
+        fadeInSpec = tween(150, easing = com.example.ui.theme.CadenceMotion.DecelCurve),
+        placementSpec = com.example.ui.theme.CadenceMotion.crispSpring(),
+        fadeOutSpec = tween(110, easing = com.example.ui.theme.CadenceMotion.StandardCurve)
+    )
+
+
 

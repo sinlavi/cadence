@@ -177,6 +177,7 @@ import com.example.ui.icons.AppIcons
 import com.example.player.NeuralSeparationState
 import com.example.player.PlaybackProgressState
 import com.example.ui.theme.ArtworkPaletteColors
+import com.example.ui.theme.CadenceMotion
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -195,6 +196,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal enum class LyricCardStyle(val label: String) {
     APP_THEME("App Theme"),
@@ -647,22 +650,50 @@ fun LyricsScreen(
 
     LaunchedEffect(activeLineIdx, autoScroll, syncState.manualScrollPaused, editorMode) {
         if (editorMode == 0 && autoScroll && !syncState.manualScrollPaused && activeLineIdx >= 0) {
-            val targetIdx = (activeLineIdx - 2).coerceAtLeast(0)
+            val viewportHeight = listState.layoutInfo.viewportSize.height
             if (ext.isLiteSpeed || ext.config.reducedMotion) {
-                listState.scrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    listState.scrollToItem(
+                        index = activeLineIdx,
+                        scrollOffset = -(viewportHeight * 0.36f).roundToInt()
+                    )
+                } else {
+                    listState.scrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                }
             } else {
-                listState.animateScrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    listState.animateScrollToItem(
+                        index = activeLineIdx,
+                        scrollOffset = -(viewportHeight * 0.36f).roundToInt()
+                    )
+                } else {
+                    listState.animateScrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                }
             }
         }
     }
 
     LaunchedEffect(selectedLineIdx, editorMode) {
         if (editorMode == 2 && selectedLineIdx >= 0 && selectedLineIdx < lines.size) {
-            val targetIdx = (selectedLineIdx - 1).coerceAtLeast(0)
+            val viewportHeight = syncListState.layoutInfo.viewportSize.height
             if (ext.isLiteSpeed || ext.config.reducedMotion) {
-                syncListState.scrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    syncListState.scrollToItem(
+                        index = selectedLineIdx,
+                        scrollOffset = -(viewportHeight * 0.28f).roundToInt()
+                    )
+                } else {
+                    syncListState.scrollToItem((selectedLineIdx - 1).coerceAtLeast(0))
+                }
             } else {
-                syncListState.animateScrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    syncListState.animateScrollToItem(
+                        index = selectedLineIdx,
+                        scrollOffset = -(viewportHeight * 0.28f).roundToInt()
+                    )
+                } else {
+                    syncListState.animateScrollToItem((selectedLineIdx - 1).coerceAtLeast(0))
+                }
             }
         }
     }
@@ -1267,42 +1298,72 @@ fun LyricsScreen(
                                 val isPassed = activeLineIdx >= 0 && idx < activeLineIdx
                                 val isSharePicked = idx in selectedShareIndices
                                 val isSearchMatch = trimmedLyricQ.isNotBlank() && line.text.contains(trimmedLyricQ, ignoreCase = true)
+                                val distance = if (syncState.isSynced && activeLineIdx >= 0) abs(idx - activeLineIdx) else 1
                                 val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
                                 val targetCardColor = when {
                                     isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.24f)
                                     isSearchMatch -> highlightColor.copy(alpha = 0.24f)
-                                    isActive -> highlightColor.copy(alpha = 0.14f)
+                                    isActive -> highlightColor.copy(alpha = 0.16f)
                                     else -> Color.Transparent
                                 }
                                 val animatedCardColor by animateColorAsState(
                                     targetValue = targetCardColor,
-                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = FastOutSlowInEasing),
+                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
                                     label = "studio_lyric_card_bg"
+                                )
+                                val targetBorderColor = when {
+                                    isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.50f)
+                                    isActive -> highlightColor.copy(alpha = 0.34f)
+                                    else -> Color.Transparent
+                                }
+                                val animatedBorderColor by animateColorAsState(
+                                    targetValue = targetBorderColor,
+                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = CadenceMotion.DecelCurve),
+                                    label = "studio_lyric_border"
                                 )
                                 val targetTextColor = when {
                                     isSharePicked -> primaryTextColor
                                     isActive -> highlightColor
-                                    isPassed -> primaryTextColor.copy(alpha = 0.45f)
-                                    else -> primaryTextColor.copy(alpha = 0.82f)
+                                    else -> primaryTextColor
                                 }
                                 val animatedTextColor by animateColorAsState(
                                     targetValue = targetTextColor,
-                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = FastOutSlowInEasing),
+                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = CadenceMotion.DecelCurve),
                                     label = "studio_lyric_text_color"
                                 )
+                                val targetLineAlpha = when {
+                                    isSharePicked || isSearchMatch || isActive -> 1f
+                                    !syncState.isSynced -> 0.88f
+                                    distance == 1 -> 0.78f
+                                    isPassed -> 0.44f
+                                    distance == 2 -> 0.60f
+                                    else -> 0.46f
+                                }
+                                val lineAlpha by animateFloatAsState(
+                                    targetValue = targetLineAlpha,
+                                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
+                                    label = "studio_lyric_alpha"
+                                )
+                                val targetScale = when {
+                                    isActive && !shareSelectionMode -> 1.045f
+                                    !syncState.isSynced || distance <= 1 -> 1f
+                                    else -> 0.98f
+                                }
                                 val lineScale by animateFloatAsState(
-                                    targetValue = if (isActive && !shareSelectionMode) 1.025f else 1f,
-                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                                    targetValue = targetScale,
+                                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
                                     label = "studio_lyric_scale"
                                 )
                                 Surface(
-                                    shape = MaterialTheme.shapes.small,
+                                    shape = MaterialTheme.shapes.medium,
                                     color = animatedCardColor,
+                                    border = if (animatedBorderColor.alpha > 0.01f) BorderStroke(1.dp, animatedBorderColor) else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer {
                                             scaleX = lineScale
                                             scaleY = lineScale
+                                            alpha = lineAlpha
                                         }
                                         .combinedClickable(
                                             onClick = {

@@ -335,6 +335,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val demoModeUiState: StateFlow<DemoModeUiState> = _demoModeUiState.asStateFlow()
     val lyricsSyncState by lazy(LazyThreadSafetyMode.NONE) { container.lyricsSyncEngine.state }
     val scanState by lazy(LazyThreadSafetyMode.NONE) { container.libraryScanner.scanState }
+    val isLibraryRefreshing: StateFlow<Boolean> by lazy(LazyThreadSafetyMode.NONE) {
+        combine(container.libraryScanner.scanState, _demoModeUiState) { scan, demo ->
+            scan.isScanning || demo.isLoading
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    }
     val eqState by lazy(LazyThreadSafetyMode.NONE) { container.audioEffectsController.state }
     val playbackErrors by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.errors }
     val lastPlaybackBanner by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.lastErrorMessage }
@@ -479,82 +484,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         skipIfBlank: Boolean = false,
         splitEnabled: Boolean = true,
         fieldSelector: (TrackEntity) -> String
-    ): List<ArtistSummary> {
-        if (tracks.isEmpty()) return emptyList()
-        class AlbumPickAcc(
-            var score: Int = 0,
-            var hasArt: Boolean = false,
-            var firstArtUri: String? = null,
-            var embeddedContentUri: String? = null,
-            var firstContentUri: String? = null
-        )
-        class Accum(
-            var displayName: String,
-            var trackCount: Int = 0,
-            val albums: HashSet<String> = HashSet(4),
-            val albumStats: HashMap<String, AlbumPickAcc> = HashMap(4),
-            var fallbackArtUri: String? = null,
-            var fallbackEmbeddedUri: String? = null,
-            var fallbackContentUri: String? = null
-        )
-        val map = LinkedHashMap<String, Accum>()
-        for (track in tracks) {
-            val raw = fieldSelector(track)
-            if (skipIfBlank && raw.isBlank()) continue
-            val names = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled).ifEmpty {
-                if (skipIfBlank) emptyList() else listOf("Unknown Artist")
-            }
-            val albumKey = track.album.trim().lowercase()
-            val nonBlankArt = track.artworkUri?.takeIf(String::isNotBlank)
-            val trackHasArt = nonBlankArt != null || track.hasEmbeddedArtwork
-            val trackScore = track.playCount * 10 + 1
-            for (name in names) {
-                val key = TextNormalizer.normalizeForSearch(name).ifEmpty { name.lowercase() }
-                val acc = map.getOrPut(key) { Accum(displayName = name) }
-                if (acc.displayName.all { it.isLowerCase() } && name.any { it.isUpperCase() }) {
-                    acc.displayName = name
-                }
-                acc.trackCount++
-                if (track.album.isNotBlank()) acc.albums.add(track.album)
-                if (acc.fallbackArtUri == null && nonBlankArt != null) acc.fallbackArtUri = nonBlankArt
-                if (acc.fallbackEmbeddedUri == null && track.hasEmbeddedArtwork) acc.fallbackEmbeddedUri = track.contentUri
-                if (acc.fallbackContentUri == null) acc.fallbackContentUri = track.contentUri
-
-                val alb = acc.albumStats.getOrPut(albumKey) { AlbumPickAcc() }
-                alb.score += trackScore
-                if (trackHasArt) alb.hasArt = true
-                if (alb.firstArtUri == null && nonBlankArt != null) alb.firstArtUri = nonBlankArt
-                if (alb.embeddedContentUri == null && track.hasEmbeddedArtwork) alb.embeddedContentUri = track.contentUri
-                if (alb.firstContentUri == null) alb.firstContentUri = track.contentUri
-            }
-        }
-        return map.values
-            .map { acc ->
-                var bestAlbum: AlbumPickAcc? = null
-                var bestRank = Int.MIN_VALUE
-                for (alb in acc.albumStats.values) {
-                    val rank = (if (alb.hasArt) 10_000 else 0) + alb.score
-                    if (rank > bestRank) {
-                        bestRank = rank
-                        bestAlbum = alb
-                    }
-                }
-                val bestArtUri = bestAlbum?.firstArtUri ?: acc.fallbackArtUri
-                val bestFallbackUri = bestAlbum?.embeddedContentUri
-                    ?: bestAlbum?.firstContentUri
-                    ?: acc.fallbackEmbeddedUri
-                    ?: acc.fallbackContentUri
-
-                ArtistSummary(
-                    artist = acc.displayName,
-                    trackCount = acc.trackCount,
-                    albumCount = acc.albums.size.coerceAtLeast(1),
-                    artworkUri = bestArtUri,
-                    fallbackContentUri = bestFallbackUri
-                )
-            }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
-    }
+    ): List<ArtistSummary> = aggregateArtistsCore(tracks, skipIfBlank, splitEnabled, fieldSelector)
 
     val artists: StateFlow<List<ArtistSummary>> = combine(
         allTracks.distinctUntilChanged(::tracksSameArtistStructure).debounceAfterFirst(120),
@@ -645,170 +575,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         allTracks.distinctUntilChanged(::tracksSameMixAndStatsStructure).debounceAfterFirst(220),
         settings.map { it.ratingSystemMode }.distinctUntilChanged()
     ) { tracks, ratingMode ->
-        if (tracks.isEmpty()) {
-            emptyList()
-        } else {
-            val mixes = mutableListOf<GeneratedSmartMix>()
-            fun TrackEntity.score(): Double {
-                val dur = durationMs.coerceAtLeast(1L).toDouble()
-                val approxPlays = (playCount + skipCount).coerceAtLeast(1)
-                val completion = (totalListenMs.toDouble() / (dur * approxPlays)).coerceIn(0.0, 1.5)
-                val favBonus = if (ratingMode == RatingSystemMode.STARS) rating * 2.5 else if (isFavorite) 6.0 else 0.0
-                return (playCount * 4.0) + (completion * 4.0) + favBonus - (skipCount * 2.0)
-            }
-
-            // 1. Heavy Rotation / Top Mix
-            val heavy = tracks.sortedByDescending { it.score() }.take(25)
-            if (heavy.isNotEmpty()) {
-                val lead = heavy.first()
-                mixes += GeneratedSmartMix(
-                    id = "heavy_rotation",
-                    title = "Heavy Rotation",
-                    subtitle = "${heavy.size} tracks • Top listens & high completion",
-                    badge = "FOR YOU",
-                    artworkUri = heavy.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = lead.contentUri,
-                    trackIds = heavy.map { it.id }
-                )
-            }
-
-            // 2. Top Primary Artists (up to 3 — multi-artist tracks credit only the first/main artist)
-            class ArtistMixBucket(val name: String, val seenIds: HashSet<Long> = HashSet(), val tracks: MutableList<TrackEntity> = mutableListOf())
-            val artistBuckets = linkedMapOf<String, ArtistMixBucket>()
-            tracks.forEach { tr ->
-                val primaryArtist = TextNormalizer.extractPrimaryArtist(tr.artist, splitEnabled = true)
-                if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown Artist", ignoreCase = true)) {
-                    val normKey = TextNormalizer.normalizeForSearch(primaryArtist).ifEmpty { primaryArtist.lowercase() }
-                    val bucket = artistBuckets.getOrPut(normKey) { ArtistMixBucket(primaryArtist) }
-                    if (bucket.seenIds.add(tr.id)) {
-                        bucket.tracks.add(tr)
-                    }
-                }
-            }
-            val artistGroups = artistBuckets.values
-                .filter { it.tracks.size >= 2 }
-                .sortedByDescending { bucket ->
-                    bucket.tracks.sumOf { it.playCount * 5L + (it.totalListenMs / 15000L) + it.rating * 2L + if (it.isFavorite) 3L else 0L } + bucket.tracks.size
-                }
-                .take(3)
-                .map { it.name to it.tracks }
-
-            artistGroups.forEach { (artistName, group) ->
-                val sorted = group.sortedByDescending { it.score() }.take(25)
-                val slug = artistName.lowercase().replace(SLUG_REGEX, "_").take(24)
-                mixes += GeneratedSmartMix(
-                    id = "artist_mix_$slug",
-                    title = "$artistName Essentials",
-                    subtitle = "${sorted.size} tracks • Artist focus",
-                    badge = "ARTIST MIX",
-                    artworkUri = sorted.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = sorted.first().contentUri,
-                    trackIds = sorted.map { it.id }
-                )
-            }
-
-            // 3. Top Genre Stations (up to 2)
-            val topGenres = tracks
-                .filter { it.genre.isNotBlank() && !it.genre.equals("Unknown Genre", ignoreCase = true) }
-                .groupBy { it.genre.trim() }
-                .entries
-                .filter { it.value.size >= 2 }
-                .sortedByDescending { (_, list) -> list.sumOf { it.playCount * 3 + 1 } }
-                .take(2)
-            topGenres.forEach { (genreName, list) ->
-                val sorted = list.sortedByDescending { it.score() }.take(25)
-                val slug = genreName.lowercase().replace(SLUG_REGEX, "_").take(24)
-                mixes += GeneratedSmartMix(
-                    id = "genre_$slug",
-                    title = "$genreName Station",
-                    subtitle = "${sorted.size} tracks • Genre rotation",
-                    badge = "GENRE",
-                    artworkUri = sorted.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = sorted.first().contentUri,
-                    trackIds = sorted.map { it.id }
-                )
-            }
-
-            // 5. Era / Decade Throwback Mix
-            val topDecade = tracks
-                .filter { it.year in 1950..2035 }
-                .groupBy { (it.year / 10) * 10 }
-                .entries
-                .filter { it.value.size >= 3 }
-                .maxByOrNull { (_, list) -> list.sumOf { it.playCount * 2 + 1 } }
-            if (topDecade != null) {
-                val sorted = topDecade.value.sortedByDescending { it.score() }.take(25)
-                mixes += GeneratedSmartMix(
-                    id = "decade_${topDecade.key}s",
-                    title = "${topDecade.key}s Throwback",
-                    subtitle = "${sorted.size} tracks • Era favorites",
-                    badge = "${topDecade.key}s",
-                    artworkUri = sorted.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = sorted.first().contentUri,
-                    trackIds = sorted.map { it.id }
-                )
-            }
-
-            // 6. Hi-Res / Lossless Session
-            val lossless = tracks
-                .filter {
-                    it.bitDepth >= 24 ||
-                        it.format.uppercase() in LOSSLESS_FORMATS
-                }
-                .sortedByDescending { it.score() }
-                .take(25)
-            if (lossless.size >= 2) {
-                mixes += GeneratedSmartMix(
-                    id = "audiophile_lossless",
-                    title = "Lossless Session",
-                    subtitle = "${lossless.size} tracks • Hi-Res & Studio quality",
-                    badge = "HI-RES",
-                    artworkUri = lossless.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = lossless.first().contentUri,
-                    trackIds = lossless.map { it.id }
-                )
-            }
-
-            // 7. Quick Upbeat Picks (< 3.5 min)
-            val quickPicks = tracks
-                .filter { it.durationMs in 20_000L..210_000L }
-                .sortedByDescending { it.score() }
-                .take(20)
-            if (quickPicks.size >= 3) {
-                mixes += GeneratedSmartMix(
-                    id = "quick_gems",
-                    title = "Quick Hits",
-                    subtitle = "${quickPicks.size} tracks • Under 3.5 min",
-                    badge = "FAST MIX",
-                    artworkUri = quickPicks.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = quickPicks.first().contentUri,
-                    trackIds = quickPicks.map { it.id }
-                )
-            }
-
-            // 8. Rediscover / Forgotten Gems
-            val rediscover = tracks
-                .filter { it.playCount == 0 || (it.skipCount == 0 && it.lastPlayedAt > 0L) }
-                .sortedWith(
-                    compareByDescending<TrackEntity> {
-                        if (ratingMode == RatingSystemMode.STARS) it.rating else if (it.isFavorite) 5 else 0
-                    }.thenBy { it.playCount }.thenByDescending { it.dateAddedSec }
-                )
-                .take(20)
-            if (rediscover.isNotEmpty()) {
-                mixes += GeneratedSmartMix(
-                    id = "rediscover_gems",
-                    title = "Rediscover Gems",
-                    subtitle = "${rediscover.size} tracks • Rarely played & top picks",
-                    badge = "REDISCOVER",
-                    artworkUri = rediscover.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackContentUri = rediscover.first().contentUri,
-                    trackIds = rediscover.map { it.id }
-                )
-            }
-
-            mixes
-        }
+        computePersonalizedMixesCore(tracks, ratingMode)
     }
         .conflate()
         .flowOn(Dispatchers.Default)
@@ -897,37 +664,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         albums.debounceAfterFirst(120),
         settings.map { it.ratingSystemMode }.distinctUntilChanged()
     ) { tracks, albumList, ratingMode ->
-        if (tracks.isEmpty()) {
-            HomeShelvesState()
-        } else {
-            val playedAlbumKeys = tracks.asSequence().filter { it.playCount > 0 }.map { it.album }.toHashSet()
-            val scoredHighlights = if (ratingMode == RatingSystemMode.STARS) {
-                tracks.filter { it.rating >= 4 }
-                    .sortedWith(compareByDescending<TrackEntity> { it.rating }.thenByDescending { it.playCount })
-                    .take(15)
-            } else {
-                tracks.filter { it.isFavorite }.take(15)
-            }
-            HomeShelvesState(
-                continueTracks = tracks.filter { it.lastResumePosMs > 15_000L && it.durationMs > 120_000L }
-                    .sortedByDescending { it.lastPlayedAt }
-                    .take(10),
-                recentPlayed = tracks.filter { it.lastPlayedAt > 0L }
-                    .sortedByDescending { it.lastPlayedAt }
-                    .take(15),
-                recentAdded = tracks.sortedByDescending { it.dateAddedSec }.take(15),
-                mostPlayed = tracks.filter { it.playCount > 0 }
-                    .sortedByDescending { it.playCount }
-                    .take(15),
-                favorites = scoredHighlights,
-                forgottenGems = tracks.filter { it.playCount == 0 || (it.rating >= 4 && it.lastPlayedAt == 0L) }
-                    .take(15),
-                localDiscoveryMix = tracks.sortedByDescending {
-                    (it.rating * 3) + (if (it.isFavorite) 4 else 0) + (it.playCount.coerceAtMost(10)) - (it.skipCount * 2)
-                }.take(20),
-                unfinishedAlbums = albumList.filter { it.album in playedAlbumKeys && it.trackCount > 1 }.take(10)
-            )
-        }
+        computeHomeShelvesCore(tracks, albumList, ratingMode)
     }
         .conflate()
         .flowOn(Dispatchers.Default)
@@ -975,101 +712,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         albums.debounceAfterFirst(120),
         dailyStats.debounceAfterFirst(120)
     ) { tracks, artistList, albumList, dailyList ->
-        val totalPlays = tracks.sumOf { it.playCount }
-        val totalSkips = tracks.sumOf { it.skipCount }
-        val totalAttempts = totalPlays + totalSkips
-        val completionRate = if (totalAttempts <= 0) 100 else ((totalPlays * 100f) / totalAttempts).toInt().coerceIn(0, 100)
-
-        val chartDays = dailyList.take(7).reversed()
-        val weeklyListenMs = chartDays.sumOf { it.totalMs }
-        val activeDayStreak = dailyList.count { it.totalMs >= 60_000L }
-
-        val topArtists = computePrimaryArtistStats(tracks, artistList, splitArtistNames = true).take(8)
-
-        val albumArtLookup = albumList.associateBy { "${it.album}\u0000${it.albumArtist}" }
-        val topAlbums = tracks
-            .filter { it.album.isNotBlank() && !it.album.equals("Unknown Album", true) }
-            .groupBy { it.album to it.albumArtist.ifBlank { it.artist } }
-            .map { (key, list) ->
-                val sum = albumArtLookup["${key.first}\u0000${key.second}"]
-                InsightAlbumStat(
-                    album = key.first,
-                    albumArtist = key.second,
-                    listenMs = list.sumOf { it.totalListenMs },
-                    plays = list.sumOf { it.playCount },
-                    trackCount = list.size,
-                    artworkUri = sum?.artworkUri ?: list.firstNotNullOfOrNull { it.artworkUri },
-                    fallbackUri = list.firstOrNull()?.contentUri
-                )
-            }
-            .sortedWith(
-                compareByDescending<InsightAlbumStat> { it.listenMs }
-                    .thenByDescending { it.plays }
-                    .thenByDescending { it.trackCount }
-            )
-            .take(8)
-
-        val topTracks = tracks
-            .sortedWith(
-                compareByDescending<TrackEntity> { it.playCount }
-                    .thenByDescending { it.totalListenMs }
-                    .thenByDescending { it.rating }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
-            )
-            .take(8)
-
-        val topGenres = tracks
-            .filter { it.genre.isNotBlank() && !it.genre.equals("Unknown Genre", true) }
-            .groupBy { it.genre.trim() }
-            .map { (genre, list) ->
-                InsightGenreStat(
-                    genre = genre,
-                    trackCount = list.size,
-                    listenMs = list.sumOf { it.totalListenMs }
-                )
-            }
-            .sortedByDescending { it.trackCount }
-            .take(6)
-
-        var losslessCount = 0
-        var pureLosslessFormats = 0
-        var mp3Count = 0
-        var aacCount = 0
-        var otherCount = 0
-        tracks.forEach { t ->
-            val fmt = t.format.uppercase()
-            val isLossless = fmt in LOSSLESS_FORMATS
-            if (isLossless) pureLosslessFormats++
-            if (isLossless || t.bitDepth >= 24) losslessCount++
-            when {
-                isLossless -> Unit
-                fmt == "MP3" -> mp3Count++
-                fmt in AAC_OPUS_FORMATS -> aacCount++
-                else -> otherCount++
-            }
-        }
-        val formatDist = listOf(
-            InsightFormatSegment("Lossless", pureLosslessFormats),
-            InsightFormatSegment("MP3", mp3Count),
-            InsightFormatSegment("AAC/Opus", aacCount),
-            InsightFormatSegment("Other", otherCount)
-        ).filter { it.count > 0 }
-
-        InsightsSummaryUiState(
-            totalPlays = totalPlays,
-            totalSkips = totalSkips,
-            completionRate = completionRate,
-            chartDays = chartDays,
-            weeklyListenMs = weeklyListenMs,
-            activeDayStreak = activeDayStreak,
-            topArtists = topArtists,
-            topAlbums = topAlbums,
-            topTracks = topTracks,
-            topGenres = topGenres,
-            losslessCount = losslessCount,
-            formatDist = formatDist,
-            totalTrackCount = tracks.size
-        )
+        computeInsightsSummaryCore(tracks, artistList, albumList, dailyList)
     }
         .conflate()
         .flowOn(Dispatchers.Default)
@@ -1080,17 +723,68 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val searchQuery = _searchQuery.asStateFlow()
 
     val searchResults: StateFlow<List<TrackEntity>> = _searchQuery
-        .debounce(120)
+        .debounce(110)
         .map { it.trim() }
         .distinctUntilChanged()
         .flatMapLatest { trimmed ->
             if (trimmed.isEmpty()) {
                 MutableStateFlow(emptyList())
             } else {
-                db.trackDao().searchTracks(TextNormalizer.normalizeForSearch(trimmed), trimmed)
+                val normFull = TextNormalizer.normalizeForSearch(trimmed)
+                val tokens = TextNormalizer.splitSearchTokens(normFull)
+                val anchorToken = tokens.maxByOrNull { it.length } ?: normFull
+                val rawTokens = TextNormalizer.splitSearchTokens(trimmed)
+                val rawAnchor = rawTokens.maxByOrNull { it.length } ?: trimmed
+                db.trackDao().searchTracks(anchorToken, rawAnchor)
+                    .map { candidates ->
+                        if (candidates.isEmpty()) {
+                            emptyList()
+                        } else if (tokens.size <= 1) {
+                            rankTrackSearchMatches(candidates, normFull, tokens)
+                        } else {
+                            // Ensure multi-token cross-field queries match all tokens regardless of order
+                            val matched = candidates.filter { track ->
+                                val hay = track.normalizedSearch.ifBlank {
+                                    TextNormalizer.normalizeForSearch("${track.title} ${track.artist} ${track.album} ${track.folderName}")
+                                }
+                                TextNormalizer.matchesAllSearchTokens(hay, normFull, tokens)
+                            }
+                            rankTrackSearchMatches(matched, normFull, tokens)
+                        }
+                    }
             }
         }
+        .conflate()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private fun rankTrackSearchMatches(
+        tracks: List<TrackEntity>,
+        normQuery: String,
+        tokens: List<String>
+    ): List<TrackEntity> {
+        if (tracks.size <= 1 || normQuery.isEmpty()) return tracks
+        return tracks.sortedWith(
+            compareByDescending<TrackEntity> { t ->
+                val titleNorm = TextNormalizer.normalizeForSearch(t.title)
+                val titleScore = TextNormalizer.scoreSearchCandidate(titleNorm, normQuery, tokens)
+                if (titleScore >= 0) {
+                    titleScore + 5_000
+                } else {
+                    val artistNorm = TextNormalizer.normalizeForSearch(t.artist)
+                    val artistScore = TextNormalizer.scoreSearchCandidate(artistNorm, normQuery, tokens)
+                    if (artistScore >= 0) {
+                        artistScore + 2_500
+                    } else {
+                        val hay = t.normalizedSearch.ifBlank {
+                            TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
+                        }
+                        TextNormalizer.scoreSearchCandidate(hay, normQuery, tokens).coerceAtLeast(0)
+                    }
+                }
+            }.thenByDescending { it.playCount }
+        )
+    }
 
     private val indexedArtistsForSearch = artists.map { list ->
         list.map { it to TextNormalizer.normalizeForSearch(it.artist) }
@@ -1106,7 +800,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val searchCollectionMatches: StateFlow<SearchMatchesState> = combine(
-        _searchQuery.debounce(120).map { TextNormalizer.normalizeForSearch(it.trim()) }.distinctUntilChanged(),
+        _searchQuery.debounce(110).map { TextNormalizer.normalizeForSearch(it.trim()) }.distinctUntilChanged(),
         indexedArtistsForSearch,
         indexedAlbumsForSearch,
         indexedPlaylistsForSearch,
@@ -1115,17 +809,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (normQuery.isBlank()) {
             SearchMatchesState()
         } else {
+            val tokens = TextNormalizer.splitSearchTokens(normQuery)
             SearchMatchesState(
-                artists = artistList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(8).toList(),
-                albums = albumList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(8).toList(),
-                playlists = playlistList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(6).toList(),
-                folders = folderList.asSequence().filter { it.second.contains(normQuery) }.map { it.first }.take(6).toList()
+                artists = rankCollectionSearch(artistList, normQuery, tokens, 8),
+                albums = rankCollectionSearch(albumList, normQuery, tokens, 8),
+                playlists = rankCollectionSearch(playlistList, normQuery, tokens, 6),
+                folders = rankCollectionSearch(folderList, normQuery, tokens, 6)
             )
         }
     }
         .conflate()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SearchMatchesState())
+
+    private fun <T> rankCollectionSearch(
+        items: List<Pair<T, String>>,
+        normQuery: String,
+        tokens: List<String>,
+        limit: Int
+    ): List<T> {
+        if (items.isEmpty()) return emptyList()
+        class ScoredItem(val item: T, val score: Int)
+        val top = ArrayList<ScoredItem>(limit + 1)
+        for (i in 0 until items.size) {
+            val pair = items[i]
+            val score = TextNormalizer.scoreSearchCandidate(pair.second, normQuery, tokens)
+            if (score >= 0) {
+                if (top.size == limit && score <= top[top.lastIndex].score) continue
+                var pos = top.size
+                while (pos > 0 && top[pos - 1].score < score) {
+                    pos--
+                }
+                top.add(pos, ScoredItem(pair.first, score))
+                if (top.size > limit) top.removeAt(top.lastIndex)
+            }
+        }
+        return if (top.isEmpty()) emptyList() else List(top.size) { top[it].item }
+    }
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage = _snackbarMessage.asStateFlow()
@@ -1443,143 +1163,71 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var autocompleteFieldCache: java.util.concurrent.ConcurrentHashMap<SmartField, List<String>> =
         java.util.concurrent.ConcurrentHashMap()
+    @Volatile
+    private var autocompleteIndexedFieldCache: java.util.concurrent.ConcurrentHashMap<SmartField, List<TextNormalizer.IndexedSuggestion>> =
+        java.util.concurrent.ConcurrentHashMap()
 
-    fun libraryAutocompleteSuggestions(field: SmartField): List<String> {
+    private fun ensureAutocompleteCacheSynced(): List<TrackEntity> {
         val currentTracks = allTracks.value
         if (autocompleteCacheTracksRef !== currentTracks) {
             autocompleteCacheTracksRef = currentTracks
             autocompleteFieldCache = java.util.concurrent.ConcurrentHashMap()
+            autocompleteIndexedFieldCache = java.util.concurrent.ConcurrentHashMap()
         }
+        return currentTracks
+    }
+
+    fun libraryAutocompleteSuggestions(field: SmartField): List<String> {
+        val currentTracks = ensureAutocompleteCacheSynced()
         return autocompleteFieldCache.getOrPut(field) {
-            computeAutocompleteSuggestions(field, currentTracks)
+            libraryIndexedAutocompleteSuggestions(field).map { it.value }
         }
     }
 
-    private fun computeAutocompleteSuggestions(field: SmartField, tracks: List<TrackEntity>): List<String> = when (field) {
-        SmartField.ARTIST -> (artists.value.asSequence().map { it.artist } + tracks.asSequence().map { it.artist })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.ALBUM -> (albums.value.asSequence().map { it.album } + tracks.asSequence().map { it.album })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("Unknown Album", ignoreCase = true) }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.ALBUM_ARTIST -> (albumArtists.value.asSequence().map { it.artist } + tracks.asSequence().map { it.albumArtist })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.COMPOSER -> (composers.value.asSequence().map { it.artist } + tracks.asSequence().map { it.composer })
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.GENRE -> (genres.value.asSequence().map { it.genre } + tracks.asSequence().map { it.genre })
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("Unknown Genre", ignoreCase = true) }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.FOLDER_PATH -> folders.value.asSequence()
-            .map { it.folderPath.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.FOLDER_NAME -> (folders.value.asSequence().map { it.folderName } + tracks.asSequence().map { it.folderName })
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.FILE_NAME -> tracks.asSequence().map { it.fileName.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.FORMAT -> tracks.asSequence().map { it.format.trim().uppercase() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.CODEC -> tracks.asSequence().map { it.codec.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.CONDUCTOR -> tracks.asSequence().map { it.conductor.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.GROUPING -> tracks.asSequence().map { it.grouping.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.SUBTITLE -> tracks.asSequence().map { it.subtitle.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.LANGUAGE -> tracks.asSequence().map { it.language.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.MUSICAL_KEY -> tracks.asSequence().map { it.musicalKey.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.ISRC -> tracks.asSequence().map { it.isrc.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.COPYRIGHT -> tracks.asSequence().map { it.copyright.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.ENCODER -> tracks.asSequence().map { it.encoder.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.CUSTOM_TAGS -> tracks.asSequence()
-            .flatMap { it.customTags.split(',', ';').asSequence() }
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.RECORD_LABEL -> tracks.asSequence().map { it.recordLabel.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.PUBLISHER -> tracks.asSequence().map { it.publisher.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        SmartField.YEAR -> years.value.map { it.year.toString() }
-            .filter { it.isNotBlank() && it != "0" }
-            .sortedDescending()
-        SmartField.TITLE -> tracks.asSequence().map { it.title.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sortedWith(String.CASE_INSENSITIVE_ORDER)
-            .toList()
-        else -> emptyList()
+    fun libraryIndexedAutocompleteSuggestions(field: SmartField): List<TextNormalizer.IndexedSuggestion> {
+        val currentTracks = ensureAutocompleteCacheSynced()
+        return autocompleteIndexedFieldCache.getOrPut(field) {
+            computeAutocompleteSuggestionsIndexedCore(
+                field = field,
+                tracks = currentTracks,
+                artists = artists.value,
+                albums = albums.value,
+                albumArtists = albumArtists.value,
+                composers = composers.value,
+                genres = genres.value,
+                folders = folders.value,
+                years = years.value
+            )
+        }
     }
+
+    fun filterAutocompleteSuggestions(
+        field: SmartField,
+        query: String,
+        limit: Int = 10,
+        excludeExactMatch: Boolean = true
+    ): List<TextNormalizer.ScoredAutocompleteMatch> {
+        val indexed = libraryIndexedAutocompleteSuggestions(field)
+        return TextNormalizer.rankIndexedSuggestions(
+            entries = indexed,
+            rawQuery = query,
+            limit = limit,
+            excludeExactMatch = excludeExactMatch
+        )
+    }
+
+    private fun computeAutocompleteSuggestions(field: SmartField, tracks: List<TrackEntity>): List<String> =
+        computeAutocompleteSuggestionsCore(
+            field = field,
+            tracks = tracks,
+            artists = artists.value,
+            albums = albums.value,
+            albumArtists = albumArtists.value,
+            composers = composers.value,
+            genres = genres.value,
+            folders = folders.value,
+            years = years.value
+        )
 
     fun updateSmartSearchDefinition(def: SmartPlaylistDefinition) {
         _smartSearchDef.value = def
@@ -1654,29 +1302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tracks: List<TrackEntity>,
         groupByAlbumArtist: Boolean = true,
         mergeIgnoreCase: Boolean = true
-    ): List<AlbumSummary> {
-        return tracks.groupBy { t ->
-            val albumKey = if (mergeIgnoreCase) t.album.trim().lowercase() else t.album.trim()
-            val rawArtist = if (groupByAlbumArtist) t.albumArtist.ifBlank { t.artist } else t.artist
-            val artistKey = if (mergeIgnoreCase) rawArtist.trim().lowercase() else rawArtist.trim()
-            albumKey to artistKey
-        }
-            .map { (_, list) ->
-                val rep = list.first()
-                AlbumSummary(
-                    album = rep.album,
-                    albumArtist = if (groupByAlbumArtist) rep.albumArtist.ifBlank { rep.artist } else rep.artist,
-                    albumId = list.maxOfOrNull { it.albumId } ?: 0L,
-                    artworkUri = list.firstNotNullOfOrNull { it.artworkUri?.takeIf(String::isNotBlank) },
-                    trackCount = list.size,
-                    totalDurationMs = list.sumOf { it.durationMs },
-                    year = list.maxOfOrNull { it.year } ?: 0,
-                    fallbackContentUri = list.firstOrNull { it.hasEmbeddedArtwork }?.contentUri
-                        ?: list.firstOrNull()?.contentUri
-                )
-            }
-            .sortedWith(compareByDescending<AlbumSummary> { it.year }.thenBy { it.album.lowercase() })
-    }
+    ): List<AlbumSummary> = groupTracksToAlbumSummariesCore(tracks, groupByAlbumArtist, mergeIgnoreCase)
 
     fun observeSmartPlaylistTracks(smartPlaylistId: Long): Flow<List<TrackEntity>> {
         return smartPlaylists.map { list ->
@@ -1804,57 +1430,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val smartViewResults: StateFlow<Map<SmartViewCategory, List<TrackEntity>>> = allTracks
         .debounceAfterFirst(180)
-        .map { tracks ->
-            if (tracks.isEmpty()) {
-                emptyMap()
-            } else {
-                SmartViewCategory.entries.associateWith { category ->
-                    evaluateSmartView(category, tracks)
-                }
-            }
-        }
+        .map { tracks -> computeAllSmartViewsCore(tracks) }
         .conflate()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    fun evaluateSmartView(category: SmartViewCategory, tracks: List<TrackEntity>): List<TrackEntity> {
-        val nowSec = System.currentTimeMillis() / 1000L
-        return when (category) {
-            SmartViewCategory.RECENTLY_ADDED -> tracks.filter { it.dateAddedSec >= nowSec - 30L * 86400L }
-                .sortedByDescending { it.dateAddedSec }
-            SmartViewCategory.RECENTLY_PLAYED -> tracks.filter { it.lastPlayedAt > 0L }
-                .sortedByDescending { it.lastPlayedAt }
-            SmartViewCategory.MOST_PLAYED -> tracks.filter { it.playCount > 0 }
-                .sortedByDescending { it.playCount }
-            SmartViewCategory.LEAST_PLAYED -> tracks.sortedBy { it.playCount }
-            SmartViewCategory.FREQUENTLY_SKIPPED -> tracks.filter { it.skipCount > 0 && it.skipCount >= it.playCount }
-                .sortedByDescending { it.skipCount }
-            SmartViewCategory.FAVORITES -> tracks.filter { it.isFavorite }
-                .sortedBy { it.title.lowercase() }
-            SmartViewCategory.UNRATED -> tracks.filter { it.rating == 0 }
-                .sortedBy { it.title.lowercase() }
-            SmartViewCategory.MISSING_ARTWORK -> tracks.filter { !it.hasEmbeddedArtwork && it.artworkUri == null }
-                .sortedBy { it.title.lowercase() }
-            SmartViewCategory.MISSING_LYRICS -> tracks.filter { !it.hasLyrics }
-                .sortedBy { it.title.lowercase() }
-            SmartViewCategory.MISSING_METADATA -> tracks.filter {
-                it.artist == "Unknown Artist" || it.album == "Unknown Album" || it.genre.trim().isEmpty() || it.year == 0
-            }.sortedBy { it.title.lowercase() }
-            SmartViewCategory.DUPLICATES -> tracks.groupBy {
-                "${TextNormalizer.normalizeForSearch(it.title)}::${TextNormalizer.normalizeForSearch(it.artist)}::${it.durationMs / 2000L}"
-            }.values.filter { it.size > 1 }.flatten()
-            SmartViewCategory.LONGEST -> tracks.sortedByDescending { it.durationMs }
-            SmartViewCategory.SHORTEST -> tracks.sortedBy { it.durationMs }
-            SmartViewCategory.HI_RES_LOSSLESS -> tracks.filter {
-                it.format.uppercase() in setOf("FLAC", "ALAC", "WAV", "AIFF", "APE") || it.sampleRateHz >= 48000
-            }.sortedByDescending { it.sampleRateHz }
-            SmartViewCategory.SUSPICIOUS_DURATION -> tracks.filter {
-                com.example.data.scanner.LibraryScanner.isDurationSuspicious(
-                    it.durationMs, it.fileSizeBytes, it.format, it.bitrateKbps
-                )
-            }
-        }
-    }
+    fun evaluateSmartView(category: SmartViewCategory, tracks: List<TrackEntity>): List<TrackEntity> =
+        evaluateSmartViewCore(category, tracks)
 
     fun updateScreenSort(screenKey: String, pref: ScreenSortPreference) {
         viewModelScope.launch {
@@ -5879,3 +5461,1025 @@ internal fun detectDuplicateTrackGroups(
         }
         .sortedByDescending { grp -> grp.tracks.sumOf { it.fileSizeBytes } }
 }
+
+private fun asciiTrimLowerKey(raw: String): String {
+    val len = raw.length
+    if (len == 0) return ""
+    var s = 0
+    while (s < len && raw[s] <= ' ') s++
+    if (s == len) return ""
+    var e = len - 1
+    while (e > s && raw[e] <= ' ') e--
+    var allAsciiLower = s == 0 && e == len - 1
+    var allAscii = true
+    for (i in s..e) {
+        val ch = raw[i]
+        if (ch.code >= 128) {
+            allAscii = false
+            break
+        }
+        if (ch in 'A'..'Z') allAsciiLower = false
+    }
+    if (allAscii) {
+        if (allAsciiLower) return raw
+        val buf = CharArray(e - s + 1)
+        for (i in s..e) {
+            val ch = raw[i]
+            buf[i - s] = if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch
+        }
+        return String(buf)
+    }
+    return raw.substring(s, e + 1).lowercase()
+}
+
+private inline fun <T> topKInsertDesc(
+    items: ArrayList<T>,
+    scores: DoubleArray,
+    limit: Int,
+    item: T,
+    score: Double
+) {
+    val sz = items.size
+    if (sz == limit && score <= scores[sz - 1]) return
+    var pos = sz
+    while (pos > 0 && scores[pos - 1] < score) {
+        pos--
+    }
+    if (pos >= limit) return
+    val moveEnd = if (sz < limit) sz else limit - 1
+    for (j in moveEnd downTo pos + 1) {
+        scores[j] = scores[j - 1]
+    }
+    scores[pos] = score
+    items.add(pos, item)
+    if (items.size > limit) items.removeAt(limit)
+}
+
+private inline fun <T> topKInsertLongDesc(
+    items: ArrayList<T>,
+    scores: LongArray,
+    limit: Int,
+    item: T,
+    score: Long
+) {
+    val sz = items.size
+    if (sz == limit && score <= scores[sz - 1]) return
+    var pos = sz
+    while (pos > 0 && scores[pos - 1] < score) {
+        pos--
+    }
+    if (pos >= limit) return
+    val moveEnd = if (sz < limit) sz else limit - 1
+    for (j in moveEnd downTo pos + 1) {
+        scores[j] = scores[j - 1]
+    }
+    scores[pos] = score
+    items.add(pos, item)
+    if (items.size > limit) items.removeAt(limit)
+}
+
+private fun topIndicesByScore(
+    indices: IntArray,
+    count: Int,
+    scores: DoubleArray,
+    limit: Int
+): List<Int> {
+    if (count == 0) return emptyList()
+    val k = minOf(limit, count)
+    val bestIdx = IntArray(k)
+    val bestScores = DoubleArray(k)
+    var filled = 0
+    for (i in 0 until count) {
+        val idx = indices[i]
+        val s = scores[idx]
+        if (filled == k && s <= bestScores[filled - 1]) continue
+        var pos = filled
+        while (pos > 0 && bestScores[pos - 1] < s) {
+            pos--
+        }
+        if (pos >= k) continue
+        val end = if (filled < k) filled else k - 1
+        for (j in end downTo pos + 1) {
+            bestScores[j] = bestScores[j - 1]
+            bestIdx[j] = bestIdx[j - 1]
+        }
+        bestScores[pos] = s
+        bestIdx[pos] = idx
+        if (filled < k) filled++
+    }
+    return List(filled) { bestIdx[it] }
+}
+
+private fun isLosslessTrackFast(t: TrackEntity): Boolean {
+    if (t.bitDepth >= 24) return true
+    val fmt = t.format
+    return when (fmt.length) {
+        3 -> fmt.equals("WAV", ignoreCase = true) || fmt.equals("APE", ignoreCase = true)
+        4 -> fmt.equals("FLAC", ignoreCase = true) || fmt.equals("ALAC", ignoreCase = true) || fmt.equals("AIFF", ignoreCase = true)
+        else -> fmt.trim().uppercase() in LOSSLESS_FORMATS
+    }
+}
+
+internal fun aggregateArtistsCore(
+    tracks: List<TrackEntity>,
+    skipIfBlank: Boolean = false,
+    splitEnabled: Boolean = true,
+    fieldSelector: (TrackEntity) -> String
+): List<ArtistSummary> {
+    if (tracks.isEmpty()) return emptyList()
+    class AlbumPickAcc(
+        var score: Int = 0,
+        var hasArt: Boolean = false,
+        var firstArtUri: String? = null,
+        var embeddedContentUri: String? = null,
+        var firstContentUri: String? = null
+    )
+    class Accum(
+        var displayName: String,
+        var trackCount: Int = 0,
+        val albums: HashSet<String> = HashSet(4),
+        val albumStats: HashMap<String, AlbumPickAcc> = HashMap(4),
+        var fallbackArtUri: String? = null,
+        var fallbackEmbeddedUri: String? = null,
+        var fallbackContentUri: String? = null
+    )
+    val map = HashMap<String, Accum>(minOf(tracks.size, 512))
+    var lastRawAlbum = ""
+    var lastAlbumKey = ""
+    for (i in 0 until tracks.size) {
+        val track = tracks[i]
+        val raw = fieldSelector(track)
+        if (skipIfBlank && raw.isBlank()) continue
+        val names = TextNormalizer.splitArtistNamesIfEnabled(raw, splitEnabled).ifEmpty {
+            if (skipIfBlank) emptyList() else listOf("Unknown Artist")
+        }
+        val rawAlbum = track.album
+        val albumKey = if (rawAlbum == lastRawAlbum) {
+            lastAlbumKey
+        } else {
+            lastRawAlbum = rawAlbum
+            asciiTrimLowerKey(rawAlbum).also { lastAlbumKey = it }
+        }
+        val rawArt = track.artworkUri
+        val nonBlankArt = if (rawArt.isNullOrBlank()) null else rawArt
+        val trackHasArt = nonBlankArt != null || track.hasEmbeddedArtwork
+        val trackScore = track.playCount * 10 + 1
+        for (nIdx in 0 until names.size) {
+            val name = names[nIdx]
+            val key = TextNormalizer.normalizeForSearch(name).ifEmpty { asciiTrimLowerKey(name) }
+            var acc = map[key]
+            if (acc == null) {
+                acc = Accum(displayName = name)
+                map[key] = acc
+            } else if (acc.displayName.all { it.isLowerCase() } && name.any { it.isUpperCase() }) {
+                acc.displayName = name
+            }
+            acc.trackCount++
+            if (rawAlbum.isNotBlank()) acc.albums.add(rawAlbum)
+            if (acc.fallbackArtUri == null && nonBlankArt != null) acc.fallbackArtUri = nonBlankArt
+            if (acc.fallbackEmbeddedUri == null && track.hasEmbeddedArtwork) acc.fallbackEmbeddedUri = track.contentUri
+            if (acc.fallbackContentUri == null) acc.fallbackContentUri = track.contentUri
+
+            var alb = acc.albumStats[albumKey]
+            if (alb == null) {
+                alb = AlbumPickAcc()
+                acc.albumStats[albumKey] = alb
+            }
+            alb.score += trackScore
+            if (trackHasArt) alb.hasArt = true
+            if (alb.firstArtUri == null && nonBlankArt != null) alb.firstArtUri = nonBlankArt
+            if (alb.embeddedContentUri == null && track.hasEmbeddedArtwork) alb.embeddedContentUri = track.contentUri
+            if (alb.firstContentUri == null) alb.firstContentUri = track.contentUri
+        }
+    }
+    val out = ArrayList<ArtistSummary>(map.size)
+    for (acc in map.values) {
+        var bestAlbum: AlbumPickAcc? = null
+        var bestRank = Int.MIN_VALUE
+        for (alb in acc.albumStats.values) {
+            val rank = (if (alb.hasArt) 10_000 else 0) + alb.score
+            if (rank > bestRank) {
+                bestRank = rank
+                bestAlbum = alb
+            }
+        }
+        val bestArtUri = bestAlbum?.firstArtUri ?: acc.fallbackArtUri
+        val bestFallbackUri = bestAlbum?.embeddedContentUri
+            ?: bestAlbum?.firstContentUri
+            ?: acc.fallbackEmbeddedUri
+            ?: acc.fallbackContentUri
+
+        out.add(
+            ArtistSummary(
+                artist = acc.displayName,
+                trackCount = acc.trackCount,
+                albumCount = acc.albums.size.coerceAtLeast(1),
+                artworkUri = bestArtUri,
+                fallbackContentUri = bestFallbackUri
+            )
+        )
+    }
+    out.sortWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist })
+    return out
+}
+
+internal fun groupTracksToAlbumSummariesCore(
+    tracks: List<TrackEntity>,
+    groupByAlbumArtist: Boolean = true,
+    mergeIgnoreCase: Boolean = true
+): List<AlbumSummary> {
+    if (tracks.isEmpty()) return emptyList()
+    class AlbumAcc(
+        val album: String,
+        val albumArtist: String,
+        var albumId: Long,
+        var artworkUri: String?,
+        var trackCount: Int,
+        var totalDurationMs: Long,
+        var year: Int,
+        var embeddedContentUri: String?,
+        val firstContentUri: String
+    )
+    val map = HashMap<String, AlbumAcc>(minOf(tracks.size / 3 + 16, 1024))
+    for (i in 0 until tracks.size) {
+        val t = tracks[i]
+        val rawArtist = if (groupByAlbumArtist) t.albumArtist.ifBlank { t.artist } else t.artist
+        val albumKey = if (mergeIgnoreCase) asciiTrimLowerKey(t.album) else t.album.trim()
+        val artistKey = if (mergeIgnoreCase) asciiTrimLowerKey(rawArtist) else rawArtist.trim()
+        val combinedKey = "$albumKey\u0000$artistKey"
+        val rawArt = t.artworkUri
+        val nonBlankArt = if (rawArt.isNullOrBlank()) null else rawArt
+        val acc = map[combinedKey]
+        if (acc == null) {
+            map[combinedKey] = AlbumAcc(
+                album = t.album,
+                albumArtist = rawArtist,
+                albumId = t.albumId,
+                artworkUri = nonBlankArt,
+                trackCount = 1,
+                totalDurationMs = t.durationMs,
+                year = t.year,
+                embeddedContentUri = if (t.hasEmbeddedArtwork) t.contentUri else null,
+                firstContentUri = t.contentUri
+            )
+        } else {
+            acc.trackCount++
+            acc.totalDurationMs += t.durationMs
+            if (t.albumId > acc.albumId) acc.albumId = t.albumId
+            if (t.year > acc.year) acc.year = t.year
+            if (acc.artworkUri == null && nonBlankArt != null) acc.artworkUri = nonBlankArt
+            if (acc.embeddedContentUri == null && t.hasEmbeddedArtwork) acc.embeddedContentUri = t.contentUri
+        }
+    }
+    val out = ArrayList<AlbumSummary>(map.size)
+    for (acc in map.values) {
+        out.add(
+            AlbumSummary(
+                album = acc.album,
+                albumArtist = acc.albumArtist,
+                albumId = acc.albumId,
+                artworkUri = acc.artworkUri,
+                trackCount = acc.trackCount,
+                totalDurationMs = acc.totalDurationMs,
+                year = acc.year,
+                fallbackContentUri = acc.embeddedContentUri ?: acc.firstContentUri
+            )
+        )
+    }
+    out.sortWith(
+        compareByDescending<AlbumSummary> { it.year }
+            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.album }
+    )
+    return out
+}
+
+internal fun computePersonalizedMixesCore(
+    tracks: List<TrackEntity>,
+    ratingMode: RatingSystemMode
+): List<GeneratedSmartMix> {
+    val n = tracks.size
+    if (n == 0) return emptyList()
+    val isStars = ratingMode == RatingSystemMode.STARS
+    val scores = DoubleArray(n)
+
+    // Bounded Top-K buffers (eliminates sorting 4,000 tracks)
+    val heavyIdx = ArrayList<Int>(26)
+    val heavyScores = DoubleArray(25)
+    val losslessIdx = ArrayList<Int>(26)
+    val losslessScores = DoubleArray(25)
+    val quickIdx = ArrayList<Int>(21)
+    val quickScores = DoubleArray(20)
+    val rediscoverIdx = ArrayList<Int>(21)
+    val rediscoverScores = DoubleArray(20)
+
+    class GroupIdxBucket(val name: String) {
+        var weight: Long = 0L
+        var ids = IntArray(8)
+        var size = 0
+        var seen: HashSet<Long>? = null
+        fun addIdx(trackId: Long, idx: Int, w: Long, dedup: Boolean) {
+            if (dedup) {
+                val s = seen ?: HashSet<Long>(8).also { seen = it }
+                if (!s.add(trackId)) return
+            }
+            if (size == ids.size) ids = ids.copyOf(ids.size * 2)
+            ids[size++] = idx
+            weight += w
+        }
+    }
+
+    val artistBuckets = HashMap<String, GroupIdxBucket>(128)
+    val genreBuckets = HashMap<String, GroupIdxBucket>(32)
+    // Fixed decades 1950..2030 -> indices 0..8
+    val decadeBuckets = Array<GroupIdxBucket?>(9) { null }
+
+    for (i in 0 until n) {
+        val tr = tracks[i]
+        val dur = if (tr.durationMs > 1L) tr.durationMs.toDouble() else 1.0
+        val approxPlays = (tr.playCount + tr.skipCount).coerceAtLeast(1)
+        val rawCompletion = tr.totalListenMs.toDouble() / (dur * approxPlays)
+        val completion = if (rawCompletion < 0.0) 0.0 else if (rawCompletion > 1.5) 1.5 else rawCompletion
+        val favBonus = if (isStars) tr.rating * 2.5 else if (tr.isFavorite) 6.0 else 0.0
+        val s = (tr.playCount * 4.0) + (completion * 4.0) + favBonus - (tr.skipCount * 2.0)
+        scores[i] = s
+
+        topKInsertDesc(heavyIdx, heavyScores, 25, i, s)
+
+        val primaryArtist = TextNormalizer.extractPrimaryArtist(tr.artist, splitEnabled = true)
+        if (primaryArtist.isNotBlank() && !primaryArtist.equals("Unknown Artist", ignoreCase = true)) {
+            val normKey = TextNormalizer.normalizeForSearch(primaryArtist).ifEmpty { asciiTrimLowerKey(primaryArtist) }
+            val b = artistBuckets.getOrPut(normKey) { GroupIdxBucket(primaryArtist) }
+            val aw = tr.playCount * 5L + (tr.totalListenMs / 15_000L) + tr.rating * 2L + (if (tr.isFavorite) 3L else 0L) + 1L
+            b.addIdx(tr.id, i, aw, dedup = true)
+        }
+
+        val genreTrim = tr.genre.trim()
+        if (genreTrim.isNotEmpty() && !genreTrim.equals("Unknown Genre", ignoreCase = true)) {
+            val gb = genreBuckets.getOrPut(genreTrim) { GroupIdxBucket(genreTrim) }
+            gb.addIdx(tr.id, i, tr.playCount * 3L + 1L, dedup = false)
+        }
+
+        if (tr.year in 1950..2035) {
+            val dSlot = (tr.year - 1950) / 10
+            val decade = (tr.year / 10) * 10
+            val db = decadeBuckets[dSlot] ?: GroupIdxBucket(decade.toString()).also { decadeBuckets[dSlot] = it }
+            db.addIdx(tr.id, i, tr.playCount * 2L + 1L, dedup = false)
+        }
+
+        if (isLosslessTrackFast(tr)) {
+            topKInsertDesc(losslessIdx, losslessScores, 25, i, s)
+        }
+        if (tr.durationMs in 20_000L..210_000L) {
+            topKInsertDesc(quickIdx, quickScores, 20, i, s)
+        }
+        if (tr.playCount == 0 || (tr.skipCount == 0 && tr.lastPlayedAt > 0L)) {
+            val rPri = if (isStars) tr.rating.toDouble() else if (tr.isFavorite) 5.0 else 0.0
+            val compScore = (rPri * 1_000_000_000_000.0) - (tr.playCount * 1_000_000_000.0) + (tr.dateAddedSec / 1_000.0)
+            topKInsertDesc(rediscoverIdx, rediscoverScores, 20, i, compScore)
+        }
+    }
+
+    fun buildMixFromIndices(
+        id: String,
+        title: String,
+        subtitle: String,
+        badge: String,
+        selectedIndices: List<Int>
+    ): GeneratedSmartMix {
+        var firstArt: String? = null
+        val ids = ArrayList<Long>(selectedIndices.size)
+        for (k in 0 until selectedIndices.size) {
+            val t = tracks[selectedIndices[k]]
+            ids.add(t.id)
+            if (firstArt == null && t.artworkUri != null) firstArt = t.artworkUri
+        }
+        return GeneratedSmartMix(
+            id = id,
+            title = title,
+            subtitle = subtitle,
+            badge = badge,
+            artworkUri = firstArt,
+            fallbackContentUri = tracks[selectedIndices[0]].contentUri,
+            trackIds = ids
+        )
+    }
+
+    val mixes = ArrayList<GeneratedSmartMix>(8)
+    if (heavyIdx.isNotEmpty()) {
+        mixes += buildMixFromIndices(
+            id = "heavy_rotation",
+            title = "Heavy Rotation",
+            subtitle = "${heavyIdx.size} tracks • Top listens & high completion",
+            badge = "FOR YOU",
+            selectedIndices = heavyIdx
+        )
+    }
+
+    // Top 3 artists by total weight
+    val topArtists = ArrayList<GroupIdxBucket>(4)
+    val topArtistW = LongArray(3)
+    for (b in artistBuckets.values) {
+        if (b.size >= 2) topKInsertLongDesc(topArtists, topArtistW, 3, b, b.weight)
+    }
+    for (k in 0 until topArtists.size) {
+        val b = topArtists[k]
+        val picked = topIndicesByScore(b.ids, b.size, scores, 25)
+        val slug = b.name.lowercase().replace(SLUG_REGEX, "_").take(24)
+        mixes += buildMixFromIndices(
+            id = "artist_mix_$slug",
+            title = "${b.name} Essentials",
+            subtitle = "${picked.size} tracks • Artist focus",
+            badge = "ARTIST MIX",
+            selectedIndices = picked
+        )
+    }
+
+    // Top 2 genres by weight
+    val topGenres = ArrayList<GroupIdxBucket>(3)
+    val topGenreW = LongArray(2)
+    for (b in genreBuckets.values) {
+        if (b.size >= 2) topKInsertLongDesc(topGenres, topGenreW, 2, b, b.weight)
+    }
+    for (k in 0 until topGenres.size) {
+        val b = topGenres[k]
+        val picked = topIndicesByScore(b.ids, b.size, scores, 25)
+        val slug = b.name.lowercase().replace(SLUG_REGEX, "_").take(24)
+        mixes += buildMixFromIndices(
+            id = "genre_$slug",
+            title = "${b.name} Station",
+            subtitle = "${picked.size} tracks • Genre rotation",
+            badge = "GENRE",
+            selectedIndices = picked
+        )
+    }
+
+    // Top 1 decade by weight
+    var topDecade: GroupIdxBucket? = null
+    for (dSlot in 0 until decadeBuckets.size) {
+        val b = decadeBuckets[dSlot] ?: continue
+        if (b.size >= 3 && (topDecade == null || b.weight > topDecade.weight)) {
+            topDecade = b
+        }
+    }
+    if (topDecade != null) {
+        val picked = topIndicesByScore(topDecade.ids, topDecade.size, scores, 25)
+        mixes += buildMixFromIndices(
+            id = "decade_${topDecade.name}s",
+            title = "${topDecade.name}s Throwback",
+            subtitle = "${picked.size} tracks • Era favorites",
+            badge = "${topDecade.name}s",
+            selectedIndices = picked
+        )
+    }
+
+    if (losslessIdx.size >= 2) {
+        mixes += buildMixFromIndices(
+            id = "audiophile_lossless",
+            title = "Lossless Session",
+            subtitle = "${losslessIdx.size} tracks • Hi-Res & Studio quality",
+            badge = "HI-RES",
+            selectedIndices = losslessIdx
+        )
+    }
+    if (quickIdx.size >= 3) {
+        mixes += buildMixFromIndices(
+            id = "quick_gems",
+            title = "Quick Hits",
+            subtitle = "${quickIdx.size} tracks • Under 3.5 min",
+            badge = "FAST MIX",
+            selectedIndices = quickIdx
+        )
+    }
+    if (rediscoverIdx.isNotEmpty()) {
+        mixes += buildMixFromIndices(
+            id = "rediscover_gems",
+            title = "Rediscover Gems",
+            subtitle = "${rediscoverIdx.size} tracks • Rarely played & top picks",
+            badge = "REDISCOVER",
+            selectedIndices = rediscoverIdx
+        )
+    }
+    return mixes
+}
+
+internal fun computeHomeShelvesCore(
+    tracks: List<TrackEntity>,
+    albumList: List<AlbumSummary>,
+    ratingMode: RatingSystemMode
+): HomeShelvesState {
+    if (tracks.isEmpty()) return HomeShelvesState()
+    val isStars = ratingMode == RatingSystemMode.STARS
+    val playedAlbumKeys = HashSet<String>(minOf(albumList.size + 16, 512))
+
+    val continueTracks = ArrayList<TrackEntity>(11)
+    val continueScores = LongArray(10)
+    val recentPlayed = ArrayList<TrackEntity>(16)
+    val recentPlayedScores = LongArray(15)
+    val recentAdded = ArrayList<TrackEntity>(16)
+    val recentAddedScores = LongArray(15)
+    val mostPlayed = ArrayList<TrackEntity>(16)
+    val mostPlayedScores = LongArray(15)
+    val favorites = ArrayList<TrackEntity>(16)
+    val favScores = LongArray(15)
+    val forgottenGems = ArrayList<TrackEntity>(15)
+    val discovery = ArrayList<TrackEntity>(21)
+    val discoveryScores = LongArray(20)
+
+    for (i in 0 until tracks.size) {
+        val t = tracks[i]
+        if (t.playCount > 0) {
+            playedAlbumKeys.add(t.album)
+            topKInsertLongDesc(mostPlayed, mostPlayedScores, 15, t, t.playCount.toLong())
+        }
+        if (t.lastPlayedAt > 0L) {
+            topKInsertLongDesc(recentPlayed, recentPlayedScores, 15, t, t.lastPlayedAt)
+            if (t.lastResumePosMs > 15_000L && t.durationMs > 120_000L) {
+                topKInsertLongDesc(continueTracks, continueScores, 10, t, t.lastPlayedAt)
+            }
+        }
+        topKInsertLongDesc(recentAdded, recentAddedScores, 15, t, t.dateAddedSec)
+
+        if (isStars) {
+            if (t.rating >= 4) {
+                val fScore = (t.rating.toLong() shl 32) + t.playCount.toLong()
+                topKInsertLongDesc(favorites, favScores, 15, t, fScore)
+            }
+        } else if (t.isFavorite && favorites.size < 15) {
+            favorites.add(t)
+        }
+
+        if (forgottenGems.size < 15 && (t.playCount == 0 || (t.rating >= 4 && t.lastPlayedAt == 0L))) {
+            forgottenGems.add(t)
+        }
+
+        val dScore = ((t.rating * 3) + (if (t.isFavorite) 4 else 0) + (t.playCount.coerceAtMost(10)) - (t.skipCount * 2)).toLong()
+        topKInsertLongDesc(discovery, discoveryScores, 20, t, dScore)
+    }
+
+    val unfinished = ArrayList<AlbumSummary>(10)
+    for (i in 0 until albumList.size) {
+        val a = albumList[i]
+        if (a.trackCount > 1 && a.album in playedAlbumKeys) {
+            unfinished.add(a)
+            if (unfinished.size == 10) break
+        }
+    }
+
+    return HomeShelvesState(
+        continueTracks = continueTracks,
+        recentPlayed = recentPlayed,
+        recentAdded = recentAdded,
+        mostPlayed = mostPlayed,
+        favorites = favorites,
+        forgottenGems = forgottenGems,
+        localDiscoveryMix = discovery,
+        unfinishedAlbums = unfinished
+    )
+}
+
+internal fun computeInsightsSummaryCore(
+    tracks: List<TrackEntity>,
+    artistList: List<ArtistSummary>,
+    albumList: List<AlbumSummary>,
+    dailyList: List<DailyListeningSummary>
+): InsightsSummaryUiState {
+    var totalPlays = 0
+    var totalSkips = 0
+    var losslessCount = 0
+    var pureLosslessFormats = 0
+    var mp3Count = 0
+    var aacCount = 0
+    var otherCount = 0
+
+    class AlbumStatAcc(
+        val album: String,
+        val albumArtist: String,
+        var listenMs: Long = 0L,
+        var plays: Int = 0,
+        var trackCount: Int = 0,
+        var firstArt: String? = null,
+        val fallbackUri: String
+    )
+    class GenreStatAcc(val genre: String, var trackCount: Int = 0, var listenMs: Long = 0L)
+
+    val albumBuckets = HashMap<String, AlbumStatAcc>(minOf(albumList.size + 16, 512))
+    val genreBuckets = HashMap<String, GenreStatAcc>(32)
+
+    val topTracks = ArrayList<TrackEntity>(9)
+    val topTracksCmp = compareByDescending<TrackEntity> { it.playCount }
+        .thenByDescending { it.totalListenMs }
+        .thenByDescending { it.rating }
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+
+    for (i in 0 until tracks.size) {
+        val t = tracks[i]
+        totalPlays += t.playCount
+        totalSkips += t.skipCount
+
+        val rawFmt = t.format
+        val isMp3 = rawFmt.equals("MP3", ignoreCase = true)
+        val isLossless = when (rawFmt.length) {
+            3 -> rawFmt.equals("WAV", ignoreCase = true) || rawFmt.equals("APE", ignoreCase = true)
+            4 -> rawFmt.equals("FLAC", ignoreCase = true) || rawFmt.equals("ALAC", ignoreCase = true) || rawFmt.equals("AIFF", ignoreCase = true)
+            else -> rawFmt.uppercase() in LOSSLESS_FORMATS
+        }
+        val isAacOpus = !isLossless && !isMp3 && (
+            rawFmt.equals("M4A", ignoreCase = true) ||
+                rawFmt.equals("AAC", ignoreCase = true) ||
+                rawFmt.equals("MP4", ignoreCase = true) ||
+                rawFmt.equals("OPUS", ignoreCase = true) ||
+                rawFmt.equals("OGG", ignoreCase = true) ||
+                rawFmt.uppercase() in AAC_OPUS_FORMATS
+            )
+        if (isLossless) pureLosslessFormats++
+        if (isLossless || t.bitDepth >= 24) losslessCount++
+        when {
+            isLossless -> Unit
+            isMp3 -> mp3Count++
+            isAacOpus -> aacCount++
+            else -> otherCount++
+        }
+
+        if (t.album.isNotBlank() && !t.album.equals("Unknown Album", true)) {
+            val aa = t.albumArtist.ifBlank { t.artist }
+            val aKey = "${t.album}\u0000$aa"
+            var acc = albumBuckets[aKey]
+            if (acc == null) {
+                acc = AlbumStatAcc(t.album, aa, firstArt = t.artworkUri, fallbackUri = t.contentUri)
+                albumBuckets[aKey] = acc
+            } else if (acc.firstArt == null && t.artworkUri != null) {
+                acc.firstArt = t.artworkUri
+            }
+            acc.listenMs += t.totalListenMs
+            acc.plays += t.playCount
+            acc.trackCount++
+        }
+
+        val genreTrim = t.genre.trim()
+        if (genreTrim.isNotEmpty() && !genreTrim.equals("Unknown Genre", true)) {
+            var gAcc = genreBuckets[genreTrim]
+            if (gAcc == null) {
+                gAcc = GenreStatAcc(genreTrim)
+                genreBuckets[genreTrim] = gAcc
+            }
+            gAcc.trackCount++
+            gAcc.listenMs += t.totalListenMs
+        }
+
+        // Maintain Top-8 tracks without full O(N log N) sort
+        if (topTracks.size < 8 || topTracksCmp.compare(t, topTracks[topTracks.lastIndex]) < 0) {
+            var pos = topTracks.size
+            while (pos > 0 && topTracksCmp.compare(t, topTracks[pos - 1]) < 0) {
+                pos--
+            }
+            topTracks.add(pos, t)
+            if (topTracks.size > 8) topTracks.removeAt(8)
+        }
+    }
+
+    val totalAttempts = totalPlays + totalSkips
+    val completionRate = if (totalAttempts <= 0) 100 else ((totalPlays * 100f) / totalAttempts).toInt().coerceIn(0, 100)
+
+    val chartDays = dailyList.take(7).reversed()
+    val weeklyListenMs = chartDays.sumOf { it.totalMs }
+    val activeDayStreak = dailyList.count { it.totalMs >= 60_000L }
+
+    val topArtists = computePrimaryArtistStats(tracks, artistList, splitArtistNames = true).take(8)
+
+    val albumArtLookup = HashMap<String, String?>(albumList.size + 16)
+    for (i in 0 until albumList.size) {
+        val a = albumList[i]
+        albumArtLookup["${a.album}\u0000${a.albumArtist}"] = a.artworkUri
+    }
+    val topAlbumCmp = compareByDescending<AlbumStatAcc> { it.listenMs }
+        .thenByDescending { it.plays }
+        .thenByDescending { it.trackCount }
+    val topAlbumAccs = ArrayList<AlbumStatAcc>(9)
+    for (acc in albumBuckets.values) {
+        if (topAlbumAccs.size < 8 || topAlbumCmp.compare(acc, topAlbumAccs[topAlbumAccs.lastIndex]) < 0) {
+            var pos = topAlbumAccs.size
+            while (pos > 0 && topAlbumCmp.compare(acc, topAlbumAccs[pos - 1]) < 0) pos--
+            topAlbumAccs.add(pos, acc)
+            if (topAlbumAccs.size > 8) topAlbumAccs.removeAt(8)
+        }
+    }
+    val topAlbums = List(topAlbumAccs.size) { idx ->
+        val acc = topAlbumAccs[idx]
+        InsightAlbumStat(
+            album = acc.album,
+            albumArtist = acc.albumArtist,
+            listenMs = acc.listenMs,
+            plays = acc.plays,
+            trackCount = acc.trackCount,
+            artworkUri = albumArtLookup["${acc.album}\u0000${acc.albumArtist}"] ?: acc.firstArt,
+            fallbackUri = acc.fallbackUri
+        )
+    }
+
+    val topGenreAccs = ArrayList<GenreStatAcc>(7)
+    for (acc in genreBuckets.values) {
+        if (topGenreAccs.size < 6 || acc.trackCount > topGenreAccs[topGenreAccs.lastIndex].trackCount) {
+            var pos = topGenreAccs.size
+            while (pos > 0 && acc.trackCount > topGenreAccs[pos - 1].trackCount) pos--
+            topGenreAccs.add(pos, acc)
+            if (topGenreAccs.size > 6) topGenreAccs.removeAt(6)
+        }
+    }
+    val topGenres = List(topGenreAccs.size) { idx ->
+        val acc = topGenreAccs[idx]
+        InsightGenreStat(genre = acc.genre, trackCount = acc.trackCount, listenMs = acc.listenMs)
+    }
+
+    val formatDist = ArrayList<InsightFormatSegment>(4)
+    if (pureLosslessFormats > 0) formatDist.add(InsightFormatSegment("Lossless", pureLosslessFormats))
+    if (mp3Count > 0) formatDist.add(InsightFormatSegment("MP3", mp3Count))
+    if (aacCount > 0) formatDist.add(InsightFormatSegment("AAC/Opus", aacCount))
+    if (otherCount > 0) formatDist.add(InsightFormatSegment("Other", otherCount))
+
+    return InsightsSummaryUiState(
+        totalPlays = totalPlays,
+        totalSkips = totalSkips,
+        completionRate = completionRate,
+        chartDays = chartDays,
+        weeklyListenMs = weeklyListenMs,
+        activeDayStreak = activeDayStreak,
+        topArtists = topArtists,
+        topAlbums = topAlbums,
+        topTracks = topTracks,
+        topGenres = topGenres,
+        losslessCount = losslessCount,
+        formatDist = formatDist,
+        totalTrackCount = tracks.size
+    )
+}
+
+internal fun computeAllSmartViewsCore(tracks: List<TrackEntity>): Map<SmartViewCategory, List<TrackEntity>> {
+    if (tracks.isEmpty()) return emptyMap()
+    val nowSec = System.currentTimeMillis() / 1000L
+    val cutoffAdded = nowSec - 30L * 86400L
+
+    // Check if tracks are already sorted ascending by title case-insensitively (Room default query order)
+    var alreadyTitleSorted = true
+    for (i in 1 until tracks.size) {
+        if (String.CASE_INSENSITIVE_ORDER.compare(tracks[i - 1].title, tracks[i].title) > 0) {
+            alreadyTitleSorted = false
+            break
+        }
+    }
+    val titleOrderedTracks = if (alreadyTitleSorted) {
+        tracks
+    } else {
+        tracks.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+
+    val recentAdded = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val recentPlayed = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val mostPlayed = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val skipped = ArrayList<TrackEntity>(minOf(tracks.size, 128))
+    val favorites = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val unrated = ArrayList<TrackEntity>(minOf(tracks.size, 512))
+    val missingArt = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val missingLyrics = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val missingMeta = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val hiRes = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+    val suspicious = ArrayList<TrackEntity>(32)
+    val dupBuckets = HashMap<String, ArrayList<TrackEntity>>(tracks.size / 2 + 16)
+
+    // Single pass over titleOrderedTracks: preserves title sort order automatically!
+    for (i in 0 until titleOrderedTracks.size) {
+        val t = titleOrderedTracks[i]
+        if (t.dateAddedSec >= cutoffAdded) recentAdded.add(t)
+        if (t.lastPlayedAt > 0L) recentPlayed.add(t)
+        if (t.playCount > 0) mostPlayed.add(t)
+        if (t.skipCount > 0 && t.skipCount >= t.playCount) skipped.add(t)
+        if (t.isFavorite) favorites.add(t)
+        if (t.rating == 0) unrated.add(t)
+        if (!t.hasEmbeddedArtwork && t.artworkUri == null) missingArt.add(t)
+        if (!t.hasLyrics) missingLyrics.add(t)
+        if (t.artist == "Unknown Artist" || t.album == "Unknown Album" || t.genre.isBlank() || t.year == 0) {
+            missingMeta.add(t)
+        }
+        val fmt = t.format
+        val isHiRes = t.sampleRateHz >= 48_000 || when (fmt.length) {
+            3 -> fmt.equals("WAV", ignoreCase = true) || fmt.equals("APE", ignoreCase = true)
+            4 -> fmt.equals("FLAC", ignoreCase = true) || fmt.equals("ALAC", ignoreCase = true) || fmt.equals("AIFF", ignoreCase = true)
+            else -> fmt.uppercase() in LOSSLESS_FORMATS
+        }
+        if (isHiRes) hiRes.add(t)
+        if (com.example.data.scanner.LibraryScanner.isDurationSuspicious(t.durationMs, t.fileSizeBytes, t.format, t.bitrateKbps)) {
+            suspicious.add(t)
+        }
+        val dKey = "${TextNormalizer.normalizeForSearch(t.title)}::${TextNormalizer.normalizeForSearch(t.artist)}::${t.durationMs / 2000L}"
+        dupBuckets.getOrPut(dKey) { ArrayList(2) }.add(t)
+    }
+
+    recentAdded.sortByDescending { it.dateAddedSec }
+    recentPlayed.sortByDescending { it.lastPlayedAt }
+    mostPlayed.sortByDescending { it.playCount }
+    val leastPlayed = tracks.sortedBy { it.playCount }
+    skipped.sortByDescending { it.skipCount }
+    val longest = tracks.sortedByDescending { it.durationMs }
+    val shortest = longest.asReversed()
+    hiRes.sortByDescending { it.sampleRateHz }
+
+    val duplicates = ArrayList<TrackEntity>()
+    for (bucket in dupBuckets.values) {
+        if (bucket.size > 1) duplicates.addAll(bucket)
+    }
+
+    val out = java.util.EnumMap<SmartViewCategory, List<TrackEntity>>(SmartViewCategory::class.java)
+    out[SmartViewCategory.RECENTLY_ADDED] = recentAdded
+    out[SmartViewCategory.RECENTLY_PLAYED] = recentPlayed
+    out[SmartViewCategory.MOST_PLAYED] = mostPlayed
+    out[SmartViewCategory.LEAST_PLAYED] = leastPlayed
+    out[SmartViewCategory.FREQUENTLY_SKIPPED] = skipped
+    out[SmartViewCategory.FAVORITES] = favorites
+    out[SmartViewCategory.UNRATED] = unrated
+    out[SmartViewCategory.MISSING_ARTWORK] = missingArt
+    out[SmartViewCategory.MISSING_LYRICS] = missingLyrics
+    out[SmartViewCategory.MISSING_METADATA] = missingMeta
+    out[SmartViewCategory.DUPLICATES] = duplicates
+    out[SmartViewCategory.LONGEST] = longest
+    out[SmartViewCategory.SHORTEST] = shortest
+    out[SmartViewCategory.HI_RES_LOSSLESS] = hiRes
+    out[SmartViewCategory.SUSPICIOUS_DURATION] = suspicious
+    return out
+}
+
+internal fun evaluateSmartViewCore(category: SmartViewCategory, tracks: List<TrackEntity>): List<TrackEntity> {
+    val nowSec = System.currentTimeMillis() / 1000L
+    val titleCmp = compareBy<TrackEntity, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+    return when (category) {
+        SmartViewCategory.RECENTLY_ADDED -> tracks.filter { it.dateAddedSec >= nowSec - 30L * 86400L }
+            .sortedByDescending { it.dateAddedSec }
+        SmartViewCategory.RECENTLY_PLAYED -> tracks.filter { it.lastPlayedAt > 0L }
+            .sortedByDescending { it.lastPlayedAt }
+        SmartViewCategory.MOST_PLAYED -> tracks.filter { it.playCount > 0 }
+            .sortedByDescending { it.playCount }
+        SmartViewCategory.LEAST_PLAYED -> tracks.sortedBy { it.playCount }
+        SmartViewCategory.FREQUENTLY_SKIPPED -> tracks.filter { it.skipCount > 0 && it.skipCount >= it.playCount }
+            .sortedByDescending { it.skipCount }
+        SmartViewCategory.FAVORITES -> tracks.filter { it.isFavorite }.sortedWith(titleCmp)
+        SmartViewCategory.UNRATED -> tracks.filter { it.rating == 0 }.sortedWith(titleCmp)
+        SmartViewCategory.MISSING_ARTWORK -> tracks.filter { !it.hasEmbeddedArtwork && it.artworkUri == null }
+            .sortedWith(titleCmp)
+        SmartViewCategory.MISSING_LYRICS -> tracks.filter { !it.hasLyrics }.sortedWith(titleCmp)
+        SmartViewCategory.MISSING_METADATA -> tracks.filter {
+            it.artist == "Unknown Artist" || it.album == "Unknown Album" || it.genre.isBlank() || it.year == 0
+        }.sortedWith(titleCmp)
+        SmartViewCategory.DUPLICATES -> {
+            val dupMap = HashMap<String, ArrayList<TrackEntity>>(tracks.size / 2 + 16)
+            for (t in tracks) {
+                val k = "${TextNormalizer.normalizeForSearch(t.title)}::${TextNormalizer.normalizeForSearch(t.artist)}::${t.durationMs / 2000L}"
+                dupMap.getOrPut(k) { ArrayList(2) }.add(t)
+            }
+            val res = ArrayList<TrackEntity>()
+            for (b in dupMap.values) if (b.size > 1) res.addAll(b)
+            res
+        }
+        SmartViewCategory.LONGEST -> tracks.sortedByDescending { it.durationMs }
+        SmartViewCategory.SHORTEST -> tracks.sortedBy { it.durationMs }
+        SmartViewCategory.HI_RES_LOSSLESS -> tracks.filter {
+            it.sampleRateHz >= 48000 || it.format.uppercase() in LOSSLESS_FORMATS
+        }.sortedByDescending { it.sampleRateHz }
+        SmartViewCategory.SUSPICIOUS_DURATION -> tracks.filter {
+            com.example.data.scanner.LibraryScanner.isDurationSuspicious(
+                it.durationMs, it.fileSizeBytes, it.format, it.bitrateKbps
+            )
+        }
+    }
+}
+
+internal fun computeAutocompleteSuggestionsIndexedCore(
+    field: SmartField,
+    tracks: List<TrackEntity>,
+    artists: List<ArtistSummary>,
+    albums: List<AlbumSummary>,
+    albumArtists: List<ArtistSummary>,
+    composers: List<ArtistSummary>,
+    genres: List<GenreSummary>,
+    folders: List<FolderSummary>,
+    years: List<YearSummary>
+): List<TextNormalizer.IndexedSuggestion> {
+    class EntryAcc(val display: String, var freq: Int)
+    val freqMap = HashMap<String, EntryAcc>(256)
+
+    fun addCandidate(raw: String, weight: Int = 1, skipUnknown: String? = null) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        if (skipUnknown != null && trimmed.equals(skipUnknown, ignoreCase = true)) return
+        val acc = freqMap[trimmed]
+        if (acc == null) {
+            freqMap[trimmed] = EntryAcc(trimmed, weight)
+        } else {
+            acc.freq += weight
+        }
+    }
+
+    when (field) {
+        SmartField.ARTIST -> {
+            for (i in 0 until artists.size) addCandidate(artists[i].artist, artists[i].trackCount.coerceAtLeast(1), "Unknown Artist")
+            for (i in 0 until tracks.size) addCandidate(tracks[i].artist, 1, "Unknown Artist")
+        }
+        SmartField.ALBUM -> {
+            for (i in 0 until albums.size) addCandidate(albums[i].album, albums[i].trackCount.coerceAtLeast(1), "Unknown Album")
+            for (i in 0 until tracks.size) addCandidate(tracks[i].album, 1, "Unknown Album")
+        }
+        SmartField.ALBUM_ARTIST -> {
+            for (i in 0 until albumArtists.size) addCandidate(albumArtists[i].artist, albumArtists[i].trackCount.coerceAtLeast(1), "Unknown Artist")
+            for (i in 0 until tracks.size) addCandidate(tracks[i].albumArtist, 1, "Unknown Artist")
+        }
+        SmartField.COMPOSER -> {
+            for (i in 0 until composers.size) addCandidate(composers[i].artist, composers[i].trackCount.coerceAtLeast(1))
+            for (i in 0 until tracks.size) addCandidate(tracks[i].composer, 1)
+        }
+        SmartField.GENRE -> {
+            for (i in 0 until genres.size) addCandidate(genres[i].genre, genres[i].trackCount.coerceAtLeast(1), "Unknown Genre")
+            for (i in 0 until tracks.size) addCandidate(tracks[i].genre, 1, "Unknown Genre")
+        }
+        SmartField.FOLDER_PATH -> {
+            for (i in 0 until folders.size) addCandidate(folders[i].folderPath, folders[i].trackCount.coerceAtLeast(1))
+        }
+        SmartField.FOLDER_NAME -> {
+            for (i in 0 until folders.size) addCandidate(folders[i].folderName, folders[i].trackCount.coerceAtLeast(1))
+            for (i in 0 until tracks.size) addCandidate(tracks[i].folderName, 1)
+        }
+        SmartField.FILE_NAME -> for (i in 0 until tracks.size) addCandidate(tracks[i].fileName, 1)
+        SmartField.FORMAT -> for (i in 0 until tracks.size) {
+            val f = tracks[i].format.trim()
+            if (f.isNotEmpty()) addCandidate(f.uppercase(), 1)
+        }
+        SmartField.CODEC -> for (i in 0 until tracks.size) addCandidate(tracks[i].codec, 1)
+        SmartField.CONDUCTOR -> for (i in 0 until tracks.size) addCandidate(tracks[i].conductor, 1)
+        SmartField.GROUPING -> for (i in 0 until tracks.size) addCandidate(tracks[i].grouping, 1)
+        SmartField.SUBTITLE -> for (i in 0 until tracks.size) addCandidate(tracks[i].subtitle, 1)
+        SmartField.LANGUAGE -> for (i in 0 until tracks.size) addCandidate(tracks[i].language, 1)
+        SmartField.MUSICAL_KEY -> for (i in 0 until tracks.size) addCandidate(tracks[i].musicalKey, 1)
+        SmartField.ISRC -> for (i in 0 until tracks.size) addCandidate(tracks[i].isrc, 1)
+        SmartField.COPYRIGHT -> for (i in 0 until tracks.size) addCandidate(tracks[i].copyright, 1)
+        SmartField.ENCODER -> for (i in 0 until tracks.size) addCandidate(tracks[i].encoder, 1)
+        SmartField.CUSTOM_TAGS -> for (i in 0 until tracks.size) {
+            val raw = tracks[i].customTags
+            if (raw.isNotEmpty()) {
+                raw.split(',', ';').forEach { part -> addCandidate(part, 1) }
+            }
+        }
+        SmartField.RECORD_LABEL -> for (i in 0 until tracks.size) addCandidate(tracks[i].recordLabel, 1)
+        SmartField.PUBLISHER -> for (i in 0 until tracks.size) addCandidate(tracks[i].publisher, 1)
+        SmartField.YEAR -> {
+            for (i in 0 until years.size) {
+                val y = years[i].year
+                if (y > 0) addCandidate(y.toString(), years[i].trackCount.coerceAtLeast(1))
+            }
+        }
+        SmartField.TITLE -> for (i in 0 until tracks.size) {
+            addCandidate(tracks[i].title, (tracks[i].playCount + 1).coerceAtLeast(1))
+        }
+        else -> return emptyList()
+    }
+
+    if (freqMap.isEmpty()) return emptyList()
+    val result = ArrayList<TextNormalizer.IndexedSuggestion>(freqMap.size)
+    for (acc in freqMap.values) {
+        result.add(
+            TextNormalizer.IndexedSuggestion(
+                value = acc.display,
+                normalized = TextNormalizer.normalizeForSearch(acc.display),
+                frequency = acc.freq
+            )
+        )
+    }
+    if (field == SmartField.YEAR) {
+        result.sortWith { a, b -> (b.value.toIntOrNull() ?: 0).compareTo(a.value.toIntOrNull() ?: 0) }
+    } else {
+        result.sortWith(
+            compareByDescending<TextNormalizer.IndexedSuggestion> { it.frequency }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.value }
+        )
+    }
+    return result
+}
+
+internal fun computeAutocompleteSuggestionsCore(
+    field: SmartField,
+    tracks: List<TrackEntity>,
+    artists: List<ArtistSummary>,
+    albums: List<AlbumSummary>,
+    albumArtists: List<ArtistSummary>,
+    composers: List<ArtistSummary>,
+    genres: List<GenreSummary>,
+    folders: List<FolderSummary>,
+    years: List<YearSummary>
+): List<String> =
+    computeAutocompleteSuggestionsIndexedCore(
+        field = field,
+        tracks = tracks,
+        artists = artists,
+        albums = albums,
+        albumArtists = albumArtists,
+        composers = composers,
+        genres = genres,
+        folders = folders,
+        years = years
+    ).map { it.value }
+

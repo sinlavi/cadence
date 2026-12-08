@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -19,9 +20,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +72,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -88,6 +93,7 @@ import com.example.ui.components.cadencePressScale
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.icons.AppIcons
+import com.example.ui.theme.CadenceMotion
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -1210,25 +1216,40 @@ internal fun TimelineSyncEditorContent(
                                 val rowBgColor by animateColorAsState(
                                     targetValue = when {
                                         isFocused -> ext.primaryContainer.copy(alpha = 0.28f)
-                                        isLive -> ext.secondaryContainer.copy(alpha = 0.22f)
+                                        isLive -> ext.secondaryContainer.copy(alpha = 0.24f)
                                         else -> MaterialTheme.colors.surface
                                     },
-                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                                    animationSpec = if (reduceMotion) snap() else tween(220, easing = CadenceMotion.DecelCurve),
                                     label = "sync_row_bg"
                                 )
                                 val focusBarWidth by animateDpAsState(
-                                    targetValue = if (isFocused) 3.dp else 0.dp,
-                                    animationSpec = if (reduceMotion) snap() else tween(180, easing = FastOutSlowInEasing),
+                                    targetValue = when {
+                                        isFocused -> 3.5.dp
+                                        isLive -> 2.5.dp
+                                        else -> 0.dp
+                                    },
+                                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
                                     label = "sync_focus_bar_width"
+                                )
+                                val rowFocusScale by animateFloatAsState(
+                                    targetValue = if (isFocused || isLive) 1.012f else 1f,
+                                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
+                                    label = "sync_row_scale"
                                 )
                                 val lineTextColor by animateColorAsState(
                                     targetValue = if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface,
-                                    animationSpec = if (reduceMotion) snap() else tween(200, easing = FastOutSlowInEasing),
+                                    animationSpec = if (reduceMotion) snap() else tween(200, easing = CadenceMotion.DecelCurve),
                                     label = "sync_line_text_color"
                                 )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .height(IntrinsicSize.Min)
+                                        .graphicsLayer {
+                                            scaleX = rowFocusScale
+                                            scaleY = rowFocusScale
+                                            transformOrigin = TransformOrigin(0f, 0.5f)
+                                        }
                                         .background(rowBgColor)
                                         .clickable { onSelectedLineIdxChange(idx) }
                                         .testTag("sync_line_row_$idx")
@@ -1236,7 +1257,8 @@ internal fun TimelineSyncEditorContent(
                                     Box(
                                         modifier = Modifier
                                             .width(focusBarWidth)
-                                            .background(MaterialTheme.colors.primary)
+                                            .fillMaxHeight()
+                                            .background(if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.secondary)
                                     )
                                     Column(
                                         modifier = Modifier

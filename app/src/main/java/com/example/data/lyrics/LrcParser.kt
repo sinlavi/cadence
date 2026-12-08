@@ -59,7 +59,7 @@ object LrcParser {
                 continue
             }
 
-            val trimmed = normalizedInput.substring(tStart, tEnd)
+            val trimmed = if (tStart == 0 && tEnd == len) normalizedInput else normalizedInput.substring(tStart, tEnd)
             val tLen = trimmed.length
 
             // Fast metadata tag check without regex allocation
@@ -81,6 +81,71 @@ object LrcParser {
                     }
                 } else if (colonIdx == 7 && trimmed.regionMatches(1, "offset", 0, 6, ignoreCase = true)) {
                     offsetMs = trimSubstring(trimmed, 8, tLen - 1).toLongOrNull() ?: 0L
+                    if (lineEnd == len) break
+                    continue
+                }
+            }
+
+            // Fast path: standard leading [mm:ss.xx] or chained [mm:ss.xx][mm:ss.yy] without mid-line timestamps
+            if (trimmed[0] == '[') {
+                var pos = 0
+                var fastTimesCount = 0
+                var fastT0 = 0L
+                var fastT1 = 0L
+                var fastExtra: ArrayList<Long>? = null
+                while (pos < tLen && trimmed[pos] == '[') {
+                    val bracketEnd = trimmed.indexOf(']', pos + 1)
+                    if (bracketEnd < 0) break
+                    val parsedMs = tryParseStandardTimestamp(trimmed, pos + 1, bracketEnd)
+                    if (parsedMs < 0L) break
+                    val ms = (parsedMs + offsetMs).coerceAtLeast(0L)
+                    when (fastTimesCount) {
+                        0 -> fastT0 = ms
+                        1 -> fastT1 = ms
+                        else -> {
+                            val list = fastExtra ?: ArrayList<Long>(4).also {
+                                it.add(fastT0)
+                                it.add(fastT1)
+                                fastExtra = it
+                            }
+                            list.add(ms)
+                        }
+                    }
+                    fastTimesCount++
+                    pos = bracketEnd + 1
+                }
+                if (fastTimesCount > 0 && (pos >= tLen || trimmed.indexOf('[', pos) < 0)) {
+                    anySynced = true
+                    val contentPart = if (pos >= tLen) "" else trimSubstring(trimmed, pos, tLen)
+                    val words = if (contentPart.indexOf('<') >= 0) parseEnhancedWords(contentPart, offsetMs) else emptyList()
+                    val cleanText = if (words.isNotEmpty()) words.joinToString("") { it.text }.trim() else contentPart
+                    if (fastTimesCount == 1) {
+                        if (fastT0 < lastSyncedTimeMs) alreadySorted = false
+                        lastSyncedTimeMs = fastT0
+                        parsedLines.add(
+                            LrcLine(
+                                id = "lrc_${batchId}_${lineSeq++}",
+                                timeMs = fastT0,
+                                text = cleanText,
+                                words = words
+                            )
+                        )
+                    } else if (fastTimesCount == 2) {
+                        if (fastT0 < lastSyncedTimeMs) alreadySorted = false
+                        lastSyncedTimeMs = fastT0
+                        parsedLines.add(LrcLine(id = "lrc_${batchId}_${lineSeq++}", timeMs = fastT0, text = cleanText, words = words))
+                        if (fastT1 < lastSyncedTimeMs) alreadySorted = false
+                        lastSyncedTimeMs = fastT1
+                        parsedLines.add(LrcLine(id = "lrc_${batchId}_${lineSeq++}", timeMs = fastT1, text = cleanText, words = words))
+                    } else {
+                        val list = fastExtra!!
+                        for (i in 0 until list.size) {
+                            val ms = list[i]
+                            if (ms < lastSyncedTimeMs) alreadySorted = false
+                            lastSyncedTimeMs = ms
+                            parsedLines.add(LrcLine(id = "lrc_${batchId}_${lineSeq++}", timeMs = ms, text = cleanText, words = words))
+                        }
+                    }
                     if (lineEnd == len) break
                     continue
                 }
@@ -152,7 +217,7 @@ object LrcParser {
                     contentBuilder.toString().trim()
                 }
 
-                val words = parseEnhancedWords(contentPart, offsetMs)
+                val words = if (contentPart.indexOf('<') >= 0) parseEnhancedWords(contentPart, offsetMs) else emptyList()
                 val cleanText = if (words.isNotEmpty()) {
                     words.joinToString("") { it.text }.trim()
                 } else {
@@ -229,6 +294,50 @@ object LrcParser {
             lines = finalLines,
             isSynced = anySynced && finalLines.isNotEmpty()
         )
+    }
+
+    private fun tryParseStandardTimestamp(s: String, start: Int, end: Int): Long {
+        if (end - start < 4) return -1L
+        var i = start
+        // Parse 1..3 minute digits
+        var mins = 0L
+        var minDigits = 0
+        while (i < end && minDigits < 3) {
+            val d = s[i] - '0'
+            if (d !in 0..9) break
+            mins = mins * 10L + d
+            minDigits++
+            i++
+        }
+        if (minDigits == 0 || i >= end || s[i] != ':') return -1L
+        i++
+        // Parse exact 2 second digits
+        if (i + 2 > end) return -1L
+        val s1 = s[i] - '0'
+        val s2 = s[i + 1] - '0'
+        if (s1 !in 0..9 || s2 !in 0..9) return -1L
+        val secs = s1 * 10L + s2
+        i += 2
+        if (i == end) {
+            return (mins * 60_000L) + (secs * 1_000L)
+        }
+        val sep = s[i]
+        if (sep != '.' && sep != ':') return -1L
+        i++
+        val fracLen = end - i
+        if (fracLen !in 1..3) return -1L
+        var frac = 0L
+        for (j in i until end) {
+            val d = s[j] - '0'
+            if (d !in 0..9) return -1L
+            frac = frac * 10L + d
+        }
+        val fracMs = when (fracLen) {
+            1 -> frac * 100L
+            2 -> frac * 10L
+            else -> frac
+        }
+        return (mins * 60_000L) + (secs * 1_000L) + fracMs
     }
 
     private fun trimSubstring(s: String, start: Int, end: Int): String {

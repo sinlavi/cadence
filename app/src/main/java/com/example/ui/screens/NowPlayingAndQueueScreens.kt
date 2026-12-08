@@ -21,6 +21,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -145,6 +146,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -255,9 +257,11 @@ import com.example.ui.components.ArtworkKind
 import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.theme.CadenceMotion
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -4108,11 +4112,25 @@ private fun InlineLyricsLazyList(
 
     LaunchedEffect(activeLineIdx, showInlineLyrics, inlineSelectionMode) {
         if (showInlineLyrics && !inlineSelectionMode && activeLineIdx in lines.indices) {
-            val targetIdx = (activeLineIdx - 2).coerceAtLeast(0)
+            val viewportHeight = lyricsListState.layoutInfo.viewportSize.height
             if (ext.isLiteSpeed || ext.config.reducedMotion) {
-                lyricsListState.scrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    lyricsListState.scrollToItem(
+                        index = activeLineIdx,
+                        scrollOffset = -(viewportHeight * 0.34f).roundToInt()
+                    )
+                } else {
+                    lyricsListState.scrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                }
             } else {
-                lyricsListState.animateScrollToItem(targetIdx)
+                if (viewportHeight > 0) {
+                    lyricsListState.animateScrollToItem(
+                        index = activeLineIdx,
+                        scrollOffset = -(viewportHeight * 0.34f).roundToInt()
+                    )
+                } else {
+                    lyricsListState.animateScrollToItem((activeLineIdx - 2).coerceAtLeast(0))
+                }
             }
         }
     }
@@ -4153,32 +4171,53 @@ private fun InlineLyricsLazyList(
             ) { idx, line ->
                 val isActive = idx == activeLineIdx
                 val isLineSelected = idx in selectedInlineIndices
+                val distance = if (isSynced && activeLineIdx >= 0) abs(idx - activeLineIdx) else 1
                 val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
                 val rowBg by animateColorAsState(
                     targetValue = when {
                         isLineSelected -> ext.primaryContainer.copy(alpha = 0.55f)
-                        isActive && karaokeEnabled -> accentColor.copy(alpha = 0.14f)
-                        isActive -> accentColor.copy(alpha = 0.08f)
+                        isActive && karaokeEnabled -> accentColor.copy(alpha = 0.16f)
+                        isActive -> accentColor.copy(alpha = 0.11f)
                         else -> Color.Transparent
                     },
-                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
                     label = "inline_lyric_row_bg"
                 )
                 val targetLineColor = when {
                     isLineSelected -> ext.onPrimaryContainer
                     isActive -> accentColor
-                    isSynced -> MaterialTheme.colors.onBackground.copy(alpha = 0.55f)
-                    else -> MaterialTheme.colors.onBackground.copy(alpha = 0.90f)
+                    else -> MaterialTheme.colors.onBackground
                 }
                 val lineTextColor by animateColorAsState(
                     targetValue = targetLineColor,
-                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    animationSpec = if (reduceMotion) snap() else tween(220, easing = CadenceMotion.DecelCurve),
                     label = "inline_lyric_text_color"
                 )
+                val targetAlpha = when {
+                    isLineSelected || isActive || !isSynced -> 1f
+                    distance == 1 -> 0.78f
+                    distance == 2 -> 0.58f
+                    else -> 0.42f
+                }
+                val lineFocusAlpha by animateFloatAsState(
+                    targetValue = targetAlpha,
+                    animationSpec = if (reduceMotion) snap() else tween(240, easing = CadenceMotion.DecelCurve),
+                    label = "inline_lyric_focus_alpha"
+                )
+                val targetScale = when {
+                    isActive && !inlineSelectionMode -> 1.04f
+                    !isSynced || distance <= 1 -> 1f
+                    else -> 0.985f
+                }
                 val lineFocusScale by animateFloatAsState(
-                    targetValue = if (isActive && !inlineSelectionMode) 1.025f else 1f,
-                    animationSpec = if (reduceMotion) snap() else tween(220, easing = FastOutSlowInEasing),
+                    targetValue = targetScale,
+                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
                     label = "inline_lyric_focus_scale"
+                )
+                val indicatorHeight by animateDpAsState(
+                    targetValue = if (isActive && !inlineSelectionMode) 22.dp else 0.dp,
+                    animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
+                    label = "inline_lyric_bar_height"
                 )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -4187,8 +4226,10 @@ private fun InlineLyricsLazyList(
                             .graphicsLayer {
                                 scaleX = lineFocusScale
                                 scaleY = lineFocusScale
+                                alpha = lineFocusAlpha
+                                transformOrigin = TransformOrigin(0f, 0.5f)
                             }
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(rowBg)
                             .combinedClickable(
                                 onClick = {
@@ -4205,9 +4246,19 @@ private fun InlineLyricsLazyList(
                                     contextMenuLineIdx = idx
                                 }
                             )
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (isSynced && !inlineSelectionMode && indicatorHeight > 0.5.dp) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(indicatorHeight)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         if (isActive && karaokeEnabled && isSynced && !isLineSelected && line.text.isNotBlank()) {
                             KaraokeSweepText(
                                 line = line,
@@ -4215,7 +4266,7 @@ private fun InlineLyricsLazyList(
                                 trackDurationMs = lyricsProgress.durationMs,
                                 positionMs = lyricsProgress.positionMs,
                                 activeColor = accentColor,
-                                inactiveColor = MaterialTheme.colors.onBackground.copy(alpha = 0.45f),
+                                inactiveColor = MaterialTheme.colors.onBackground.copy(alpha = 0.48f),
                                 style = MaterialTheme.typography.h6,
                                 modifier = Modifier.weight(1f)
                             )

@@ -1112,20 +1112,22 @@ class UxAndPerformanceTransformTest {
     }
 
     @Test
-    fun `smart search condition autocomplete shows at most one matching suggestion`() {
-        var condition = com.example.core.model.SmartCondition(
-            id = "cond_auto",
-            field = com.example.core.model.SmartField.ARTIST,
-            operator = com.example.core.model.SmartOperator.CONTAINS,
-            value = ""
+    fun `smart search condition autocomplete shows ranked context dropdown and applies selection`() {
+        val conditionState = androidx.compose.runtime.mutableStateOf(
+            com.example.core.model.SmartCondition(
+                id = "cond_auto",
+                field = com.example.core.model.SmartField.ARTIST,
+                operator = com.example.core.model.SmartOperator.CONTAINS,
+                value = ""
+            )
         )
 
         composeRule.setContent {
             CadenceTheme(themeConfig = ThemeConfig()) {
                 com.example.ui.screens.ConditionRowEditor(
-                    condition = condition,
-                    suggestions = listOf("Muse", "Musicians Guild", "Mushroomhead"),
-                    onUpdate = { condition = it },
+                    condition = conditionState.value,
+                    suggestions = listOf("Muse", "Musicians Guild", "Mushroomhead", "Coldplay"),
+                    onUpdate = { conditionState.value = it },
                     onDelete = {}
                 )
             }
@@ -1136,9 +1138,16 @@ class UxAndPerformanceTransformTest {
         composeRule.onNodeWithTag("smart_condition_value_cond_auto").performTextInput("Mus")
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("smart_autocomplete_cond_auto_dropdown").assertIsDisplayed()
         composeRule.onNodeWithText("Muse").assertIsDisplayed()
-        composeRule.onNodeWithText("Musicians Guild").assertDoesNotExist()
-        composeRule.onNodeWithText("Mushroomhead").assertDoesNotExist()
+        composeRule.onNodeWithText("Musicians Guild").assertIsDisplayed()
+        composeRule.onNodeWithText("Mushroomhead").assertIsDisplayed()
+        composeRule.onNodeWithText("Coldplay").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Musicians Guild").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Musicians Guild", conditionState.value.value)
+        composeRule.onNodeWithTag("smart_autocomplete_cond_auto_dropdown").assertDoesNotExist()
     }
 
     @Test

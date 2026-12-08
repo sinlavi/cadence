@@ -48,33 +48,121 @@ object SmartPlaylistEvaluator {
         return SimpleSQLiteQuery(sql, args.toTypedArray())
     }
 
+    private val LOSSLESS_FORMATS_SET = hashSetOf(
+        "FLAC", "ALAC", "WAV", "AIFF", "APE", "WV", "DSD", "DSF", "DFF"
+    )
+
+    private class CompiledCondition(
+        val cond: SmartCondition,
+        val needle: String,
+        val normNeedle: String,
+        val normTokens: List<String>,
+        val tokenList: List<String>,
+        val n1: Double,
+        val n2: Double,
+        val lowBound: Double,
+        val highBound: Double
+    )
+
+    private class CompiledRuleGroup(
+        val combinator: SmartCombinator,
+        val conditions: List<CompiledCondition>,
+        val childGroups: List<CompiledRuleGroup>
+    )
+
+    private fun compileInMemoryGroup(group: SmartRuleGroup): CompiledRuleGroup {
+        val compiledConds = if (group.conditions.isEmpty()) {
+            emptyList()
+        } else {
+            ArrayList<CompiledCondition>(group.conditions.size).apply {
+                for (cond in group.conditions) {
+                    val needle = cond.value.trim()
+                    val isText = cond.field.kind == SmartFieldKind.TEXT
+                    val needsNorm = isText && (cond.operator == SmartOperator.CONTAINS || cond.operator == SmartOperator.NOT_CONTAINS)
+                    val normNeedle = if (needsNorm && needle.isNotEmpty()) TextNormalizer.normalizeForSearch(needle) else ""
+                    val normTokens = if (normNeedle.isNotEmpty()) TextNormalizer.splitSearchTokens(normNeedle) else emptyList()
+                    val tokenList = if (isText && (cond.operator == SmartOperator.IS_ANY_OF || cond.operator == SmartOperator.IS_NONE_OF)) {
+                        parseTokenList(cond.value)
+                    } else {
+                        emptyList()
+                    }
+                    val n1 = if (cond.field.kind == SmartFieldKind.NUMBER) cond.value.toDoubleOrNull() ?: 0.0 else 0.0
+                    val n2 = if (cond.field.kind == SmartFieldKind.NUMBER) cond.secondValue.toDoubleOrNull() ?: n1 else 0.0
+                    add(
+                        CompiledCondition(
+                            cond = cond,
+                            needle = needle,
+                            normNeedle = normNeedle,
+                            normTokens = normTokens,
+                            tokenList = tokenList,
+                            n1 = n1,
+                            n2 = n2,
+                            lowBound = minOf(n1, n2),
+                            highBound = maxOf(n1, n2)
+                        )
+                    )
+                }
+            }
+        }
+        val compiledChildren = if (group.childGroups.isEmpty()) {
+            emptyList()
+        } else {
+            group.childGroups.map { compileInMemoryGroup(it) }
+        }
+        return CompiledRuleGroup(group.combinator, compiledConds, compiledChildren)
+    }
+
     fun evaluateInMemory(
         tracks: List<TrackEntity>,
         definition: SmartPlaylistDefinition,
         nowMs: Long = System.currentTimeMillis()
     ): List<TrackEntity> {
-        val filtered = tracks.filter { track ->
-            track.isAvailable && matchesGroup(track, definition.rootGroup, nowMs)
+        if (tracks.isEmpty()) return emptyList()
+        val compiledRoot = compileInMemoryGroup(definition.rootGroup)
+        val nowSec = nowMs / 1000L
+        val filtered = ArrayList<TrackEntity>(minOf(tracks.size, 256))
+        for (i in 0 until tracks.size) {
+            val track = tracks[i]
+            if (track.isAvailable && matchesCompiledGroup(track, compiledRoot, nowMs, nowSec)) {
+                filtered.add(track)
+            }
         }
-        val sorted = sortInMemory(filtered, definition.sorts)
         val limit = definition.maxResults.coerceIn(1, 10_000)
-        return if (sorted.size > limit) sorted.take(limit) else sorted
+        if (filtered.isEmpty()) return emptyList()
+        return sortInMemory(filtered, definition.sorts, limit)
     }
 
-    private fun matchesGroup(track: TrackEntity, group: SmartRuleGroup, nowMs: Long): Boolean {
-        val condResults = group.conditions.map { cond ->
-            val matched = matchesCondition(track, cond, nowMs)
-            if (cond.exclude) !matched else matched
-        }
-        val childResults = group.childGroups.map { child ->
-            matchesGroup(track, child, nowMs)
-        }
-        val allResults = condResults + childResults
-        if (allResults.isEmpty()) return true
-        return if (group.combinator == SmartCombinator.ALL) {
-            allResults.all { it }
+    private fun matchesCompiledGroup(
+        track: TrackEntity,
+        group: CompiledRuleGroup,
+        nowMs: Long,
+        nowSec: Long
+    ): Boolean {
+        val condCount = group.conditions.size
+        val childCount = group.childGroups.size
+        if (condCount == 0 && childCount == 0) return true
+        if (group.combinator == SmartCombinator.ALL) {
+            for (i in 0 until condCount) {
+                val cc = group.conditions[i]
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec)
+                val effective = if (cc.cond.exclude) !matched else matched
+                if (!effective) return false
+            }
+            for (i in 0 until childCount) {
+                if (!matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec)) return false
+            }
+            return true
         } else {
-            allResults.any { it }
+            for (i in 0 until condCount) {
+                val cc = group.conditions[i]
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec)
+                val effective = if (cc.cond.exclude) !matched else matched
+                if (effective) return true
+            }
+            for (i in 0 until childCount) {
+                if (matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec)) return true
+            }
+            return false
         }
     }
 
@@ -87,13 +175,46 @@ object SmartPlaylistEvaluator {
             .toList()
 
     private fun isLosslessOrHiRes(track: TrackEntity): Boolean {
-        val fmt = track.format.trim().uppercase()
-        return fmt in setOf("FLAC", "ALAC", "WAV", "AIFF", "APE", "WV", "DSD", "DSF", "DFF") ||
-            track.bitDepth >= 24 ||
-            track.sampleRateHz >= 48_000
+        if (track.bitDepth >= 24 || track.sampleRateHz >= 48_000) return true
+        val raw = track.format
+        if (raw.isEmpty()) return false
+        val trimmed = raw.trim()
+        return when (trimmed.length) {
+            2 -> trimmed.equals("WV", ignoreCase = true)
+            3 -> trimmed.equals("WAV", ignoreCase = true) ||
+                trimmed.equals("APE", ignoreCase = true) ||
+                trimmed.equals("DSD", ignoreCase = true) ||
+                trimmed.equals("DSF", ignoreCase = true) ||
+                trimmed.equals("DFF", ignoreCase = true)
+            4 -> trimmed.equals("FLAC", ignoreCase = true) ||
+                trimmed.equals("ALAC", ignoreCase = true) ||
+                trimmed.equals("AIFF", ignoreCase = true)
+            else -> trimmed.uppercase() in LOSSLESS_FORMATS_SET
+        }
     }
 
-    private fun matchesCondition(track: TrackEntity, cond: SmartCondition, nowMs: Long): Boolean {
+    private fun isPureAscii(s: String): Boolean {
+        for (i in 0 until s.length) {
+            if (s[i].code >= 128) return false
+        }
+        return true
+    }
+
+    private fun isAsciiSingleToken(s: String): Boolean {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (c.code >= 128 || c == ' ') return false
+        }
+        return true
+    }
+
+    private fun matchesCompiledCondition(
+        track: TrackEntity,
+        cc: CompiledCondition,
+        nowMs: Long,
+        nowSec: Long
+    ): Boolean {
+        val cond = cc.cond
         return when (cond.field.kind) {
             SmartFieldKind.PRESENCE_BOOL -> {
                 val present = when (cond.field) {
@@ -153,25 +274,37 @@ object SmartPlaylistEvaluator {
                     SmartField.CODEC -> track.codec
                     else -> ""
                 }
-                val needle = cond.value.trim()
+                val needle = cc.needle
                 val hay = raw.trim()
                 when (cond.operator) {
-                    SmartOperator.CONTAINS -> needle.isEmpty() ||
-                        hay.contains(needle, ignoreCase = true) ||
-                        TextNormalizer.normalizeForSearch(hay).contains(TextNormalizer.normalizeForSearch(needle))
-                    SmartOperator.NOT_CONTAINS -> needle.isNotEmpty() &&
-                        !hay.contains(needle, ignoreCase = true) &&
-                        !TextNormalizer.normalizeForSearch(hay).contains(TextNormalizer.normalizeForSearch(needle))
+                    SmartOperator.CONTAINS -> {
+                        if (needle.isEmpty()) true
+                        else if (hay.contains(needle, ignoreCase = true)) true
+                        else if (isAsciiSingleToken(cc.normNeedle) && isPureAscii(hay)) false
+                        else {
+                            val normHay = TextNormalizer.normalizeForSearch(hay)
+                            TextNormalizer.matchesAllSearchTokens(normHay, cc.normNeedle, cc.normTokens)
+                        }
+                    }
+                    SmartOperator.NOT_CONTAINS -> {
+                        if (needle.isEmpty()) false
+                        else if (hay.contains(needle, ignoreCase = true)) false
+                        else if (isAsciiSingleToken(cc.normNeedle) && isPureAscii(hay)) true
+                        else {
+                            val normHay = TextNormalizer.normalizeForSearch(hay)
+                            !TextNormalizer.matchesAllSearchTokens(normHay, cc.normNeedle, cc.normTokens)
+                        }
+                    }
                     SmartOperator.EQUALS -> hay.equals(needle, ignoreCase = true)
                     SmartOperator.NOT_EQUALS -> !hay.equals(needle, ignoreCase = true)
                     SmartOperator.STARTS_WITH -> hay.startsWith(needle, ignoreCase = true)
                     SmartOperator.ENDS_WITH -> hay.endsWith(needle, ignoreCase = true)
                     SmartOperator.IS_ANY_OF -> {
-                        val tokens = parseTokenList(cond.value)
+                        val tokens = cc.tokenList
                         tokens.isEmpty() || tokens.any { hay.equals(it, ignoreCase = true) }
                     }
                     SmartOperator.IS_NONE_OF -> {
-                        val tokens = parseTokenList(cond.value)
+                        val tokens = cc.tokenList
                         tokens.isEmpty() || tokens.none { hay.equals(it, ignoreCase = true) }
                     }
                     SmartOperator.IS_EMPTY -> hay.isEmpty()
@@ -180,9 +313,8 @@ object SmartPlaylistEvaluator {
                 }
             }
             SmartFieldKind.NUMBER -> {
-                val value = numericFieldValue(track, cond.field, nowMs)
-                val n1 = cond.value.toDoubleOrNull() ?: 0.0
-                val n2 = cond.secondValue.toDoubleOrNull() ?: n1
+                val value = numericFieldValue(track, cond.field, nowMs, nowSec)
+                val n1 = cc.n1
                 when (cond.operator) {
                     SmartOperator.EQUALS -> value == n1
                     SmartOperator.NOT_EQUALS -> value != n1
@@ -196,7 +328,7 @@ object SmartPlaylistEvaluator {
                         if (cond.field == SmartField.LAST_PLAYED_DAYS_AGO) track.lastPlayedAt > 0L && value <= n1
                         else value <= n1
                     }
-                    SmartOperator.BETWEEN -> value in minOf(n1, n2)..maxOf(n1, n2)
+                    SmartOperator.BETWEEN -> value in cc.lowBound..cc.highBound
                     SmartOperator.IS_EMPTY -> value == 0.0
                     SmartOperator.IS_NOT_EMPTY -> value > 0.0
                     else -> value >= n1
@@ -205,8 +337,12 @@ object SmartPlaylistEvaluator {
         }
     }
 
-    private fun numericFieldValue(track: TrackEntity, field: SmartField, nowMs: Long): Double {
-        val nowSec = nowMs / 1000L
+    private fun numericFieldValue(
+        track: TrackEntity,
+        field: SmartField,
+        nowMs: Long,
+        nowSec: Long = nowMs / 1000L
+    ): Double {
         return when (field) {
             SmartField.PLAY_COUNT -> track.playCount.toDouble()
             SmartField.SKIP_COUNT -> track.skipCount.toDouble()
@@ -237,10 +373,15 @@ object SmartPlaylistEvaluator {
         }
     }
 
-    private fun sortInMemory(tracks: List<TrackEntity>, sorts: List<SmartSortSpec>): List<TrackEntity> {
+    private fun sortInMemory(
+        tracks: MutableList<TrackEntity>,
+        sorts: List<SmartSortSpec>,
+        limit: Int
+    ): List<TrackEntity> {
         val effective = sorts.ifEmpty { listOf(SmartSortSpec(SortField.TITLE, SortDirection.ASC)) }
         val comparator = Comparator<TrackEntity> { a, b ->
-            for (spec in effective) {
+            for (i in 0 until effective.size) {
+                val spec = effective[i]
                 val cmp = when (spec.field) {
                     SortField.TITLE -> String.CASE_INSENSITIVE_ORDER.compare(a.title, b.title)
                     SortField.ARTIST -> String.CASE_INSENSITIVE_ORDER.compare(a.artist, b.artist)
@@ -274,7 +415,8 @@ object SmartPlaylistEvaluator {
             }
             0
         }
-        return tracks.sortedWith(comparator)
+        tracks.sortWith(comparator)
+        return if (tracks.size > limit) tracks.subList(0, limit).toList() else tracks
     }
 
     fun buildLibraryQuery(

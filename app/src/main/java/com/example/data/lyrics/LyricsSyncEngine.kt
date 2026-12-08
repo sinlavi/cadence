@@ -490,6 +490,49 @@ class LyricsSyncEngine(
             return null
         }
 
+        private class CachedSweepTokens(
+            val tokens: List<String>,
+            val weights: FloatArray,
+            val isBlankFlags: BooleanArray,
+            val totalWeight: Float
+        )
+
+        private val sweepTokenCache = java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, CachedSweepTokens>(256, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedSweepTokens>?): Boolean {
+                    return size > 512
+                }
+            }
+        )
+
+        private fun getCachedSweepTokens(text: String): CachedSweepTokens {
+            if (text.length <= 256) {
+                sweepTokenCache[text]?.let { return it }
+            }
+            val tokens = splitPreservingWhitespace(text)
+            val weights = FloatArray(tokens.size)
+            val blanks = BooleanArray(tokens.size)
+            var sum = 0f
+            for (i in 0 until tokens.size) {
+                val tok = tokens[i]
+                val blank = tok.isBlank()
+                blanks[i] = blank
+                val w = if (blank) 0.35f else tok.length.toFloat().coerceAtLeast(1f)
+                weights[i] = w
+                sum += w
+            }
+            val entry = CachedSweepTokens(
+                tokens = tokens,
+                weights = weights,
+                isBlankFlags = blanks,
+                totalWeight = sum.coerceAtLeast(1f)
+            )
+            if (text.length <= 256) {
+                sweepTokenCache[text] = entry
+            }
+            return entry
+        }
+
         fun computeSmartWordSweep(
             line: LrcLine,
             nextLineTimeMs: Long?,
@@ -500,20 +543,30 @@ class LyricsSyncEngine(
             val rawEndMs = nextLineTimeMs ?: trackDurationMs.takeIf { it > startMs } ?: (startMs + 4_000L)
             val spanMs = (rawEndMs - startMs).coerceAtLeast(350L)
 
-            if (line.words.isNotEmpty()) {
-                return line.words.mapIndexed { idx, w ->
+            val words = line.words
+            if (words.isNotEmpty()) {
+                val count = words.size
+                val out = ArrayList<KaraokeTokenProgress>(count)
+                for (idx in 0 until count) {
+                    val w = words[idx]
                     val wStart = w.timeMs
-                    val wEnd = line.words.getOrNull(idx + 1)?.timeMs?.coerceAtLeast(wStart + 80L)
-                        ?: rawEndMs.coerceAtLeast(wStart + 250L)
+                    val wEnd = if (idx + 1 < count) {
+                        words[idx + 1].timeMs.coerceAtLeast(wStart + 80L)
+                    } else {
+                        rawEndMs.coerceAtLeast(wStart + 250L)
+                    }
                     val wSpan = (wEnd - wStart).coerceAtLeast(80L)
                     val fill = ((positionMs - wStart).toFloat() / wSpan.toFloat()).coerceIn(0f, 1f)
                     val isCurrent = positionMs in wStart until wEnd
-                    KaraokeTokenProgress(
-                        text = w.text,
-                        fillFraction = fill,
-                        isCurrent = isCurrent
+                    out.add(
+                        KaraokeTokenProgress(
+                            text = w.text,
+                            fillFraction = fill,
+                            isCurrent = isCurrent
+                        )
                     )
                 }
+                return out
             }
 
             val text = line.text
@@ -522,34 +575,40 @@ class LyricsSyncEngine(
             val estimatedVocalSpanMs = spanMs.coerceAtMost(maxOf(1_600L, text.length * 115L).coerceAtMost(5_500L))
             val overallProgress = ((positionMs - startMs).toFloat() / estimatedVocalSpanMs.toFloat()).coerceIn(0f, 1f)
 
-            val tokens = splitPreservingWhitespace(text)
-            val totalWeight = tokens.sumOf { tok ->
-                if (tok.isBlank()) 0.35 else tok.length.toDouble().coerceAtLeast(1.0)
-            }.toFloat().coerceAtLeast(1f)
+            val cached = getCachedSweepTokens(text)
+            val tokens = cached.tokens
+            val weights = cached.weights
+            val blanks = cached.isBlankFlags
+            val targetWeight = overallProgress * cached.totalWeight
+            val out = ArrayList<KaraokeTokenProgress>(tokens.size)
 
             var cursorWeight = 0f
-            val targetWeight = overallProgress * totalWeight
-            return tokens.map { tok ->
-                val weight = if (tok.isBlank()) 0.35f else tok.length.toFloat().coerceAtLeast(1f)
+            for (i in 0 until tokens.size) {
+                val weight = weights[i]
                 val endWeight = cursorWeight + weight
                 val fill = ((targetWeight - cursorWeight) / weight).coerceIn(0f, 1f)
-                val isCurrent = !tok.isBlank() && targetWeight >= cursorWeight && targetWeight <= endWeight
+                val isCurrent = !blanks[i] && targetWeight >= cursorWeight && targetWeight <= endWeight
                 cursorWeight = endWeight
-                KaraokeTokenProgress(
-                    text = tok,
-                    fillFraction = fill,
-                    isCurrent = isCurrent
+                out.add(
+                    KaraokeTokenProgress(
+                        text = tokens[i],
+                        fillFraction = fill,
+                        isCurrent = isCurrent
+                    )
                 )
             }
+            return out
         }
 
         private fun splitPreservingWhitespace(text: String): List<String> {
-            val result = ArrayList<String>()
+            val result = ArrayList<String>(12)
             var i = 0
-            while (i < text.length) {
+            val len = text.length
+            while (i < len) {
                 val isSpace = text[i].isWhitespace()
                 val start = i
-                while (i < text.length && text[i].isWhitespace() == isSpace) {
+                i++
+                while (i < len && text[i].isWhitespace() == isSpace) {
                     i++
                 }
                 result.add(text.substring(start, i))

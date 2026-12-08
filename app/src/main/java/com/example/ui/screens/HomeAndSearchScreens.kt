@@ -132,6 +132,7 @@ import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceCollectionCard
 import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CadencePullRefreshBox
 import com.example.ui.components.CadenceSectionHeader
 import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.components.CadenceTopTabStrip
@@ -154,6 +155,7 @@ import com.example.ui.components.SelectAllMiniFab
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.TrackListItem
+import com.example.ui.components.cadenceAnimateItem
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
@@ -2083,6 +2085,7 @@ fun SearchScreen(
     val history by viewModel.searchHistory.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isLibraryRefreshing.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
@@ -2349,7 +2352,12 @@ fun SearchScreen(
             modifier = Modifier.testTag("search_input")
         )
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        CadencePullRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.pullToScanLibrary() },
+            indicatorTag = "search_pull_refresh",
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
         if (query.isBlank()) {
             if (history.isNotEmpty()) {
                 LazyColumn(
@@ -2427,7 +2435,10 @@ fun SearchScreen(
                     subtitle = "Search titles, artists, albums, playlists, folders, and normalized Persian/Arabic/Latin text.",
                     actionLabel = "Smart Search",
                     onAction = { onOpenSmartSearch(defaultSmartField) },
-                    icon = Icons.Default.Search
+                    icon = Icons.Default.Search,
+                    scrollable = true,
+                    minHeight = 220.dp,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         } else {
@@ -2450,6 +2461,7 @@ fun SearchScreen(
                     selectedTrackIds = selectedTrackIds,
                     selectedCollectionKeys = selectedCollectionKeys,
                     selectionActive = isSelectionActive,
+                    animateItems = !(ext.isLiteSpeed || ext.config.reducedMotion),
                     onToggleTrackSelect = { trackId ->
                         selectedTrackIds = if (trackId in selectedTrackIds) selectedTrackIds - trackId else selectedTrackIds + trackId
                     },
@@ -2549,6 +2561,7 @@ private fun LazyListScope.searchResultsItems(
     selectedTrackIds: Set<Long> = emptySet(),
     selectedCollectionKeys: Set<String> = emptySet(),
     selectionActive: Boolean = false,
+    animateItems: Boolean = true,
     onToggleTrackSelect: (Long) -> Unit = {},
     onToggleCollectionSelect: (String) -> Unit = {},
     onCommitSearch: () -> Unit,
@@ -2585,7 +2598,8 @@ private fun LazyListScope.searchResultsItems(
                     }
                 },
                 onLongClick = { onToggleCollectionSelect(key) },
-                onMoreClick = { onCollectionMore(CollectionSheetTarget.Artist(a, false)) }
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Artist(a, false)) },
+                modifier = cadenceAnimateItem(animateItems)
             )
         }
     }
@@ -2615,7 +2629,8 @@ private fun LazyListScope.searchResultsItems(
                     }
                 },
                 onLongClick = { onToggleCollectionSelect(key) },
-                onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(al)) }
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Album(al)) },
+                modifier = cadenceAnimateItem(animateItems)
             )
         }
     }
@@ -2649,7 +2664,8 @@ private fun LazyListScope.searchResultsItems(
                     }
                 },
                 onLongClick = { onToggleCollectionSelect(key) },
-                onMoreClick = { onCollectionMore(CollectionSheetTarget.Playlist(pl)) }
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Playlist(pl)) },
+                modifier = cadenceAnimateItem(animateItems)
             )
         }
     }
@@ -2676,7 +2692,8 @@ private fun LazyListScope.searchResultsItems(
                     }
                 },
                 onLongClick = { onToggleCollectionSelect(key) },
-                onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(f)) }
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Folder(f)) },
+                modifier = cadenceAnimateItem(animateItems)
             )
         }
     }
@@ -2701,6 +2718,7 @@ private fun LazyListScope.searchResultsItems(
             keyPrefix = "sr",
             selectedIds = selectedTrackIds,
             forceSelectionMode = selectionActive,
+            animateItems = animateItems,
             onHeaderAction = onCommitSearch,
             onScrollToTop = onScrollToTop,
             onPlaySongs = { list, idx ->
@@ -2726,6 +2744,7 @@ internal fun LazyListScope.searchTracksResultItems(
     keyPrefix: String = "sr",
     selectedIds: Set<Long> = emptySet(),
     forceSelectionMode: Boolean? = null,
+    animateItems: Boolean = true,
     showHeaderPlayActions: Boolean = true,
     showMoreButton: Boolean = true,
     emptyTitle: String = "No Matching Songs",
@@ -2819,7 +2838,8 @@ internal fun LazyListScope.searchTracksResultItems(
             onMoreClick = { onTrackMore(track) },
             onToggleFavorite = { onToggleFavorite(track) },
             onSwipePlayNext = { onSwipePlayNext(track) },
-            onSwipeAddToQueue = { onSwipeAddToQueue(track) }
+            onSwipeAddToQueue = { onSwipeAddToQueue(track) },
+            modifier = cadenceAnimateItem(animateItems)
         )
     }
 }
