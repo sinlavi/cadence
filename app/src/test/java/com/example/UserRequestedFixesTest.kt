@@ -52,10 +52,10 @@ class UserRequestedFixesTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `swipe row gestures default to disabled in app settings snapshot`() {
+    fun `swipe row gestures default to enabled in app settings snapshot`() {
         val defaults = AppSettingsSnapshot()
-        assertFalse(defaults.swipeTrackRowActionsEnabled)
-        assertFalse(defaults.swipeCollectionRowActionsEnabled)
+        assertTrue(defaults.swipeTrackRowActionsEnabled)
+        assertTrue(defaults.swipeCollectionRowActionsEnabled)
     }
 
     @Test

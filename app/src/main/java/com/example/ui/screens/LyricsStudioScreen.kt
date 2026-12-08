@@ -839,7 +839,7 @@ fun LyricsScreen(
                         CircularProgressIndicator(modifier = Modifier.size(22.dp).padding(4.dp), strokeWidth = 2.dp)
                     }
                     val activeLyricsTrack = track
-                    if (activeLyricsTrack != null) {
+                    if (editorMode != 0 && activeLyricsTrack != null) {
                         val isPlayingThisTrack = isCurrentPlayingTrack && playback.isPlaying
                         IconButton(
                             onClick = {
