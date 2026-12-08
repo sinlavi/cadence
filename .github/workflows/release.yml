@@ -217,21 +217,20 @@ jobs:
           make_latest: true
 
   notify:
-    name: Send unsent releases to Telegram
+    name: Send release to Telegram
     needs: [plan, release]
-    # Runs after a fresh build, or when the build was skipped because the release already exists.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    # Runs after a fresh build, or when a manual run asks to send an existing release again.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.release.result == 'success' || (needs.release.result == 'skipped' && inputs.resend_telegram)) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Send every release that has not been sent yet (oldest first)
+      - name: Send the release to Telegram
         env:
           GH_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-          # A release built in this run, or one the person asked to resend, is sent even if it is marked as sent.
-          FORCE_TAG: ${{ (needs.release.result == 'success' || inputs.resend_telegram) && needs.plan.outputs.tag || '' }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           # Only known for a release built in this run.
           VERSION_CODE: ${{ needs.release.result == 'success' && github.run_number || '' }}
         shell: bash
@@ -254,7 +253,7 @@ jobs:
           fi
 
           cat > "$RUNNER_TEMP/send_telegram.py" <<'PY'
-          """Send every GitHub release that was not sent to Telegram yet, oldest first."""
+          """Send one GitHub release (the new one) to Telegram."""
           import asyncio
           import hashlib
           import html
@@ -267,21 +266,18 @@ jobs:
           import urllib.error
           import urllib.parse
           import urllib.request
-          from datetime import datetime, timezone
           from pathlib import Path
 
           REPO = os.environ["GITHUB_REPOSITORY"]
           SERVER = os.environ["GITHUB_SERVER_URL"]
-          RUN_ID = os.environ["GITHUB_RUN_ID"]
           TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip()
           CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
           API_ID = os.environ.get("TELEGRAM_API_ID", "").strip()
           API_HASH = os.environ.get("TELEGRAM_API_HASH", "").strip()
-          FORCE_TAG = os.environ.get("FORCE_TAG", "").strip()  # sent even if already marked as sent
+          TAG = os.environ["RELEASE_TAG"].strip()
           VERSION_CODE = os.environ.get("VERSION_CODE", "").strip()  # only known for a release built in this run
           API_BASE = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org")
-          MARKER = ".release-meta"
-          WORK = Path(os.environ["RUNNER_TEMP"]) / "release-sync"
+          WORK = Path(os.environ["RUNNER_TEMP"]) / "telegram-releases"
           ORDER = ["arm64-v8a", "universal", "armeabi-v7a", "x86_64", "x86"]
           UPLOAD = bool(API_ID and API_HASH)
 
@@ -336,7 +332,17 @@ jobs:
               return re.sub(r"https?://[^\s<>]+", link, line)
 
 
-          def build_message(tag, body, apks, commit, limit):
+          MESSAGE_LIMIT = 4000  # Telegram's message limit is 4096
+          CAPTION_LIMIT = 1000  # Telegram's caption limit is 1024 for bots
+
+
+          def visible_length(markup):
+              """Length as Telegram counts it: tags excluded, UTF-16 code units."""
+              text = html.unescape(re.sub(r"<[^>]+>", "", markup))
+              return len(text.encode("utf-16-le")) // 2
+
+
+          def build_message(tag, body, apks, commit, limit, with_links):
               version = tag[1:] if re.match(r"^v\d", tag) else tag
               release_url = f"{SERVER}/{REPO}/releases/tag/{urllib.parse.quote(tag)}"
               download_base = f"{SERVER}/{REPO}/releases/download/{urllib.parse.quote(tag)}"
@@ -349,10 +355,10 @@ jobs:
               while lines and not lines[-1]:
                   lines.pop()
 
-              header = [f"📦 <b>Cadence {esc(version)}</b>", "", f"Tag: <code>{esc(tag)}</code>", f"Commit: <code>{esc(commit)}</code>"]
-              if tag == FORCE_TAG and VERSION_CODE:
-                  header.append(f"Version code: <code>{esc(VERSION_CODE)}</code>")
-              header.append(f'<a href="{release_url}">Open GitHub release</a>')
+              meta = f"<code>{esc(tag)}</code> · <code>{esc(commit)}</code>"
+              if VERSION_CODE:
+                  meta += f" · build <code>{esc(VERSION_CODE)}</code>"
+              header = [f"📦 <b>Cadence {esc(version)}</b>", meta, f'<a href="{release_url}">Open GitHub release</a>']
 
               labels = [label(name) for name in apks]
               if "arm64-v8a" in labels:
@@ -360,27 +366,25 @@ jobs:
                   if "universal" in labels:
                       hint += " Not sure? Use <b>universal</b>."
                   header += ["", hint]
-              if apks:
+              if with_links and apks:
                   links = " · ".join(
                       f'<a href="{download_base}/{urllib.parse.quote(name)}">{esc(label(name))}</a>' for name in apks
                   )
                   header += ["", "<b>Download</b>", links]
               header = "\n".join(header)
 
-              # Fit the changelog into whatever room is left (Telegram captions: 1024, messages: 4096).
-              budget = limit - len(header) - 150
-              kept, used, truncated = [], 0, False
-              for line in lines:
-                  if used + len(line) + 1 > budget:
-                      truncated = True
-                      break
-                  kept.append(line)
-                  used += len(line) + 1
-              if truncated:
-                  kept.append(f'… <a href="{release_url}">full changelog on GitHub</a>')
-              changelog = "\n".join(kept) or "No changelog available."
-
-              return "\n\n".join(part for part in (header, changelog) if part)
+              # Keep as many changelog lines as fit into the limit.
+              for count in range(len(lines), -1, -1):
+                  kept = lines[:count]
+                  while kept and not kept[-1]:
+                      kept.pop()
+                  if count < len(lines):
+                      kept.append(f'… <a href="{release_url}">full changelog on GitHub</a>')
+                  changelog = "\n".join(kept) or "No changelog available."
+                  text = "\n\n".join(part for part in (header, changelog) if part)
+                  if visible_length(text) <= limit:
+                      return text
+              return header
 
 
           def send_message(text):
@@ -447,8 +451,9 @@ jobs:
               async def send(self, files, caption):
                   for start in range(0, len(files), 10):  # an album holds at most 10 files
                       chunk = [str(path) for path in files[start : start + 10]]
+                      text = caption if start == 0 else ""
                       file_arg = chunk if len(chunk) > 1 else chunk[0]
-                      caption_arg = [""] * (len(chunk) - 1) + [caption] if len(chunk) > 1 else caption
+                      caption_arg = [text] + [""] * (len(chunk) - 1) if len(chunk) > 1 else text
                       for attempt in range(1, 4):
                           try:
                               began = time.time()
@@ -472,20 +477,13 @@ jobs:
                   await self.client.disconnect()
 
 
-          # ---------------------------------------------------------------- one release
+          # ---------------------------------------------------------------- the release
           def sha256_of(path):
               hasher = hashlib.sha256()
               with path.open("rb") as handle:
                   for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                       hasher.update(chunk)
               return hasher.hexdigest()
-
-
-          def mark_sent(tag):
-              marker = WORK / MARKER
-              stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-              marker.write_text(f"Generated by {SERVER}/{REPO}/actions/runs/{RUN_ID} at {stamp}\n")
-              gh("release", "upload", tag, str(marker), "--repo", REPO, "--clobber")
 
 
           async def send_release(tag, info, uploader):
@@ -518,53 +516,30 @@ jobs:
                   commit = "unknown"
 
               if apks and uploader:
-                  # Album caption limit is 1024 characters; send the rich message as the caption.
-                  caption = build_message(tag, info.get("body"), apks, commit, 1024)
+                  # One album; the release message is the caption of its first file.
+                  caption = build_message(tag, info.get("body"), apks, commit, CAPTION_LIMIT, with_links=False)
                   await uploader.send([dest / name for name in apks], caption)
                   print("  album sent", flush=True)
-              elif apks:
-                  send_message(build_message(tag, info.get("body"), apks, commit, 4096))
-                  print("  message sent", flush=True)
-                  print("::warning::TELEGRAM_API_ID/TELEGRAM_API_HASH not set; APK files were not uploaded (links are in the message).")
               else:
-                  send_message(build_message(tag, info.get("body"), [], commit, 4096))
+                  send_message(build_message(tag, info.get("body"), apks, commit, MESSAGE_LIMIT, with_links=True))
                   print("  message sent", flush=True)
+                  if apks:
+                      print("::warning::TELEGRAM_API_ID/TELEGRAM_API_HASH not set; APK files were not uploaded (links are in the message).")
 
-              mark_sent(tag)
-              print("  marked as sent", flush=True)
 
 
           # ---------------------------------------------------------------- main
           async def main():
               WORK.mkdir(parents=True, exist_ok=True)
-              releases = json.loads(
-                  gh("release", "list", "--repo", REPO, "--exclude-drafts", "--limit", "1000", "--json", "tagName,publishedAt,createdAt")
-              )
-              releases.sort(key=lambda release: release.get("publishedAt") or release.get("createdAt") or "")
-
-              queue = []
-              for release in releases:
-                  tag = release["tagName"]
-                  info = json.loads(gh("release", "view", tag, "--repo", REPO, "--json", "assets,body"))
-                  already_sent = any(asset["name"] == MARKER for asset in info["assets"])
-                  if tag == FORCE_TAG or not already_sent:
-                      queue.append((tag, info))
-
-              if not queue:
-                  print("Every release was already sent to Telegram; nothing to do.")
-                  return
-              print(f"{len(queue)} release(s) to send, oldest first: {', '.join(tag for tag, _ in queue)}", flush=True)
+              info = json.loads(gh("release", "view", TAG, "--repo", REPO, "--json", "assets,body"))
+              print(f"Sending {TAG}", flush=True)
 
               uploader = None
               if UPLOAD:
                   uploader = Uploader()
                   await uploader.start()
               try:
-                  for index, (tag, info) in enumerate(queue, start=1):
-                      print(f"[{index}/{len(queue)}] {tag}", flush=True)
-                      await send_release(tag, info, uploader)
-                      if index < len(queue):
-                          await asyncio.sleep(3)  # be gentle with Telegram's rate limits
+                  await send_release(TAG, info, uploader)
               finally:
                   if uploader:
                       await uploader.close()
