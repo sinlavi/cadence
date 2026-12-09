@@ -7618,24 +7618,30 @@ fun PlaylistShortcutCardRow(
 
     val collectionSwipeEnabled = gesturePrefs.swipeCollectionRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null)
-    val swipeRight = if (collectionSwipeEnabled && onSwipePlayNext != null) {
-        RowSwipeAction(
-            label = "Play Next",
-            icon = AppIcons.QueueMusic,
-            tintColor = MaterialTheme.colors.primary,
-            backgroundColor = ext.primaryContainer,
-            onTrigger = onSwipePlayNext
-        )
-    } else null
-    val swipeLeft = if (collectionSwipeEnabled && onSwipeAddToQueue != null) {
-        RowSwipeAction(
-            label = "Add Queue",
-            icon = AppIcons.PlaylistAdd,
-            tintColor = MaterialTheme.colors.secondary,
-            backgroundColor = ext.secondaryContainer,
-            onTrigger = onSwipeAddToQueue
-        )
-    } else null
+    val primaryColor = MaterialTheme.colors.primary
+    val secondaryColor = MaterialTheme.colors.secondary
+    val swipeRight = remember(collectionSwipeEnabled, onSwipePlayNext, primaryColor, ext.primaryContainer) {
+        if (collectionSwipeEnabled && onSwipePlayNext != null) {
+            RowSwipeAction(
+                label = "Play Next",
+                icon = AppIcons.QueueMusic,
+                tintColor = primaryColor,
+                backgroundColor = ext.primaryContainer,
+                onTrigger = onSwipePlayNext
+            )
+        } else null
+    }
+    val swipeLeft = remember(collectionSwipeEnabled, onSwipeAddToQueue, secondaryColor, ext.secondaryContainer) {
+        if (collectionSwipeEnabled && onSwipeAddToQueue != null) {
+            RowSwipeAction(
+                label = "Add Queue",
+                icon = AppIcons.PlaylistAdd,
+                tintColor = secondaryColor,
+                backgroundColor = ext.secondaryContainer,
+                onTrigger = onSwipeAddToQueue
+            )
+        } else null
+    }
 
     SwipeableRowContainer(
         enabled = collectionSwipeEnabled,

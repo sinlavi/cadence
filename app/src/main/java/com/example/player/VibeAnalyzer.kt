@@ -1,7 +1,11 @@
 package com.example.player
 
 import com.example.data.db.TrackEntity
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -41,6 +45,15 @@ data class MusicalKeyInfo(
             "^([a-g])\\s*(#|♯|b|♭|sharp|flat)?\\s*(major|maj|dur|minor|min|moll|m)?$",
             RegexOption.IGNORE_CASE
         )
+        private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+        // Two-generation cache to avoid stop-the-world clear() thrashing on common key tokens
+        private val KEY_PARSE_CACHE_MAX = 512
+        @Volatile
+        private var keyParseCacheCurr = ConcurrentHashMap<String, MusicalKeyInfo>(128)
+        @Volatile
+        private var keyParseCachePrev = ConcurrentHashMap<String, MusicalKeyInfo>(128)
+        private val INVALID_KEY_SENTINEL = MusicalKeyInfo(-1, false, 0, 'X', "")
 
         fun fromPitchAndMode(pitchClass: Int, isMinor: Boolean): MusicalKeyInfo {
             val pc = ((pitchClass % 12) + 12) % 12
@@ -57,20 +70,54 @@ data class MusicalKeyInfo(
         }
 
         fun parse(raw: String?): MusicalKeyInfo? {
-            if (raw.isNullOrBlank()) return null
-            val cleaned = raw.trim()
-                .replace("♯", "#")
-                .replace("♭", "b")
-                .replace("-", " ")
-                .replace("_", " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            if (raw.isNullOrEmpty()) return null
+            val useCache = raw.length <= 24
+            if (useCache) {
+                val cached = keyParseCacheCurr[raw] ?: keyParseCachePrev[raw]
+                if (cached != null) {
+                    return if (cached === INVALID_KEY_SENTINEL) null else cached
+                }
+            }
+
+            val parsed = parseUncached(raw)
+            if (useCache) {
+                if (keyParseCacheCurr.size >= KEY_PARSE_CACHE_MAX) {
+                    keyParseCachePrev = keyParseCacheCurr
+                    keyParseCacheCurr = ConcurrentHashMap(128)
+                }
+                keyParseCacheCurr[raw] = parsed ?: INVALID_KEY_SENTINEL
+            }
+            return parsed
+        }
+
+        private fun parseUncached(raw: String): MusicalKeyInfo? {
+            var cleaned = raw.trim()
+            if (cleaned.isEmpty()) return null
+            if (cleaned.indexOf('♯') >= 0) cleaned = cleaned.replace("♯", "#")
+            if (cleaned.indexOf('♭') >= 0) cleaned = cleaned.replace("♭", "b")
+            if (cleaned.indexOf('-') >= 0) cleaned = cleaned.replace("-", " ")
+            if (cleaned.indexOf('_') >= 0) cleaned = cleaned.replace("_", " ")
+            if (cleaned.indexOf(' ') >= 0) cleaned = MULTI_SPACE_REGEX.replace(cleaned, " ").trim()
             if (cleaned.isEmpty()) return null
 
-            // 1. Camelot Wheel ("8A", "11B", "08A")
+            // Fast path for standard Camelot codes ("8A", "11B", "8a")
+            if (cleaned.length in 2..3) {
+                val last = cleaned[cleaned.lastIndex].uppercaseChar()
+                if (last == 'A' || last == 'B') {
+                    val numPart = cleaned.substring(0, cleaned.lastIndex).toIntOrNull()
+                    if (numPart != null && numPart in 1..12) {
+                        val isMinor = last == 'A'
+                        val table = if (isMinor) MINOR_CAMELOT_NUM else MAJOR_CAMELOT_NUM
+                        val pc = table.indexOf(numPart)
+                        if (pc >= 0) return fromPitchAndMode(pc, isMinor)
+                    }
+                }
+            }
+
+            // 1. Camelot Wheel ("8A", "11B", "08A", "8 A")
             CAMELOT_REGEX.matchEntire(cleaned)?.let { match ->
                 val num = match.groupValues[1].toIntOrNull() ?: return null
-                val letter = match.groupValues[2].uppercase()[0]
+                val letter = match.groupValues[2][0].uppercaseChar()
                 val isMinor = letter == 'A'
                 val table = if (isMinor) MINOR_CAMELOT_NUM else MAJOR_CAMELOT_NUM
                 val pc = table.indexOf(num)
@@ -80,9 +127,8 @@ data class MusicalKeyInfo(
             // 2. Open Key notation ("1m".."12m" minor, "1d".."12d" major — shifted by 7 from Camelot)
             OPEN_KEY_REGEX.matchEntire(cleaned)?.let { match ->
                 val openNum = match.groupValues[1].toIntOrNull() ?: return null
-                val modeChar = match.groupValues[2].lowercase()[0]
+                val modeChar = match.groupValues[2][0].lowercaseChar()
                 val isMinor = modeChar == 'm'
-                // OpenKey 1d == C major == Camelot 8B; OpenKey 1m == Am == Camelot 8A
                 val camelotNum = ((openNum - 1 + 7) % 12) + 1
                 val table = if (isMinor) MINOR_CAMELOT_NUM else MAJOR_CAMELOT_NUM
                 val pc = table.indexOf(camelotNum)
@@ -91,9 +137,9 @@ data class MusicalKeyInfo(
 
             // 3. Standard musical key ("Am", "F# minor", "Bb major", "C", "G#m")
             val m = STANDARD_KEY_REGEX.matchEntire(cleaned) ?: return null
-            val noteBase = m.groupValues[1].uppercase()[0]
-            val accidental = m.groupValues[2].lowercase()
-            val modeToken = m.groupValues[3].lowercase()
+            val noteBase = m.groupValues[1][0].uppercaseChar()
+            val accidental = m.groupValues[2].lowercase(Locale.ROOT)
+            val modeToken = m.groupValues[3].lowercase(Locale.ROOT)
 
             val basePc = when (noteBase) {
                 'C' -> 0
@@ -119,23 +165,24 @@ data class MusicalKeyInfo(
         }
 
         /**
-         * Harmonic compatibility score on the Camelot Wheel in [-14.0 .. +32.0].
-         * Returns 0.0 when either key is missing so tracks without key tags aren't penalized.
+         * Circle-of-Fifths / Camelot Wheel harmonic compatibility in [-18.0 .. +32.0].
+         * Returns 0.0 when either key is missing.
          */
         fun harmonicCompatibility(a: MusicalKeyInfo?, b: MusicalKeyInfo?): Double {
             if (a == null || b == null) return 0.0
             val numDist = circularDistance12(a.camelotNumber, b.camelotNumber)
             val sameMode = a.camelotLetter == b.camelotLetter
             return when {
-                numDist == 0 && sameMode -> 32.0             // Same key (e.g. 8A -> 8A)
-                numDist == 0 && !sameMode -> 28.0            // Relative major/minor (e.g. Am <-> C)
-                numDist == 1 && sameMode -> 25.0             // Dominant / Subdominant Fifths step (8A <-> 7A/9A)
+                numDist == 0 && sameMode -> 32.0             // Same tonal center
+                numDist == 0 && !sameMode -> 28.0            // Relative major/minor (Am <-> C)
+                numDist == 1 && sameMode -> 25.0             // Perfect 5th / 4th step (8A <-> 7A/9A)
                 numDist == 1 && !sameMode -> 16.0            // Smooth diagonal modal shift (8A <-> 7B/9B)
-                numDist == 2 && sameMode -> 14.0             // Energy boost (+2 Camelot / whole-step lift)
-                a.pitchClass == b.pitchClass && !sameMode -> 12.0 // Parallel major/minor modulation (Am <-> A)
-                numDist == 2 && !sameMode -> 4.0
-                numDist == 3 || numDist == 4 -> -4.0
-                else -> -14.0                                // Tritone / clashing tonal centers
+                numDist == 2 && sameMode -> 14.0             // Whole-step energy lift (+2 Camelot)
+                a.pitchClass == b.pitchClass && !sameMode -> 12.0 // Parallel major/minor (Am <-> A)
+                numDist == 2 && !sameMode -> 2.0
+                numDist == 3 -> if (sameMode) -6.0 else -9.0 // Minor 3rd jump (noticeable shift)
+                numDist == 4 -> -12.0                        // Major 3rd clash
+                else -> -18.0                                // Tritone / Semitone tonal clash
             }
         }
 
@@ -180,11 +227,11 @@ enum class VibeCategory(
 
 data class TrackVibeProfile(
     val primaryVibe: VibeCategory,
-    val energy: Float,          // 0f..1f
-    val valence: Float,         // 0f..1f (mood brightness)
-    val groove: Float,          // 0f..1f (rhythmic danceability)
-    val acousticness: Float,    // 0f..1f
-    val nocturnal: Float,       // 0f..1f
+    val energy: Float,          // 0f..1f (Russell Arousal axis)
+    val valence: Float,         // 0f..1f (Russell Valence axis: dark/sad -> bright/euphoric)
+    val groove: Float,          // 0f..1f (rhythmic pulse regularity & danceability)
+    val acousticness: Float,    // 0f..1f (organic/acoustic vs synthetic/electronic)
+    val nocturnal: Float,       // 0f..1f (intimate late-night atmosphere)
     val effectiveBpm: Int,      // tagged BPM or genre/token inferred estimate
     val hasTaggedBpm: Boolean,
     val keyInfo: MusicalKeyInfo?,
@@ -205,15 +252,22 @@ data class TrackVibeProfile(
 }
 
 /**
- * Music-theory & multi-signal vibe engine fusing BPM/tempo (with half/double-time awareness),
- * musical key & major/minor mode (Camelot wheel), genre taxonomy, mood/grouping/mix tags,
- * ReplayGain loudness dynamics, and playback engagement.
+ * Psychoacoustic & music-theory vibe similarity engine:
+ * - Russell's Circumplex Affective Space (Valence × Arousal) + 5D acoustic/groove/nocturnal vector
+ * - Continuous log-octave BPM physics with controlled 2:1 / 1:2 half-double-time equivalence
+ * - Circle-of-Fifths / Camelot wheel harmonic distance & Circle brightness warmth
+ * - Word-boundary genre & multilingual affective token parsing
+ * - Weighted Gaussian RBF + affective cosine alignment + cross-factor clash damping
+ * - Zero-allocation scanning with rotating two-generation memoization cache
  */
 object VibeAnalyzer {
 
+    private const val LN2 = 0.6931471805599453
+
     private data class GenrePrior(
         val family: String,
-        val keywords: List<String>,
+        val macroGroup: Int, // 0=electronic/club, 1=rock/metal, 2=urban/groove, 3=pop/indie, 4=acoustic/jazz/score, 5=ambient/chill
+        val keywords: Array<String>,
         val energy: Float,
         val valence: Float,
         val groove: Float,
@@ -222,113 +276,196 @@ object VibeAnalyzer {
         val expectedBpm: Int
     )
 
-    private val GENRE_PRIORS: List<GenrePrior> = listOf(
+    private val GENRE_PRIORS: Array<GenrePrior> = arrayOf(
         GenrePrior(
             family = "drum_and_bass",
-            keywords = listOf("drum & bass", "drum and bass", "dnb", "jungle", "neurofunk", "liquid funk"),
+            macroGroup = 0,
+            keywords = arrayOf("drum & bass", "drum and bass", "dnb", "jungle", "neurofunk", "liquid funk"),
             energy = 0.90f, valence = 0.56f, groove = 0.78f, acousticness = 0.08f, nocturnal = 0.42f, expectedBpm = 172
         ),
         GenrePrior(
             family = "hard_electronic",
-            keywords = listOf("hardstyle", "hardcore", "gabber", "psytrance", "techno", "trance", "dubstep", "riddim", "edm", "big room", "electro house"),
-            energy = 0.92f, valence = 0.52f, groove = 0.80f, acousticness = 0.05f, nocturnal = 0.48f, expectedBpm = 136
+            macroGroup = 0,
+            keywords = arrayOf("hardstyle", "hardcore", "gabber", "psytrance", "techno", "trance", "dubstep", "riddim", "edm", "big room", "electro house"),
+            energy = 0.92f, valence = 0.50f, groove = 0.80f, acousticness = 0.05f, nocturnal = 0.48f, expectedBpm = 136
         ),
         GenrePrior(
             family = "house_disco",
-            keywords = listOf("deep house", "tech house", "afro house", "tropical house", "house", "nu-disco", "disco", "funk", "french house"),
+            macroGroup = 0,
+            keywords = arrayOf("deep house", "tech house", "afro house", "tropical house", "house", "nu-disco", "disco", "funk", "french house"),
             energy = 0.76f, valence = 0.78f, groove = 0.92f, acousticness = 0.14f, nocturnal = 0.36f, expectedBpm = 122
         ),
         GenrePrior(
             family = "synthwave_dark",
-            keywords = listOf("synthwave", "retrowave", "darkwave", "coldwave", "vaporwave", "chillwave", "outrun"),
+            macroGroup = 0,
+            keywords = arrayOf("synthwave", "retrowave", "darkwave", "coldwave", "vaporwave", "chillwave", "outrun"),
             energy = 0.62f, valence = 0.44f, groove = 0.68f, acousticness = 0.12f, nocturnal = 0.86f, expectedBpm = 108
         ),
         GenrePrior(
             family = "electronic",
-            keywords = listOf("electronic", "electropop", "synthpop", "synth-pop", "idm", "uk garage", "garage", "breakbeat", "future bass"),
+            macroGroup = 0,
+            keywords = arrayOf("electronic", "electropop", "synthpop", "synth-pop", "idm", "uk garage", "garage", "breakbeat", "future bass", "الکترونیک", "تکنو"),
             energy = 0.72f, valence = 0.58f, groove = 0.76f, acousticness = 0.14f, nocturnal = 0.52f, expectedBpm = 124
         ),
         GenrePrior(
             family = "metal_punk",
-            keywords = listOf("metalcore", "death metal", "black metal", "heavy metal", "thrash", "metal", "punk", "pop punk", "post-hardcore", "hardcore"),
-            energy = 0.94f, valence = 0.34f, groove = 0.46f, acousticness = 0.12f, nocturnal = 0.34f, expectedBpm = 148
+            macroGroup = 1,
+            keywords = arrayOf("metalcore", "death metal", "black metal", "heavy metal", "thrash", "metal", "punk", "pop punk", "post-hardcore", "متال"),
+            energy = 0.94f, valence = 0.28f, groove = 0.46f, acousticness = 0.10f, nocturnal = 0.34f, expectedBpm = 148
         ),
         GenrePrior(
             family = "rock",
-            keywords = listOf("hard rock", "alt rock", "alternative rock", "indie rock", "classic rock", "grunge", "rock", "britpop", "ska"),
+            macroGroup = 1,
+            keywords = arrayOf("hard rock", "alt rock", "alternative rock", "indie rock", "classic rock", "grunge", "rock", "britpop", "ska", "راک"),
             energy = 0.76f, valence = 0.55f, groove = 0.58f, acousticness = 0.32f, nocturnal = 0.28f, expectedBpm = 122
         ),
         GenrePrior(
             family = "shoegaze_post",
-            keywords = listOf("shoegaze", "dream pop", "post-rock", "post rock", "ethereal", "slowcore", "trip-hop", "trip hop"),
-            energy = 0.40f, valence = 0.32f, groove = 0.42f, acousticness = 0.44f, nocturnal = 0.84f, expectedBpm = 88
+            macroGroup = 5,
+            keywords = arrayOf("shoegaze", "dream pop", "post-rock", "post rock", "ethereal", "slowcore", "trip-hop", "trip hop"),
+            energy = 0.40f, valence = 0.30f, groove = 0.42f, acousticness = 0.44f, nocturnal = 0.84f, expectedBpm = 88
         ),
         GenrePrior(
             family = "hiphop_groove",
-            keywords = listOf("hip hop", "hip-hop", "rap", "trap", "boom bap", "drill", "grime", "afrobeats", "afrobeat", "reggaeton", "dancehall", "latin"),
-            energy = 0.72f, valence = 0.58f, groove = 0.86f, acousticness = 0.18f, nocturnal = 0.48f, expectedBpm = 98
+            macroGroup = 2,
+            keywords = arrayOf("hip hop", "hip-hop", "rap", "trap", "boom bap", "drill", "grime", "afrobeats", "afrobeat", "reggaeton", "dancehall", "latin", "رپ", "هیپ هاپ"),
+            energy = 0.72f, valence = 0.56f, groove = 0.86f, acousticness = 0.18f, nocturnal = 0.48f, expectedBpm = 98
         ),
         GenrePrior(
             family = "rnb_soul",
-            keywords = listOf("neo-soul", "neo soul", "r&b", "rnb", "soul", "motown", "slow jam", "quiet storm"),
-            energy = 0.44f, valence = 0.50f, groove = 0.70f, acousticness = 0.46f, nocturnal = 0.78f, expectedBpm = 86
+            macroGroup = 2,
+            keywords = arrayOf("neo-soul", "neo soul", "r&b", "rnb", "soul", "motown", "slow jam", "quiet storm"),
+            energy = 0.44f, valence = 0.48f, groove = 0.70f, acousticness = 0.46f, nocturnal = 0.78f, expectedBpm = 86
         ),
         GenrePrior(
             family = "pop",
-            keywords = listOf("dance pop", "dance-pop", "k-pop", "j-pop", "pop", "teen pop", "indie pop"),
+            macroGroup = 3,
+            keywords = arrayOf("dance pop", "dance-pop", "k-pop", "j-pop", "pop", "teen pop", "indie pop", "پاپ"),
             energy = 0.68f, valence = 0.76f, groove = 0.78f, acousticness = 0.26f, nocturnal = 0.28f, expectedBpm = 116
         ),
         GenrePrior(
             family = "jazz_blues",
-            keywords = listOf("bossa nova", "smooth jazz", "jazz", "blues", "swing", "bebop", "lounge"),
-            energy = 0.38f, valence = 0.52f, groove = 0.62f, acousticness = 0.80f, nocturnal = 0.76f, expectedBpm = 92
+            macroGroup = 4,
+            keywords = arrayOf("bossa nova", "smooth jazz", "jazz", "blues", "swing", "bebop", "lounge", "جاز", "بلوز"),
+            energy = 0.38f, valence = 0.52f, groove = 0.62f, acousticness = 0.82f, nocturnal = 0.76f, expectedBpm = 92
         ),
         GenrePrior(
             family = "acoustic_folk",
-            keywords = listOf("acoustic", "folk", "singer-songwriter", "singer songwriter", "americana", "country", "bluegrass", "unplugged"),
+            macroGroup = 4,
+            keywords = arrayOf("acoustic", "folk", "singer-songwriter", "singer songwriter", "americana", "country", "bluegrass", "unplugged", "سنتی", "فولک"),
             energy = 0.34f, valence = 0.52f, groove = 0.44f, acousticness = 0.90f, nocturnal = 0.56f, expectedBpm = 90
         ),
         GenrePrior(
             family = "ambient_lofi",
-            keywords = listOf("lo-fi", "lofi", "ambient", "downtempo", "chillout", "chillstep", "sleep", "meditation", "new age", "drone", "chill"),
-            energy = 0.20f, valence = 0.42f, groove = 0.36f, acousticness = 0.62f, nocturnal = 0.94f, expectedBpm = 78
+            macroGroup = 5,
+            keywords = arrayOf("lo-fi", "lofi", "ambient", "downtempo", "chillout", "chillstep", "sleep", "meditation", "new age", "drone", "chill", "آرام"),
+            energy = 0.20f, valence = 0.40f, groove = 0.36f, acousticness = 0.64f, nocturnal = 0.94f, expectedBpm = 78
         ),
         GenrePrior(
             family = "classical_score",
-            keywords = listOf("classical", "piano", "orchestral", "chamber", "soundtrack", "score", "cinematic", "symphony", "instrumental", "baroque"),
-            energy = 0.28f, valence = 0.44f, groove = 0.22f, acousticness = 0.92f, nocturnal = 0.64f, expectedBpm = 82
+            macroGroup = 4,
+            keywords = arrayOf("classical", "piano", "orchestral", "chamber", "soundtrack", "score", "cinematic", "symphony", "instrumental", "baroque", "کلاسیک", "بیکلام"),
+            energy = 0.28f, valence = 0.44f, groove = 0.22f, acousticness = 0.94f, nocturnal = 0.64f, expectedBpm = 82
         ),
         GenrePrior(
             family = "indie_alt",
-            keywords = listOf("indie", "alternative", "alt"),
+            macroGroup = 3,
+            keywords = arrayOf("indie", "alternative", "alt"),
             energy = 0.54f, valence = 0.50f, groove = 0.58f, acousticness = 0.48f, nocturnal = 0.50f, expectedBpm = 108
         )
     )
 
-    private val SLOW_TOKENS = listOf(
+    private val MACRO_GROUP_BY_FAMILY: Map<String, Int> = GENRE_PRIORS.associate { it.family to it.macroGroup }
+
+    private val SLOW_TOKENS = arrayOf(
         "slowed", "reverb", "acoustic", "unplugged", "ballad", "lullaby",
         "midnight", "night", "nocturne", "sleep", "rain", "soft", "chill",
-        "ambient", "downtempo", "piano", "whisper", "moon", "late"
+        "ambient", "downtempo", "piano", "whisper", "moon", "late",
+        "آرام", "ملایم", "شب", "باران", "لالایی"
     )
-    private val ENERGY_TOKENS = listOf(
+    private val ENERGY_TOKENS = arrayOf(
         "remix", "club", "workout", "gym", "pump", "sped up", "nightcore",
         "rave", "anthem", "party", "festival", "hype", "turbo", "overdrive",
-        "drop", "banger", "fast", "hard"
+        "drop", "banger", "fast", "hard", "انرژی", "باشگاه"
     )
-    private val FOCUS_TOKENS = listOf(
+    private val FOCUS_TOKENS = arrayOf(
         "instrumental", "study", "focus", "meditation", "score", "ost",
-        "soundtrack", "prelude", "etude", "sonata", "nocturne", "lofi", "lo-fi"
+        "soundtrack", "prelude", "etude", "sonata", "nocturne", "lofi", "lo-fi",
+        "بیکلام", "تمرکز"
     )
-    private val FEEL_GOOD_TOKENS = listOf(
+    private val FEEL_GOOD_TOKENS = arrayOf(
         "summer", "sun", "shine", "groove", "funk", "disco", "dance",
-        "happy", "joy", "golden", "smile", "feel good", "celebrate"
+        "happy", "joy", "golden", "smile", "feel good", "celebrate", "شاد", "خورشید"
     )
-    private val MOODY_TOKENS = listOf(
+    private val MOODY_TOKENS = arrayOf(
         "sad", "cry", "broken", "alone", "lonely", "dark", "shadow",
-        "melancholy", "tears", "ghost", "blue", "winter", "fade", "grief"
+        "melancholy", "tears", "ghost", "blue", "winter", "fade", "grief",
+        "غمگین", "تنها", "سرد", "اشک", "تاریک"
     )
 
     private val BPM_NUMBER_REGEX = Regex("(\\d+(?:[.,]\\d+)?)")
+
+    // Rotating two-generation cache for analyzed TrackVibeProfile
+    private class VibeCacheKey(
+        val id: Long,
+        val bpm: Int,
+        val year: Int,
+        val durationMs: Long,
+        val rgBits: Int,
+        val genre: String,
+        val key: String,
+        val title: String,
+        val grouping: String,
+        val subtitle: String,
+        val comment: String,
+        val album: String
+    ) {
+        private val preHash: Int = run {
+            var h = (id xor (id ushr 32)).toInt()
+            h = 31 * h + bpm
+            h = 31 * h + year
+            h = 31 * h + (durationMs xor (durationMs ushr 32)).toInt()
+            h = 31 * h + rgBits
+            h = 31 * h + genre.hashCode()
+            h = 31 * h + key.hashCode()
+            h = 31 * h + title.hashCode()
+            h = 31 * h + grouping.hashCode()
+            h = 31 * h + subtitle.hashCode()
+            h = 31 * h + comment.hashCode()
+            h = 31 * h + album.hashCode()
+            h
+        }
+
+        override fun hashCode(): Int = preHash
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is VibeCacheKey) return false
+            return id == other.id &&
+                bpm == other.bpm &&
+                year == other.year &&
+                durationMs == other.durationMs &&
+                rgBits == other.rgBits &&
+                genre == other.genre &&
+                key == other.key &&
+                title == other.title &&
+                grouping == other.grouping &&
+                subtitle == other.subtitle &&
+                comment == other.comment &&
+                album == other.album
+        }
+    }
+
+    private const val VIBE_CACHE_MAX = 8192
+    @Volatile
+    private var vibeCacheCurr = ConcurrentHashMap<VibeCacheKey, TrackVibeProfile>(1024)
+    @Volatile
+    private var vibeCachePrev = ConcurrentHashMap<VibeCacheKey, TrackVibeProfile>(1024)
+
+    fun clearCache() {
+        vibeCacheCurr.clear()
+        vibeCachePrev.clear()
+    }
 
     fun parseBpmValue(raw: String?): Int {
         if (raw.isNullOrBlank()) return 0
@@ -339,64 +476,214 @@ object VibeAnalyzer {
     }
 
     /**
-     * Evaluates tempo transitions in [-16.0 .. +30.0], including half-time / double-time matching
-     * (e.g. 72 BPM trap vs 144 BPM dubstep/electronic feels rhythmically locked).
+     * Continuous log-octave tempo compatibility in [-20.0 .. +30.0].
+     * Uses perceptual Gaussian decay over fractional tempo ratio plus
+     * tightly-gated 2:1 / 1:2 half-double-time equivalence (~+22 peak).
      */
     fun tempoCompatibility(bpmA: Int, bpmB: Int): Double {
         if (bpmA <= 0 || bpmB <= 0) return 0.0
-        val diff = abs(bpmA - bpmB)
-        if (diff <= 4) return 30.0
-        if (diff <= 10) return 22.0
-        if (diff <= 18) return 12.0
+        if (bpmA == bpmB) return 30.0
 
-        val halfDiff1 = abs(bpmA - bpmB * 2)
-        val halfDiff2 = abs(bpmA * 2 - bpmB)
-        val minHarmonicDiff = min(halfDiff1, halfDiff2)
-        if (minHarmonicDiff <= 6) return 20.0
-        if (minHarmonicDiff <= 8) return 8.0
+        val ratio = bpmA.toDouble() / bpmB.toDouble()
+        val directOct = abs(ln(ratio) / LN2)
+        val halfDoubleOct = min(
+            abs(ln(ratio * 0.5) / LN2),
+            abs(ln(ratio * 2.0) / LN2)
+        )
 
-        return when {
-            diff <= 28 -> 0.0
-            diff <= 42 -> -8.0
-            else -> -16.0
+        // Direct beat-match zone: smooth Gaussian centered at 0 octaves, zero-crossing ~0.24 octaves (~18% BPM)
+        val directScore = if (directOct <= 0.24) {
+            34.0 * exp(-(directOct * directOct) / (2.0 * 0.135 * 0.135)) - 4.0
+        } else {
+            val excess = directOct - 0.24
+            -(20.0 * (1.0 - exp(-(excess * excess) / (2.0 * 0.22 * 0.22)))).coerceIn(0.0, 20.0)
         }
+
+        // Half-time / double-time feel lock (must be within ~7.5% of 2:1 or 1:2 to avoid false locks like 70 vs 128)
+        val combined = if (halfDoubleOct <= 0.075) {
+            val harmonicScore = 22.0 * exp(-(halfDoubleOct * halfDoubleOct) / (2.0 * 0.038 * 0.038))
+            max(directScore, harmonicScore)
+        } else {
+            directScore
+        }
+
+        return combined.coerceIn(-20.0, 30.0)
+    }
+
+    private fun isTokenBoundaryChar(c: Char): Boolean = !c.isLetterOrDigit()
+
+    private fun containsWholePhrase(haystackLower: String, needleLower: String): Boolean {
+        val hLen = haystackLower.length
+        val nLen = needleLower.length
+        if (nLen == 0 || hLen < nLen) return false
+        var idx = haystackLower.indexOf(needleLower, 0)
+        while (idx >= 0) {
+            val leftOk = idx == 0 || isTokenBoundaryChar(haystackLower[idx - 1])
+            val end = idx + nLen
+            val rightOk = end == hLen || isTokenBoundaryChar(haystackLower[end])
+            if (leftOk && rightOk) return true
+            idx = haystackLower.indexOf(needleLower, idx + 1)
+        }
+        return false
+    }
+
+    private fun containsAnyPhrase(haystackLower: String, phrases: Array<String>): Boolean {
+        if (haystackLower.isEmpty()) return false
+        for (i in phrases.indices) {
+            if (containsWholePhrase(haystackLower, phrases[i])) return true
+        }
+        return false
+    }
+
+    private fun countPhraseHits(
+        tokens: Array<String>,
+        s1: String,
+        s2: String,
+        s3: String,
+        s4: String,
+        s5: String,
+        s6: String
+    ): Int {
+        var count = 0
+        for (i in tokens.indices) {
+            val kw = tokens[i]
+            if (containsWholePhrase(s1, kw) ||
+                containsWholePhrase(s2, kw) ||
+                containsWholePhrase(s3, kw) ||
+                containsWholePhrase(s4, kw) ||
+                containsWholePhrase(s5, kw) ||
+                containsWholePhrase(s6, kw)
+            ) {
+                count++
+            }
+        }
+        return count
+    }
+
+    private fun fastLowerTrim(raw: String): String {
+        val len = raw.length
+        if (len == 0) return ""
+        var s = 0
+        var e = len
+        while (s < e && raw[s] <= ' ') s++
+        while (e > s && raw[e - 1] <= ' ') e--
+        if (s >= e) return ""
+        var needsLower = false
+        for (i in s until e) {
+            val ch = raw[i]
+            if (ch in 'A'..'Z' || ch.code >= 128) {
+                needsLower = true
+                break
+            }
+        }
+        if (!needsLower) {
+            return if (s == 0 && e == len) raw else raw.substring(s, e)
+        }
+        return (if (s == 0 && e == len) raw else raw.substring(s, e)).lowercase(Locale.ROOT)
+    }
+
+    fun clearCaches() {
+        vibeCacheCurr.clear()
+        vibeCachePrev.clear()
     }
 
     fun analyze(track: TrackEntity): TrackVibeProfile {
-        val genreRaw = track.genre.trim().lowercase()
-        val groupingRaw = track.grouping.trim().lowercase()
-        val subtitleRaw = track.subtitle.trim().lowercase()
-        val commentRaw = track.comment.trim().lowercase()
-        val titleRaw = track.title.trim().lowercase()
-        val albumRaw = track.album.trim().lowercase()
-        val combinedMeta = "$genreRaw $groupingRaw $subtitleRaw $commentRaw"
-        val combinedAll = "$combinedMeta $titleRaw $albumRaw"
+        val rgBits = track.replayGainTrackDb?.let { java.lang.Float.floatToIntBits(it) } ?: Int.MIN_VALUE
+        val cacheKey = VibeCacheKey(
+            id = track.id,
+            bpm = track.bpm,
+            year = track.year,
+            durationMs = track.durationMs,
+            rgBits = rgBits,
+            genre = track.genre,
+            key = track.musicalKey,
+            title = track.title,
+            grouping = track.grouping,
+            subtitle = track.subtitle,
+            comment = track.comment,
+            album = track.album
+        )
+        vibeCacheCurr[cacheKey]?.let { return it }
+        vibeCachePrev[cacheKey]?.let { return it }
 
-        val matchedGenres = GENRE_PRIORS.filter { prior ->
-            prior.keywords.any { kw -> genreRaw.contains(kw) || groupingRaw.contains(kw) }
+        val computed = analyzeUncached(track)
+        if (vibeCacheCurr.size >= VIBE_CACHE_MAX) {
+            vibeCachePrev = vibeCacheCurr
+            vibeCacheCurr = ConcurrentHashMap(2048)
         }
-        val fallbackMetaGenres = if (matchedGenres.isEmpty()) {
-            GENRE_PRIORS.filter { prior ->
-                prior.keywords.any { kw -> subtitleRaw.contains(kw) || commentRaw.contains(kw) || titleRaw.contains(kw) }
+        vibeCacheCurr[cacheKey] = computed
+        return computed
+    }
+
+    private fun analyzeUncached(track: TrackEntity): TrackVibeProfile {
+        val genreRaw = fastLowerTrim(track.genre)
+        val groupingRaw = fastLowerTrim(track.grouping)
+        val subtitleRaw = fastLowerTrim(track.subtitle)
+        val commentRaw = fastLowerTrim(track.comment)
+        val titleRaw = fastLowerTrim(track.title)
+        val albumRaw = fastLowerTrim(track.album)
+
+        var matchCount = 0
+        var sumEnergy = 0f
+        var sumValence = 0f
+        var sumGroove = 0f
+        var sumAcoustic = 0f
+        var sumNocturnal = 0f
+        var firstFamily = ""
+        var firstExpectedBpm = 0
+
+        var matchedPrimary = false
+        if (genreRaw.isNotEmpty() || groupingRaw.isNotEmpty()) {
+            for (i in GENRE_PRIORS.indices) {
+                val p = GENRE_PRIORS[i]
+                if (containsAnyPhrase(genreRaw, p.keywords) || containsAnyPhrase(groupingRaw, p.keywords)) {
+                    if (matchCount == 0) {
+                        firstFamily = p.family
+                        firstExpectedBpm = p.expectedBpm
+                    }
+                    sumEnergy += p.energy
+                    sumValence += p.valence
+                    sumGroove += p.groove
+                    sumAcoustic += p.acousticness
+                    sumNocturnal += p.nocturnal
+                    matchCount++
+                    matchedPrimary = true
+                }
             }
-        } else {
-            emptyList()
         }
-        val activePriors = matchedGenres.ifEmpty { fallbackMetaGenres }
+        if (matchCount == 0 && (subtitleRaw.isNotEmpty() || commentRaw.isNotEmpty() || titleRaw.isNotEmpty())) {
+            for (i in GENRE_PRIORS.indices) {
+                val p = GENRE_PRIORS[i]
+                if (containsAnyPhrase(subtitleRaw, p.keywords) ||
+                    containsAnyPhrase(commentRaw, p.keywords) ||
+                    containsAnyPhrase(titleRaw, p.keywords)
+                ) {
+                    if (matchCount == 0) {
+                        firstFamily = p.family
+                        firstExpectedBpm = p.expectedBpm
+                    }
+                    sumEnergy += p.energy
+                    sumValence += p.valence
+                    sumGroove += p.groove
+                    sumAcoustic += p.acousticness
+                    sumNocturnal += p.nocturnal
+                    matchCount++
+                }
+            }
+        }
 
-        var energy = if (activePriors.isNotEmpty()) activePriors.map { it.energy }.average().toFloat() else 0.50f
-        var valence = if (activePriors.isNotEmpty()) activePriors.map { it.valence }.average().toFloat() else 0.50f
-        var groove = if (activePriors.isNotEmpty()) activePriors.map { it.groove }.average().toFloat() else 0.52f
-        var acousticness = if (activePriors.isNotEmpty()) activePriors.map { it.acousticness }.average().toFloat() else 0.35f
-        var nocturnal = if (activePriors.isNotEmpty()) activePriors.map { it.nocturnal }.average().toFloat() else 0.45f
-        val genreFamily = activePriors.firstOrNull()?.family ?: ""
+        var energy = if (matchCount > 0) sumEnergy / matchCount else 0.50f
+        var valence = if (matchCount > 0) sumValence / matchCount else 0.50f
+        var groove = if (matchCount > 0) sumGroove / matchCount else 0.52f
+        var acousticness = if (matchCount > 0) sumAcoustic / matchCount else 0.35f
+        var nocturnal = if (matchCount > 0) sumNocturnal / matchCount else 0.45f
 
-        // 1. Contextual metadata cues (subtitle / grouping / comment / title)
-        val slowHits = SLOW_TOKENS.count { combinedAll.contains(it) }
-        val energyHits = ENERGY_TOKENS.count { combinedAll.contains(it) }
-        val focusHits = FOCUS_TOKENS.count { combinedAll.contains(it) }
-        val feelGoodHits = FEEL_GOOD_TOKENS.count { combinedAll.contains(it) }
-        val moodyHits = MOODY_TOKENS.count { combinedAll.contains(it) }
+        // 1. Word-boundary contextual cues
+        val slowHits = countPhraseHits(SLOW_TOKENS, genreRaw, groupingRaw, subtitleRaw, commentRaw, titleRaw, albumRaw)
+        val energyHits = countPhraseHits(ENERGY_TOKENS, genreRaw, groupingRaw, subtitleRaw, commentRaw, titleRaw, albumRaw)
+        val focusHits = countPhraseHits(FOCUS_TOKENS, genreRaw, groupingRaw, subtitleRaw, commentRaw, titleRaw, albumRaw)
+        val feelGoodHits = countPhraseHits(FEEL_GOOD_TOKENS, genreRaw, groupingRaw, subtitleRaw, commentRaw, titleRaw, albumRaw)
+        val moodyHits = countPhraseHits(MOODY_TOKENS, genreRaw, groupingRaw, subtitleRaw, commentRaw, titleRaw, albumRaw)
 
         if (slowHits > 0) {
             val w = min(0.24f, slowHits * 0.10f)
@@ -428,19 +715,20 @@ object VibeAnalyzer {
             nocturnal += w * 0.6f
         }
 
-        // 2. BPM signal (tagged BPM takes precedence; otherwise infer smoothly from genre + cues)
-        val taggedBpm = track.bpm.takeIf { it in 35..260 } ?: 0
-        val genreBpm = activePriors.firstOrNull()?.expectedBpm ?: 0
+        // 2. BPM signal (nonlinear arousal curve + dance-tempo groove sweet spot)
+        val taggedBpm = if (track.bpm in 35..260) track.bpm else 0
         val cueAdjustedInferredBpm = when {
             taggedBpm > 0 -> taggedBpm
-            genreBpm > 0 -> (genreBpm - slowHits * 8 + energyHits * 10).coerceIn(58, 185)
+            firstExpectedBpm > 0 -> (firstExpectedBpm - slowHits * 8 + energyHits * 10).coerceIn(58, 185)
             slowHits > energyHits -> 80
             energyHits > slowHits -> 128
             else -> 0
         }
         if (cueAdjustedInferredBpm > 0) {
             val bpm = cueAdjustedInferredBpm
-            val bpmEnergyNorm = ((bpm - 62f) / 96f).coerceIn(0f, 1f)
+            // Smooth sigmoidal arousal curve centered around 108 BPM
+            val bpmZ = (bpm - 108.0) / 24.0
+            val bpmEnergyNorm = (1.0 / (1.0 + exp(-bpmZ))).toFloat()
             val bpmWeight = if (taggedBpm > 0) 0.44f else 0.24f
             energy = energy * (1f - bpmWeight) + bpmEnergyNorm * bpmWeight
 
@@ -454,27 +742,30 @@ object VibeAnalyzer {
             if (bpm >= 126) nocturnal -= 0.10f
         }
 
-        // 3. Musical Key & Mode signal (Minor vs Major & Camelot warmth)
+        // 3. Musical Key, Mode & Circle-of-Fifths Tonal Brightness
         val keyInfo = MusicalKeyInfo.parse(track.musicalKey)
         if (keyInfo != null) {
             if (keyInfo.isMinor) {
-                valence -= 0.18f
+                valence -= 0.20f
                 nocturnal += 0.16f
             } else {
                 valence += 0.18f
                 energy += 0.04f
                 groove += 0.05f
             }
-            // Flat / sharp dark-warm keys on Camelot wheel (1A..6A, 1B..5B) feel slightly deeper
+            // Circle-of-Fifths tonal color: flat minor keys (2A..5A) feel warmer/deeper;
+            // sharp major keys (9B..12B) feel brighter/more open
             if (keyInfo.camelotNumber in 1..5 && keyInfo.isMinor) {
                 nocturnal += 0.06f
+                valence -= 0.04f
+            } else if (keyInfo.camelotNumber in 9..12 && !keyInfo.isMinor) {
+                valence += 0.05f
             }
         }
 
-        // 4. ReplayGain loudness & dynamic range signal
+        // 4. ReplayGain loudness & dynamic crest signal
         val rg = track.replayGainTrackDb
         if (rg != null && rg.isFinite()) {
-            // Very loud compressed masters have negative ReplayGain (-8..-13 dB); dynamic acoustic often near 0 or positive
             if (rg <= -7.5f) {
                 energy += 0.09f
                 acousticness -= 0.08f
@@ -484,7 +775,7 @@ object VibeAnalyzer {
             }
         }
 
-        // 5. Duration & engagement refinement
+        // 5. Duration structure hint
         if (track.durationMs >= 270_000L) {
             nocturnal += 0.06f
         } else if (track.durationMs in 60_000L..195_000L && energy >= 0.55f) {
@@ -498,33 +789,42 @@ object VibeAnalyzer {
         acousticness = acousticness.coerceIn(0f, 1f)
         nocturnal = nocturnal.coerceIn(0f, 1f)
 
-        // Score each VibeCategory directly from the fused 5D profile + tags
-        val chillAffinity = (nocturnal * 0.42f) + ((1f - energy) * 0.34f) + (acousticness * 0.14f) +
+        // Score each VibeCategory directly without allocating list of Pairs
+        val chillAff = (nocturnal * 0.42f) + ((1f - energy) * 0.34f) + (acousticness * 0.14f) +
             (if (keyInfo?.isMinor == true) 0.10f else 0f)
-        val highEnergyAffinity = (energy * 0.54f) + (groove * 0.24f) + ((1f - acousticness) * 0.12f) +
+        val highEnergyAff = (energy * 0.54f) + (groove * 0.24f) + ((1f - acousticness) * 0.12f) +
             (if (cueAdjustedInferredBpm >= 118) 0.10f else 0f)
-        val feelGoodAffinity = (valence * 0.40f) + (groove * 0.32f) + (energy * 0.16f) +
+        val feelGoodAff = (valence * 0.40f) + (groove * 0.32f) + (energy * 0.16f) +
             (if (keyInfo != null && !keyInfo.isMinor) 0.12f else 0f)
-        val focusAffinity = (acousticness * 0.40f) + ((1f - abs(energy - 0.34f)) * 0.26f) +
-            (if (focusHits > 0 || genreFamily in setOf("ambient_lofi", "classical_score")) 0.24f else 0f) +
+        val focusAff = (acousticness * 0.40f) + ((1f - abs(energy - 0.34f)) * 0.26f) +
+            (if (focusHits > 0 || firstFamily == "ambient_lofi" || firstFamily == "classical_score") 0.24f else 0f) +
             (if (cueAdjustedInferredBpm in 64..112) 0.10f else 0f)
-        val moodyAffinity = ((1f - valence) * 0.44f) + (nocturnal * 0.28f) +
+        val moodyAff = ((1f - valence) * 0.44f) + (nocturnal * 0.28f) +
             (if (keyInfo?.isMinor == true) 0.18f else 0f) +
-            (if (moodyHits > 0 || genreFamily in setOf("rnb_soul", "shoegaze_post", "jazz_blues")) 0.10f else 0f)
+            (if (moodyHits > 0 || firstFamily == "rnb_soul" || firstFamily == "shoegaze_post" || firstFamily == "jazz_blues") 0.10f else 0f)
 
-        val candidates = listOf(
-            VibeCategory.NOCTURNAL_CHILL to chillAffinity,
-            VibeCategory.HIGH_ENERGY to highEnergyAffinity,
-            VibeCategory.FEEL_GOOD to feelGoodAffinity,
-            VibeCategory.DEEP_FOCUS to focusAffinity,
-            VibeCategory.MELANCHOLIC_SOUL to moodyAffinity
-        )
-        val primary = candidates.maxByOrNull { it.second }?.first ?: VibeCategory.NOCTURNAL_CHILL
+        var primary = VibeCategory.NOCTURNAL_CHILL
+        var bestAff = chillAff
+        if (highEnergyAff > bestAff) {
+            bestAff = highEnergyAff
+            primary = VibeCategory.HIGH_ENERGY
+        }
+        if (feelGoodAff > bestAff) {
+            bestAff = feelGoodAff
+            primary = VibeCategory.FEEL_GOOD
+        }
+        if (focusAff > bestAff) {
+            bestAff = focusAff
+            primary = VibeCategory.DEEP_FOCUS
+        }
+        if (moodyAff > bestAff) {
+            primary = VibeCategory.MELANCHOLIC_SOUL
+        }
 
         var conf = 0.25f
         if (taggedBpm > 0) conf += 0.30f
         if (keyInfo != null) conf += 0.25f
-        if (matchedGenres.isNotEmpty()) conf += 0.20f
+        if (matchedPrimary) conf += 0.20f
 
         return TrackVibeProfile(
             primaryVibe = primary,
@@ -536,32 +836,50 @@ object VibeAnalyzer {
             effectiveBpm = cueAdjustedInferredBpm,
             hasTaggedBpm = taggedBpm > 0,
             keyInfo = keyInfo,
-            genreFamily = genreFamily,
+            genreFamily = firstFamily,
             confidence = conf.coerceIn(0f, 1f)
         )
     }
 
     fun vibeVectorDistance(a: TrackVibeProfile, b: TrackVibeProfile): Float {
-        val dEnergy = a.energy - b.energy
-        val dValence = a.valence - b.valence
-        val dGroove = a.groove - b.groove
-        val dAcoustic = a.acousticness - b.acousticness
-        val dNocturnal = a.nocturnal - b.nocturnal
-        // Normalized 0f..1f Euclidean distance across 5 dimensions (max sqrt(5) ≈ 2.236)
-        val dist = sqrt(
-            dEnergy * dEnergy +
-                dValence * dValence +
-                dGroove * dGroove +
-                dAcoustic * dAcoustic +
-                dNocturnal * dNocturnal
-        ) / 2.236068f
+        val dE = (a.energy - b.energy) * 1.12f
+        val dV = (a.valence - b.valence) * 1.15f
+        val dG = (a.groove - b.groove) * 0.95f
+        val dA = (a.acousticness - b.acousticness) * 1.05f
+        val dN = (a.nocturnal - b.nocturnal) * 0.95f
+        val maxWeightedNorm = 2.34606f // sqrt(1.12^2 + 1.15^2 + 0.95^2 + 1.05^2 + 0.95^2)
+        val dist = sqrt(dE * dE + dV * dV + dG * dG + dA * dA + dN * dN) / maxWeightedNorm
         return dist.coerceIn(0f, 1f)
     }
 
     /**
-     * Computes holistic musical similarity between [seed] and [candidate] using
-     * 5D Vibe vector proximity, Camelot harmonic key compatibility, BPM/half-time lock,
-     * genre family affinity, era closeness, and artist relationship.
+     * Normalized 0f..1f psychoacoustic cohesion combining Gaussian RBF vibe similarity,
+     * Valence-Arousal directional alignment, harmonic key lock, and log-tempo coherence.
+     */
+    fun cohesionScore(a: TrackVibeProfile, b: TrackVibeProfile): Float {
+        val dist = vibeVectorDistance(a, b).toDouble()
+        val rbf = exp(-(dist * dist) / (2.0 * 0.22 * 0.22))
+        val keyNorm = if (a.keyInfo != null && b.keyInfo != null) {
+            ((MusicalKeyInfo.harmonicCompatibility(a.keyInfo, b.keyInfo) + 18.0) / 50.0).coerceIn(0.0, 1.0)
+        } else {
+            0.52
+        }
+        val tempoNorm = if (a.effectiveBpm > 0 && b.effectiveBpm > 0) {
+            ((tempoCompatibility(a.effectiveBpm, b.effectiveBpm) + 20.0) / 50.0).coerceIn(0.0, 1.0)
+        } else {
+            0.50
+        }
+        return (rbf * 0.52 + keyNorm * 0.26 + tempoNorm * 0.22).toFloat().coerceIn(0f, 1f)
+    }
+
+    /**
+     * Holistic musical similarity combining:
+     * 1. Gaussian RBF 5D Psychoacoustic Vector proximity (heavy focus on Valence, Arousal & Acoustic texture)
+     * 2. Russell's Circumplex Affective quadrant directional alignment
+     * 3. Camelot Circle-of-Fifths harmonic compatibility
+     * 4. Continuous log-octave BPM / half-double time lock
+     * 5. Timbral / genre-family coherence & dynamic ReplayGain proximity
+     * 6. Cross-factor damping so mood/key/tempo clashes cannot be masked by artist/favorite tags
      */
     fun similarityScore(
         seed: TrackEntity,
@@ -571,43 +889,89 @@ object VibeAnalyzer {
         seedArtists: Set<String> = emptySet(),
         candArtists: Set<String> = emptySet()
     ): Double {
-        var score = 0.0
-
-        // 1. 5D Vibe Vector proximity (0..36)
-        val dist = vibeVectorDistance(seedProfile, candProfile)
-        score += (1.0 - dist) * 36.0
-        if (seedProfile.primaryVibe == candProfile.primaryVibe) score += 8.0
-
-        // 2. Camelot Key harmonic lock (-14..+32 -> scaled to -10..+26)
-        val keyScore = MusicalKeyInfo.harmonicCompatibility(seedProfile.keyInfo, candProfile.keyInfo)
-        score += keyScore * 0.82
-
-        // 3. Tempo / Half-Double time lock (-16..+30 -> scaled to -12..+24)
-        val tempoScore = tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
-        val tempoWeight = if (seedProfile.hasTaggedBpm && candProfile.hasTaggedBpm) 0.85 else 0.45
-        score += tempoScore * tempoWeight
-
-        // 4. Genre & Subgenre affinity
-        val sGenre = seed.genre.trim().lowercase()
-        val cGenre = candidate.genre.trim().lowercase()
-        when {
-            sGenre.isNotEmpty() && sGenre == cGenre -> score += 24.0
-            sGenre.isNotEmpty() && cGenre.isNotEmpty() && (sGenre.contains(cGenre) || cGenre.contains(sGenre)) -> score += 16.0
-            seedProfile.genreFamily.isNotEmpty() && seedProfile.genreFamily == candProfile.genreFamily -> score += 14.0
+        // 1. Gaussian RBF 5D vibe proximity (0..40) + discrete mood category alignment
+        val dist = vibeVectorDistance(seedProfile, candProfile).toDouble()
+        val rbfSim = exp(-(dist * dist) / (2.0 * 0.23 * 0.23))
+        var score = rbfSim * 40.0 - (dist * 8.0)
+        if (seedProfile.primaryVibe == candProfile.primaryVibe) {
+            score += 6.0
         }
 
-        // 5. Artist & Era affinity
+        // 2. Russell's Circumplex Affective direction alignment (-10..+12)
+        val sE = seedProfile.energy - 0.50
+        val sV = seedProfile.valence - 0.50
+        val sN = seedProfile.nocturnal - 0.48
+        val cE = candProfile.energy - 0.50
+        val cV = candProfile.valence - 0.50
+        val cN = candProfile.nocturnal - 0.48
+        val sMag = sqrt(sE * sE + sV * sV + sN * sN)
+        val cMag = sqrt(cE * cE + cV * cV + cN * cN)
+        if (sMag > 0.08 && cMag > 0.08) {
+            val cosSim = ((sE * cE + sV * cV + sN * cN) / (sMag * cMag)).coerceIn(-1.0, 1.0)
+            score += if (cosSim >= 0.0) cosSim * 10.0 else cosSim * 14.0
+        }
+
+        // 3. Camelot Circle-of-Fifths Harmonic lock (-14.8..+26.2)
+        val keyScore = MusicalKeyInfo.harmonicCompatibility(seedProfile.keyInfo, candProfile.keyInfo)
+        score += if (seedProfile.keyInfo != null && candProfile.keyInfo != null) {
+            keyScore * 0.82
+        } else {
+            -1.5
+        }
+
+        // 4. Continuous log-octave Tempo lock (-18..+26.4)
+        val tempoScore = tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
+        val tempoWeight = when {
+            seedProfile.hasTaggedBpm && candProfile.hasTaggedBpm -> 0.88
+            seedProfile.hasTaggedBpm || candProfile.hasTaggedBpm -> 0.62
+            else -> 0.42
+        }
+        score += tempoScore * tempoWeight
+
+        // 5. Timbral ReplayGain loudness closeness when tagged (-5..+5)
+        val sRg = seed.replayGainTrackDb
+        val cRg = candidate.replayGainTrackDb
+        if (sRg != null && cRg != null && sRg.isFinite() && cRg.isFinite()) {
+            val dRg = abs(sRg - cRg)
+            if (dRg <= 2.5f) score += 4.5 else if (dRg >= 6.5f) score -= 5.0
+        }
+
+        // 6. Cross-factor clash damping: strong mood/key/tempo clashes cap non-sonic metadata boosts
+        val clashFactor = when {
+            dist > 0.45 || keyScore <= -12.0 || tempoScore <= -12.0 -> 0.25
+            dist > 0.32 || keyScore <= -6.0 || tempoScore <= -6.0 -> 0.55
+            else -> 1.0
+        }
+
+        // 7. Genre family & macro-group affinity / penalty
+        val sGenre = fastLowerTrim(seed.genre)
+        val cGenre = fastLowerTrim(candidate.genre)
+        var genreBonus = 0.0
+        when {
+            sGenre.isNotEmpty() && sGenre == cGenre -> genreBonus = 18.0
+            sGenre.isNotEmpty() && cGenre.isNotEmpty() && (sGenre.contains(cGenre) || cGenre.contains(sGenre)) -> genreBonus = 12.0
+            seedProfile.genreFamily.isNotEmpty() && seedProfile.genreFamily == candProfile.genreFamily -> genreBonus = 11.0
+            seedProfile.genreFamily.isNotEmpty() && candProfile.genreFamily.isNotEmpty() -> {
+                val mA = MACRO_GROUP_BY_FAMILY[seedProfile.genreFamily]
+                val mB = MACRO_GROUP_BY_FAMILY[candProfile.genreFamily]
+                if (mA != null && mB != null && mA == mB) genreBonus = 5.0
+                else if (mA != null && mB != null) genreBonus = -6.0
+            }
+        }
+        score += if (genreBonus > 0) genreBonus * clashFactor else genreBonus
+
+        // 8. Artist & Era affinity (damped on sonic clashes so artist doesn't force mismatched styles)
         if (seedArtists.isNotEmpty() && candArtists.any { it in seedArtists }) {
-            score += 14.0
+            score += 9.5 * clashFactor
         }
         if (seed.year > 1900 && candidate.year > 1900) {
             val yDiff = abs(seed.year - candidate.year)
-            if (yDiff <= 4) score += 10.0 else if (yDiff <= 10) score += 5.0
+            if (yDiff <= 5) score += 7.0 * clashFactor else if (yDiff <= 12) score += 3.5 * clashFactor
         }
 
-        // 6. Subtle quality / affinity boost
-        if (candidate.isFavorite) score += 3.0
-        if (candidate.rating >= 4) score += 3.0
+        // 9. Listener preference signal (tiny tie-breaker)
+        if (candidate.isFavorite) score += 2.0 * clashFactor
+        if (candidate.rating >= 4) score += 2.0 * clashFactor
         if (candidate.skipCount > candidate.playCount + 1) score -= 8.0
 
         return score

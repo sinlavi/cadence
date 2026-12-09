@@ -14,6 +14,10 @@ import com.example.data.db.TrackEntity
 import com.example.data.lyrics.LrcParser
 import com.example.data.lyrics.LyricsSyncEngine
 import com.example.data.smart.SmartPlaylistEvaluator
+import com.example.player.AudioVibeAnalyzer
+import com.example.player.QueueFlowOrganizer
+import com.example.player.VibeAnalyzer
+import com.example.player.VibeRadioConfig
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.viewmodel.buildLyricsSearchIndexCore
 import com.example.ui.viewmodel.computePrimaryArtistStats
@@ -23,7 +27,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 class PerformanceBenchmarkTest {
 
@@ -512,4 +518,82 @@ class PerformanceBenchmarkTest {
         assertTrue(AdaptivePerformanceMonitor.isRuntimeThrottled.value)
         AdaptivePerformanceMonitor.resetForTest()
     }
+
+    @Test
+    fun benchmark_vibeAndHarmony() {
+        val genres = arrayOf("Deep House", "Lo-Fi", "Synthwave", "Indie Pop", "Jazz", "Techno", "Classical", "Ambient")
+        val keys = arrayOf("Am", "C", "Em", "G", "Dm", "F", "8A", "9B", "7A", "10B")
+        val base = buildSyntheticTracks(4_000)
+        val tracks = List(4_000) { i ->
+            base[i].copy(
+                genre = genres[i % genres.size],
+                bpm = if (i % 5 == 0) 0 else 72 + (i % 68),
+                musicalKey = if (i % 4 == 0) "" else keys[i % keys.size]
+            )
+        }
+        val seed = tracks[0]
+        val recent = listOf(tracks[0], tracks[8], tracks[16])
+
+        // Warmup JIT
+        repeat(100) { VibeAnalyzer.analyze(tracks[it]) }
+        QueueFlowOrganizer.scoreAllHomeVibeShelves(tracks.take(300), seedTrack = seed, recentSeeds = recent, limit = 15)
+        QueueFlowOrganizer.buildVibeRadioTracks(seed, tracks.take(300), VibeRadioConfig(maxTracks = 40))
+
+        VibeAnalyzer.clearCaches()
+        var t0 = System.nanoTime()
+        var vibeSum = 0.0
+        for (i in 0 until tracks.size) {
+            vibeSum += VibeAnalyzer.analyze(tracks[i]).energy
+        }
+        val cold4kMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        t0 = System.nanoTime()
+        for (i in 0 until tracks.size) {
+            vibeSum += VibeAnalyzer.analyze(tracks[i]).valence
+        }
+        val warm4kMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        t0 = System.nanoTime()
+        val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(tracks, seedTrack = seed, recentSeeds = recent, limit = 15)
+        val shelves12Ms = (System.nanoTime() - t0) / 1_000_000.0
+
+        t0 = System.nanoTime()
+        val radio = QueueFlowOrganizer.buildVibeRadioTracks(seed, tracks, VibeRadioConfig(maxTracks = 40))
+        val radioMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        val flowInput = tracks.take(100)
+        t0 = System.nanoTime()
+        val flowed = QueueFlowOrganizer.organizeMagicDjFlow(flowInput, currentIndex = 0, seedAnchor = seed)
+        val djFlow100Ms = (System.nanoTime() - t0) / 1_000_000.0
+
+        // Audio FFT signal analysis (10s @ 22.05kHz mono, 120 BPM C-major)
+        val sampleRate = 22_050
+        val totalSamples = sampleRate * 10
+        val beatInterval = sampleRate / 2
+        val pcm = FloatArray(totalSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val inBeat = i % beatInterval
+            val env = if (inBeat < (sampleRate * 0.18).toInt()) {
+                1.0 - (inBeat / (sampleRate * 0.18))
+            } else 0.12
+            val triad = sin(2.0 * PI * 261.63 * t) + 0.75 * sin(2.0 * PI * 329.63 * t) + 0.7 * sin(2.0 * PI * 392.00 * t)
+            (triad * 0.25 * env).toFloat().coerceIn(-1f, 1f)
+        }
+        repeat(2) { AudioVibeAnalyzer.estimateBpmAndKeyFromMonoPcm(pcm, sampleRate) }
+        t0 = System.nanoTime()
+        val audioSig = AudioVibeAnalyzer.estimateBpmAndKeyFromMonoPcm(pcm, sampleRate)
+        val audioFftMs = (System.nanoTime() - t0) / 1_000_000.0
+
+        println(
+            "[BENCHMARK_VIBE] analyze4kCold=${"%.2f".format(cold4kMs)}ms | " +
+                "analyze4kWarm=${"%.2f".format(warm4kMs)}ms | " +
+                "all12HomeShelves4k=${"%.2f".format(shelves12Ms)}ms | " +
+                "vibeRadio4k=${"%.2f".format(radioMs)}ms | " +
+                "djFlow100=${"%.2f".format(djFlow100Ms)}ms | " +
+                "audioFft10s=${"%.2f".format(audioFftMs)}ms " +
+                "(guards=shelves:${shelves.size},radio:${radio.size},flow:${flowed.size},bpm:${audioSig.bpm},key:${audioSig.musicalKey},sum:${"%.1f".format(vibeSum)})"
+        )
+        assertTrue(shelves.isNotEmpty() && radio.isNotEmpty() && flowed.size == 100 && audioSig.bpm in 116..124)
+    }
 }
+

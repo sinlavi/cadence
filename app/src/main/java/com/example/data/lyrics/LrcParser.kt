@@ -13,11 +13,23 @@ object LrcParser {
 
     internal fun nextLineId(): String = "lrc_${idSeq.incrementAndGet()}"
 
-    private fun indexOfChar(s: String, ch: Char, fromIndex: Int, endIndex: Int): Int {
-        for (i in fromIndex until endIndex) {
-            if (s[i] == ch) return i
+    private fun formatLineId(prefixChars: CharArray, lineIdx: Int): String {
+        val pLen = prefixChars.size
+        var digits = 1
+        var tmp = lineIdx
+        while (tmp >= 10) {
+            tmp /= 10
+            digits++
         }
-        return -1
+        val buf = CharArray(pLen + digits)
+        prefixChars.copyInto(buf)
+        var b = lineIdx
+        var pos = buf.size - 1
+        for (i in 0 until digits) {
+            buf[pos--] = ('0'.code + (b % 10)).toChar()
+            b /= 10
+        }
+        return String(buf)
     }
 
     fun parse(rawText: String?): ParsedLrc {
@@ -28,40 +40,58 @@ object LrcParser {
         var album: String? = null
         var offsetMs = 0L
 
-        val idPrefix = "lrc_${idSeq.incrementAndGet()}_"
+        val fileSeq = idSeq.incrementAndGet()
+        val idPrefixChars = "lrc_${fileSeq}_".toCharArray()
         var lineSeq = 0
-        val parsedLines = ArrayList<LrcLine>(32)
+        val len = normalizedInput.length
+        val hasCr = normalizedInput.indexOf('\r') >= 0
+        val parsedLines = ArrayList<LrcLine>((len / 28).coerceIn(16, 512))
         var anySynced = false
         var hasUnsyncedLine = false
         var alreadySorted = true
         var lastSyncedTimeMs = -1L
 
-        val len = normalizedInput.length
         var lineStart = 0
         while (lineStart <= len) {
-            var lineEnd = lineStart
-            while (lineEnd < len) {
-                val c = normalizedInput[lineEnd]
-                if (c == '\n' || c == '\r') break
-                lineEnd++
+            val lineEnd: Int
+            val nextLineStart: Int
+            if (!hasCr) {
+                val nlIdx = normalizedInput.indexOf('\n', lineStart)
+                if (nlIdx >= 0) {
+                    lineEnd = nlIdx
+                    nextLineStart = nlIdx + 1
+                } else {
+                    lineEnd = len
+                    nextLineStart = len + 1
+                }
+            } else {
+                var endScan = lineStart
+                while (endScan < len) {
+                    val c = normalizedInput[endScan]
+                    if (c == '\n' || c == '\r') break
+                    endScan++
+                }
+                lineEnd = endScan
+                nextLineStart = if (endScan < len && normalizedInput[endScan] == '\r' &&
+                    endScan + 1 < len && normalizedInput[endScan + 1] == '\n'
+                ) {
+                    endScan + 2
+                } else {
+                    endScan + 1
+                }
             }
+
             var tStart = lineStart
             var tEnd = lineEnd
             while (tStart < tEnd && normalizedInput[tStart] <= ' ') tStart++
             while (tEnd > tStart && normalizedInput[tEnd - 1] <= ' ') tEnd--
-
-            val nextLineStart = if (lineEnd < len && normalizedInput[lineEnd] == '\r' && lineEnd + 1 < len && normalizedInput[lineEnd + 1] == '\n') {
-                lineEnd + 2
-            } else {
-                lineEnd + 1
-            }
             lineStart = nextLineStart
 
             val tLen = tEnd - tStart
             if (tLen <= 0) {
                 if (parsedLines.isNotEmpty()) {
                     hasUnsyncedLine = true
-                    parsedLines.add(LrcLine(id = idPrefix + (lineSeq++), timeMs = null, text = ""))
+                    parsedLines.add(LrcLine(id = formatLineId(idPrefixChars, lineSeq++), timeMs = null, text = ""))
                 }
                 if (lineEnd == len) break
                 continue
@@ -69,25 +99,27 @@ object LrcParser {
 
             // Fast metadata tag check without regex or substring allocation
             if (tLen >= 5 && normalizedInput[tStart] == '[' && normalizedInput[tEnd - 1] == ']') {
-                val colonIdx = indexOfChar(normalizedInput, ':', tStart + 1, tEnd)
-                if (colonIdx == tStart + 3) {
-                    if (normalizedInput.regionMatches(tStart + 1, "ti", 0, 2, ignoreCase = true)) {
-                        title = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
-                        if (lineEnd == len) break
-                        continue
-                    } else if (normalizedInput.regionMatches(tStart + 1, "ar", 0, 2, ignoreCase = true)) {
-                        artist = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
-                        if (lineEnd == len) break
-                        continue
-                    } else if (normalizedInput.regionMatches(tStart + 1, "al", 0, 2, ignoreCase = true)) {
-                        album = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
+                val colonIdx = normalizedInput.indexOf(':', tStart + 1)
+                if (colonIdx in (tStart + 1) until tEnd) {
+                    if (colonIdx == tStart + 3) {
+                        if (normalizedInput.regionMatches(tStart + 1, "ti", 0, 2, ignoreCase = true)) {
+                            title = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
+                            if (lineEnd == len) break
+                            continue
+                        } else if (normalizedInput.regionMatches(tStart + 1, "ar", 0, 2, ignoreCase = true)) {
+                            artist = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
+                            if (lineEnd == len) break
+                            continue
+                        } else if (normalizedInput.regionMatches(tStart + 1, "al", 0, 2, ignoreCase = true)) {
+                            album = trimSubstring(normalizedInput, tStart + 4, tEnd - 1)
+                            if (lineEnd == len) break
+                            continue
+                        }
+                    } else if (colonIdx == tStart + 7 && normalizedInput.regionMatches(tStart + 1, "offset", 0, 6, ignoreCase = true)) {
+                        offsetMs = trimSubstring(normalizedInput, tStart + 8, tEnd - 1).toLongOrNull() ?: 0L
                         if (lineEnd == len) break
                         continue
                     }
-                } else if (colonIdx == tStart + 7 && normalizedInput.regionMatches(tStart + 1, "offset", 0, 6, ignoreCase = true)) {
-                    offsetMs = trimSubstring(normalizedInput, tStart + 8, tEnd - 1).toLongOrNull() ?: 0L
-                    if (lineEnd == len) break
-                    continue
                 }
             }
 
@@ -99,8 +131,8 @@ object LrcParser {
                 var fastT1 = 0L
                 var fastExtra: ArrayList<Long>? = null
                 while (pos < tEnd && normalizedInput[pos] == '[') {
-                    val bracketEnd = indexOfChar(normalizedInput, ']', pos + 1, tEnd)
-                    if (bracketEnd < 0) break
+                    val bracketEnd = normalizedInput.indexOf(']', pos + 1)
+                    if (bracketEnd < 0 || bracketEnd >= tEnd) break
                     val parsedMs = tryParseStandardTimestamp(normalizedInput, pos + 1, bracketEnd)
                     if (parsedMs < 0L) break
                     val ms = (parsedMs + offsetMs).coerceAtLeast(0L)
@@ -119,7 +151,8 @@ object LrcParser {
                     fastTimesCount++
                     pos = bracketEnd + 1
                 }
-                if (fastTimesCount > 0 && (pos >= tEnd || indexOfChar(normalizedInput, '[', pos, tEnd) < 0)) {
+                val nextBracket = if (pos < tEnd) normalizedInput.indexOf('[', pos) else -1
+                if (fastTimesCount > 0 && (nextBracket < 0 || nextBracket >= tEnd)) {
                     anySynced = true
                     val contentPart = if (pos >= tEnd) "" else trimSubstring(normalizedInput, pos, tEnd)
                     val words = if (contentPart.indexOf('<') >= 0) parseEnhancedWords(contentPart, offsetMs) else emptyList()
@@ -129,7 +162,7 @@ object LrcParser {
                         lastSyncedTimeMs = fastT0
                         parsedLines.add(
                             LrcLine(
-                                id = idPrefix + (lineSeq++),
+                                id = formatLineId(idPrefixChars, lineSeq++),
                                 timeMs = fastT0,
                                 text = cleanText,
                                 words = words
@@ -138,17 +171,17 @@ object LrcParser {
                     } else if (fastTimesCount == 2) {
                         if (fastT0 < lastSyncedTimeMs) alreadySorted = false
                         lastSyncedTimeMs = fastT0
-                        parsedLines.add(LrcLine(id = idPrefix + (lineSeq++), timeMs = fastT0, text = cleanText, words = words))
+                        parsedLines.add(LrcLine(id = formatLineId(idPrefixChars, lineSeq++), timeMs = fastT0, text = cleanText, words = words))
                         if (fastT1 < lastSyncedTimeMs) alreadySorted = false
                         lastSyncedTimeMs = fastT1
-                        parsedLines.add(LrcLine(id = idPrefix + (lineSeq++), timeMs = fastT1, text = cleanText, words = words))
+                        parsedLines.add(LrcLine(id = formatLineId(idPrefixChars, lineSeq++), timeMs = fastT1, text = cleanText, words = words))
                     } else {
                         val list = fastExtra!!
                         for (i in 0 until list.size) {
                             val ms = list[i]
                             if (ms < lastSyncedTimeMs) alreadySorted = false
                             lastSyncedTimeMs = ms
-                            parsedLines.add(LrcLine(id = idPrefix + (lineSeq++), timeMs = ms, text = cleanText, words = words))
+                            parsedLines.add(LrcLine(id = formatLineId(idPrefixChars, lineSeq++), timeMs = ms, text = cleanText, words = words))
                         }
                     }
                     if (lineEnd == len) break
@@ -163,7 +196,7 @@ object LrcParser {
                 hasUnsyncedLine = true
                 parsedLines.add(
                     LrcLine(
-                        id = idPrefix + (lineSeq++),
+                        id = formatLineId(idPrefixChars, lineSeq++),
                         timeMs = null,
                         text = trimmed
                     )
@@ -235,7 +268,7 @@ object LrcParser {
                     lastSyncedTimeMs = time0
                     parsedLines.add(
                         LrcLine(
-                            id = idPrefix + (lineSeq++),
+                            id = formatLineId(idPrefixChars, lineSeq++),
                             timeMs = time0,
                             text = cleanText,
                             words = words
@@ -246,7 +279,7 @@ object LrcParser {
                     lastSyncedTimeMs = time0
                     parsedLines.add(
                         LrcLine(
-                            id = idPrefix + (lineSeq++),
+                            id = formatLineId(idPrefixChars, lineSeq++),
                             timeMs = time0,
                             text = cleanText,
                             words = words
@@ -256,7 +289,7 @@ object LrcParser {
                     lastSyncedTimeMs = time1
                     parsedLines.add(
                         LrcLine(
-                            id = idPrefix + (lineSeq++),
+                            id = formatLineId(idPrefixChars, lineSeq++),
                             timeMs = time1,
                             text = cleanText,
                             words = words
@@ -270,7 +303,7 @@ object LrcParser {
                         lastSyncedTimeMs = ms
                         parsedLines.add(
                             LrcLine(
-                                id = idPrefix + (lineSeq++),
+                                id = formatLineId(idPrefixChars, lineSeq++),
                                 timeMs = ms,
                                 text = cleanText,
                                 words = words
@@ -349,8 +382,8 @@ object LrcParser {
     private fun trimSubstring(s: String, start: Int, end: Int): String {
         var a = start
         var b = end
-        while (a < b && s[a].isWhitespace()) a++
-        while (b > a && s[b - 1].isWhitespace()) b--
+        while (a < b && s[a] <= ' ') a++
+        while (b > a && s[b - 1] <= ' ') b--
         return if (a >= b) "" else s.substring(a, b)
     }
 

@@ -535,5 +535,32 @@ class QueueAndSpectrumFeatureTest {
         assertFalse(HomeLayoutMode.MINIMAL.showsVibeTrackLists())
         assertFalse(HomeLayoutMode.DASHBOARD.showsVibeTrackLists())
     }
+
+    @Test
+    fun scientificVibe_prioritizesEmotionalCohesionOverSharedArtistAndAvoidsSubstringFalsePositives() {
+        val ambTrack = testTrack(201L, title = "The Ambassador Train", artist = "Popcorn Orchestra", genre = "")
+        val ambProfile = VibeAnalyzer.analyze(ambTrack)
+        assertTrue("Expected neutral valence without false 'sad' penalty, got ${ambProfile.valence}", ambProfile.valence >= 0.45f)
+
+        val upbeatSeed = testTrack(202L, title = "Golden Sunlight", artist = "Shared Artist", genre = "Pop", bpm = 118, musicalKey = "C")
+        val sameArtistClash = testTrack(203L, title = "Midnight Sadness", artist = "Shared Artist", genre = "Dark Ambient", bpm = 62, musicalKey = "Cm")
+            .copy(isFavorite = true, rating = 5)
+        val cohesiveMatch = testTrack(204L, title = "Happy Summer Glow", artist = "Other Artist", genre = "Indie Pop", bpm = 120, musicalKey = "G")
+
+        val simClash = VibeAnalyzer.similarityScore(upbeatSeed, sameArtistClash)
+        val simCohesive = VibeAnalyzer.similarityScore(upbeatSeed, cohesiveMatch)
+        assertTrue(
+            "Expected genuinely cohesive song ($simCohesive) to outrank same-artist mood clash ($simClash)",
+            simCohesive > simClash + 15.0
+        )
+
+        val cohGood = VibeAnalyzer.cohesionScore(VibeAnalyzer.analyze(upbeatSeed), VibeAnalyzer.analyze(cohesiveMatch))
+        val cohBad = VibeAnalyzer.cohesionScore(VibeAnalyzer.analyze(upbeatSeed), VibeAnalyzer.analyze(sameArtistClash))
+        assertTrue("Expected higher cohesion ($cohGood) vs clash ($cohBad)", cohGood > 0.70f && cohBad < 0.45f)
+
+        val ranked = QueueFlowOrganizer.rankForHarmonicSeed(listOf(sameArtistClash, cohesiveMatch, upbeatSeed), upbeatSeed)
+        assertEquals(202L, ranked[0].id)
+        assertEquals(204L, ranked[1].id)
+    }
 }
 

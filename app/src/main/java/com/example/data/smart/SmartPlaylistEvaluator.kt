@@ -210,13 +210,34 @@ object SmartPlaylistEvaluator {
         }
     }
 
-    private fun parseTokenList(value: String): List<String> =
-        value.split(',', ';')
-            .asSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
-            .toList()
+    private fun parseTokenList(value: String): List<String> {
+        if (value.isEmpty()) return emptyList()
+        if (value.indexOf(',') < 0 && value.indexOf(';') < 0) {
+            val t = value.trim()
+            return if (t.isEmpty()) emptyList() else listOf(t)
+        }
+        val out = ArrayList<String>(4)
+        val seen = HashSet<String>(8)
+        val len = value.length
+        var start = 0
+        while (start <= len) {
+            var end = start
+            while (end < len && value[end] != ',' && value[end] != ';') end++
+            var s = start
+            var e = end
+            while (s < e && value[s] <= ' ') s++
+            while (e > s && value[e - 1] <= ' ') e--
+            if (s < e) {
+                val tok = value.substring(s, e)
+                if (seen.add(tok.lowercase(java.util.Locale.ROOT))) {
+                    out.add(tok)
+                }
+            }
+            if (end == len) break
+            start = end + 1
+        }
+        return out
+    }
 
     private fun isLosslessOrHiRes(track: TrackEntity): Boolean {
         if (track.bitDepth >= 24 || track.sampleRateHz >= 48_000) return true
@@ -306,15 +327,16 @@ object SmartPlaylistEvaluator {
                     val keyCompat = MusicalKeyInfo.harmonicCompatibility(seedProfile.keyInfo, candProfile.keyInfo)
                     val bpmCompat = VibeAnalyzer.tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
                     val vibeDist = VibeAnalyzer.vibeVectorDistance(seedProfile, candProfile)
+                    val cohesion = VibeAnalyzer.cohesionScore(seedProfile, candProfile)
                     return if (cond.operator == SmartOperator.IS_ANY_OF) {
                         val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 12.0
                         val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 8.0
-                        val vibeOk = seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.34
+                        val vibeOk = cohesion >= 0.56f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.34f)
                         keyOk && bpmOk && vibeOk
                     } else {
                         val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 16.0
                         val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 12.0
-                        val vibeOk = seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.28
+                        val vibeOk = cohesion >= 0.62f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.28f)
                         keyOk && bpmOk && vibeOk
                     }
                 }

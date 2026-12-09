@@ -318,11 +318,13 @@ private fun ScoredVibeTrackRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            val metaBadge = buildString {
-                item.profile.keyInfo?.let { append(it.camelotCode) }
-                if (item.profile.effectiveBpm > 0) {
-                    if (isNotEmpty()) append(" • ")
-                    append("${item.profile.effectiveBpm}")
+            val metaBadge = remember(item.track.id, item.profile) {
+                buildString {
+                    item.profile.keyInfo?.let { append(it.camelotCode) }
+                    if (item.profile.effectiveBpm > 0) {
+                        if (isNotEmpty()) append(" • ")
+                        append("${item.profile.effectiveBpm}")
+                    }
                 }
             }
             if (metaBadge.isNotEmpty()) {

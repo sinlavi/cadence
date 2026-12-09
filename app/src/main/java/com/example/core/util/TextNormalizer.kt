@@ -31,22 +31,21 @@ object TextNormalizer {
         val matchKind: AutocompleteMatchKind
     )
 
-    private const val MAX_CACHE_ENTRIES = 2048
-    private val searchNormCache = ConcurrentHashMap<String, String>(512)
-    private val displayStripCache = ConcurrentHashMap<String, String>(512)
-    private val splitArtistCache = ConcurrentHashMap<String, List<String>>(512)
-
-    private inline fun <V : Any> putBounded(cache: ConcurrentHashMap<String, V>, key: String, value: V) {
-        if (cache.size >= MAX_CACHE_ENTRIES) {
-            cache.clear()
-        }
-        cache[key] = value
-    }
+    private const val MAX_CACHE_ENTRIES = 8192
+    @Volatile private var searchNormCacheCurr = ConcurrentHashMap<String, String>(1024)
+    @Volatile private var searchNormCachePrev = ConcurrentHashMap<String, String>(512)
+    @Volatile private var displayStripCacheCurr = ConcurrentHashMap<String, String>(1024)
+    @Volatile private var displayStripCachePrev = ConcurrentHashMap<String, String>(512)
+    @Volatile private var splitArtistCacheCurr = ConcurrentHashMap<String, List<String>>(512)
+    @Volatile private var splitArtistCachePrev = ConcurrentHashMap<String, List<String>>(256)
 
     fun clearCaches() {
-        searchNormCache.clear()
-        displayStripCache.clear()
-        splitArtistCache.clear()
+        searchNormCacheCurr.clear()
+        searchNormCachePrev.clear()
+        displayStripCacheCurr.clear()
+        displayStripCachePrev.clear()
+        splitArtistCacheCurr.clear()
+        splitArtistCachePrev.clear()
     }
 
     /**
@@ -104,7 +103,7 @@ object TextNormalizer {
         }
 
         if (len <= 160) {
-            searchNormCache[input]?.let { return it }
+            (searchNormCacheCurr[input] ?: searchNormCachePrev[input])?.let { return it }
         }
 
         val decomposed = Normalizer.normalize(input, Normalizer.Form.NFKD)
@@ -144,7 +143,11 @@ object TextNormalizer {
             }
         }
         if (len <= 160) {
-            putBounded(searchNormCache, input, result)
+            if (searchNormCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                searchNormCachePrev = searchNormCacheCurr
+                searchNormCacheCurr = ConcurrentHashMap(1024)
+            }
+            searchNormCacheCurr[input] = result
         }
         return result
     }
@@ -407,6 +410,7 @@ object TextNormalizer {
             }
         }
 
+        var minScoreBound = 0
         for (i in 0 until entries.size) {
             val entry = entries[i]
             val normCand = entry.normalized
@@ -417,45 +421,73 @@ object TextNormalizer {
 
             var kind: AutocompleteMatchKind? = null
             var baseScore = 0
-            when {
-                normCand == normQ -> {
-                    kind = AutocompleteMatchKind.EXACT
-                    baseScore = 10_000_000
-                }
-                normCand.startsWith(normQ) -> {
-                    kind = AutocompleteMatchKind.STARTS_WITH
-                    baseScore = 8_000_000
-                }
-                hasWordPrefixMatch(normCand, normQ) -> {
-                    kind = AutocompleteMatchKind.WORD_PREFIX
-                    baseScore = 6_000_000
-                }
-                tokens.size == 1 && normCand.contains(normQ) -> {
-                    kind = AutocompleteMatchKind.CONTAINS
-                    baseScore = 4_000_000
-                }
-                tokens.size > 1 && matchesAllSearchTokens(normCand, normQ, tokens) -> {
-                    kind = AutocompleteMatchKind.CONTAINS
-                    baseScore = 3_500_000
-                }
-                fuzzyBackups != null && fuzzyBackups.size < limit && isSubsequenceMatch(normQ, normCand) -> {
-                    fuzzyBackups.add(
-                        RankedCandidate(
-                            value = entry.value,
-                            kind = AutocompleteMatchKind.FUZZY,
-                            score = 1_000_000 + freqBonus - lenPenalty
+            val topFull = top.size == limit
+
+            if (normCand == normQ) {
+                kind = AutocompleteMatchKind.EXACT
+                baseScore = 10_000_000
+            } else if (normCand.startsWith(normQ)) {
+                kind = AutocompleteMatchKind.STARTS_WITH
+                baseScore = 8_000_000
+            } else if (!topFull || minScoreBound <= 6_000_800) {
+                // Single pass indexOf finds both CONTAINS and WORD_PREFIX without scanning twice
+                if (tokens.size == 1) {
+                    val qLen = normQ.length
+                    val nLen = normCand.length
+                    var idx = if (qLen <= nLen) normCand.indexOf(normQ) else -1
+                    if (idx >= 0) {
+                        var isWordPrefix = idx == 0
+                        while (idx >= 0 && !isWordPrefix) {
+                            if (idx > 0) {
+                                val prev = normCand[idx - 1]
+                                if (prev == ' ' || prev == '|' || prev == '-' || prev == '_' || prev == '/' || prev == '(' || prev == '[') {
+                                    isWordPrefix = true
+                                    break
+                                }
+                            }
+                            idx = normCand.indexOf(normQ, startIndex = idx + 1)
+                        }
+                        if (isWordPrefix) {
+                            kind = AutocompleteMatchKind.WORD_PREFIX
+                            baseScore = 6_000_000
+                        } else if (!topFull || minScoreBound <= 4_000_800) {
+                            kind = AutocompleteMatchKind.CONTAINS
+                            baseScore = 4_000_000
+                        }
+                    } else if (!topFull && fuzzyBackups != null && fuzzyBackups.size < limit && isSubsequenceMatch(normQ, normCand)) {
+                        fuzzyBackups.add(
+                            RankedCandidate(
+                                value = entry.value,
+                                kind = AutocompleteMatchKind.FUZZY,
+                                score = 1_000_000 + freqBonus - lenPenalty
+                            )
                         )
-                    )
+                    }
+                } else {
+                    if (hasWordPrefixMatch(normCand, normQ)) {
+                        kind = AutocompleteMatchKind.WORD_PREFIX
+                        baseScore = 6_000_000
+                    } else if ((!topFull || minScoreBound <= 3_500_800) && matchesAllSearchTokens(normCand, normQ, tokens)) {
+                        kind = AutocompleteMatchKind.CONTAINS
+                        baseScore = 3_500_000
+                    }
                 }
             }
+
             if (kind != null) {
-                insertTop(
-                    RankedCandidate(
-                        value = entry.value,
-                        kind = kind,
-                        score = baseScore + freqBonus - lenPenalty
+                val candScore = baseScore + freqBonus - lenPenalty
+                if (!topFull || candScore > minScoreBound) {
+                    insertTop(
+                        RankedCandidate(
+                            value = entry.value,
+                            kind = kind,
+                            score = candScore
+                        )
                     )
-                )
+                    if (top.size == limit) {
+                        minScoreBound = top[limit - 1].score
+                    }
+                }
             }
         }
 
@@ -543,15 +575,34 @@ object TextNormalizer {
     fun splitArtistNames(raw: String?): List<String> =
         splitArtistNamesIfEnabled(raw, splitEnabled = true)
 
+    private fun hasPotentialArtistSplitSyntax(s: String): Boolean {
+        val len = s.length
+        for (i in 0 until len) {
+            val c = s[i]
+            if (c == ',' || c == '،' || c == ';' || c == '؛' || c == '&' || c == '/' ||
+                c == '×' || c == '(' || c == '[' || c == '\u0000'
+            ) {
+                return true
+            }
+            if (c == ' ' && i + 2 < len) {
+                val n1 = s[i + 1]
+                if (n1 == 'x' || n1 == 'X' || n1 == 'f' || n1 == 'F' || n1 == 'v' || n1 == 'V' || n1 == 'w' || n1 == 'W') {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun splitArtistNamesIfEnabled(raw: String?, splitEnabled: Boolean): List<String> {
         if (raw.isNullOrBlank()) return emptyList()
-        if (!splitEnabled) {
+        if (!splitEnabled || !hasPotentialArtistSplitSyntax(raw)) {
             val trimmed = raw.trim()
             return if (trimmed.isNotEmpty()) listOf(trimmed) else emptyList()
         }
         val useCache = raw.length <= 160
         if (useCache) {
-            splitArtistCache[raw]?.let { return it }
+            (splitArtistCacheCurr[raw] ?: splitArtistCachePrev[raw])?.let { return it }
         }
         val unwrapped = wrappedFeatureRegex.replace(raw) { match ->
             ", ${match.groupValues[1]} "
@@ -563,7 +614,13 @@ object TextNormalizer {
         if (tokens.isEmpty()) {
             val fallback = raw.trim()
             val out = if (fallback.isNotEmpty()) listOf(fallback) else emptyList()
-            if (useCache) splitArtistCache[raw] = out
+            if (useCache) {
+                if (splitArtistCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                    splitArtistCachePrev = splitArtistCacheCurr
+                    splitArtistCacheCurr = ConcurrentHashMap(512)
+                }
+                splitArtistCacheCurr[raw] = out
+            }
             return out
         }
 
@@ -578,7 +635,11 @@ object TextNormalizer {
         val nonUnknown = deduped.filterNot { it.equals("Unknown Artist", ignoreCase = true) }
         val result = if (nonUnknown.isNotEmpty()) nonUnknown else deduped
         if (useCache) {
-            splitArtistCache[raw] = result
+            if (splitArtistCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                splitArtistCachePrev = splitArtistCacheCurr
+                splitArtistCacheCurr = ConcurrentHashMap(512)
+            }
+            splitArtistCacheCurr[raw] = result
         }
         return result
     }
@@ -684,17 +745,21 @@ object TextNormalizer {
      */
     fun stripUrlsForDisplay(raw: String?, enabled: Boolean = true): String {
         if (raw.isNullOrEmpty()) return ""
+        if (!enabled) return raw.trim()
+        if (raw.length <= 160) {
+            (displayStripCacheCurr[raw] ?: displayStripCachePrev[raw])?.let { return it }
+        }
         val len = raw.length
         var start = 0
-        while (start < len && raw[start].isWhitespace()) start++
+        while (start < len && raw[start] <= ' ') start++
         if (start == len) return ""
         var end = len - 1
-        while (end > start && raw[end].isWhitespace()) end--
+        while (end > start && raw[end] <= ' ') end--
         val trimmed = if (start == 0 && end == len - 1) raw else raw.substring(start, end + 1)
-        if (!enabled) return trimmed
 
-        var hasEdgeNoise = trimmed[0] == '-' || trimmed[0] == '_' ||
-            trimmed[trimmed.lastIndex] == '-' || trimmed[trimmed.lastIndex] == '_'
+        var hasEdgeNoise = trimmed[0] == '-' || trimmed[0] == '_' || trimmed[0] == '|' || trimmed[0] == '•' ||
+            trimmed[trimmed.lastIndex] == '-' || trimmed[trimmed.lastIndex] == '_' ||
+            trimmed[trimmed.lastIndex] == '|' || trimmed[trimmed.lastIndex] == '•'
         var hasMultiSpace = false
         var hasDotOrScheme = false
         var prevSpace = false
@@ -702,20 +767,24 @@ object TextNormalizer {
             val c = trimmed[i]
             if (c == '.' || c == ':') {
                 hasDotOrScheme = true
-            } else if (c == '|' || c == '•' || c == '\t' || c == '\n' || c == '\r') {
+            } else if (c == '\t' || c == '\n' || c == '\r') {
                 hasEdgeNoise = true
-            }
-            if (c == ' ') {
+            } else if (c == ' ') {
                 if (prevSpace) hasMultiSpace = true
                 prevSpace = true
-            } else {
-                prevSpace = false
+                continue
             }
+            prevSpace = false
         }
-        if (!hasDotOrScheme && !hasEdgeNoise && !hasMultiSpace) return trimmed
-
-        if (trimmed.length <= 160) {
-            displayStripCache[trimmed]?.let { return it }
+        if (!hasDotOrScheme && !hasEdgeNoise && !hasMultiSpace) {
+            if (raw.length <= 160) {
+                if (displayStripCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                    displayStripCachePrev = displayStripCacheCurr
+                    displayStripCacheCurr = ConcurrentHashMap(1024)
+                }
+                displayStripCacheCurr[raw] = trimmed
+            }
+            return trimmed
         }
 
         val hasUrlLike = if (hasDotOrScheme) containsPotentialUrlOrDomain(trimmed) else false
@@ -726,15 +795,27 @@ object TextNormalizer {
             s = trailingSiteRegex.replace(s, " ")
             s = inlineDomainRegex.replace(s, " ")
         } else if (!hasEdgeNoise && !hasMultiSpace) {
-            if (trimmed.length <= 160) putBounded(displayStripCache, trimmed, trimmed)
+            if (raw.length <= 160) {
+                if (displayStripCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                    displayStripCachePrev = displayStripCacheCurr
+                    displayStripCacheCurr = ConcurrentHashMap(1024)
+                }
+                displayStripCacheCurr[raw] = trimmed
+            }
             return trimmed
         }
-        s = trailingBarOrDotRegex.replace(s, "")
-        s = leadingBarOrDotRegex.replace(s, "")
+        if (s.indexOf('|') >= 0 || s.indexOf('•') >= 0) {
+            s = trailingBarOrDotRegex.replace(s, "")
+            s = leadingBarOrDotRegex.replace(s, "")
+        }
         s = multiSpaceCollapseRegex.replace(s, " ").trim().trim('-', '_', '|', '•', ' ')
         val out = s.ifBlank { trimmed }
-        if (trimmed.length <= 160) {
-            putBounded(displayStripCache, trimmed, out)
+        if (raw.length <= 160) {
+            if (displayStripCacheCurr.size >= MAX_CACHE_ENTRIES) {
+                displayStripCachePrev = displayStripCacheCurr
+                displayStripCacheCurr = ConcurrentHashMap(1024)
+            }
+            displayStripCacheCurr[raw] = out
         }
         return out
     }

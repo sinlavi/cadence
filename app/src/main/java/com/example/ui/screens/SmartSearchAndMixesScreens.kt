@@ -380,10 +380,15 @@ fun SmartSearchScreen(
     }
     val djFlowEnabled = isHarmonicContext
 
-    val hasExplicitHarmonicSeed = remember(def.rootGroup) {
-        def.rootGroup.conditions.any {
-            it.field == SmartField.HARMONIC_SEED && it.value.isNotBlank()
-        }
+    val explicitHarmonicSeedId = remember(def.rootGroup) {
+        def.rootGroup.conditions
+            .firstOrNull { it.field == SmartField.HARMONIC_SEED && it.value.isNotBlank() }
+            ?.value?.trim()?.toLongOrNull()
+    }
+    val hasExplicitHarmonicSeed = explicitHarmonicSeedId != null
+    val explicitHarmonicSeedTrack = remember(explicitHarmonicSeedId, allTracks) {
+        if (explicitHarmonicSeedId == null) null
+        else allTracks.firstOrNull { it.id == explicitHarmonicSeedId }
     }
 
     val recentHeardSeeds = remember(allTracks, playback.currentTrack, playbackHistory, settings.lastPlayedTrackId) {
@@ -405,16 +410,19 @@ fun SmartSearchScreen(
         )
     }
 
-    val displayedResults = remember(results, djFlowEnabled, hasExplicitHarmonicSeed, recentHeardSeeds) {
-        val base = if (djFlowEnabled && !hasExplicitHarmonicSeed && recentHeardSeeds.isNotEmpty()) {
-            QueueFlowOrganizer.sortByRecentHeardSeeds(results, recentHeardSeeds)
-        } else {
-            results
-        }
-        if (djFlowEnabled && base.size > 2) {
-            QueueFlowOrganizer.organizeMagicDjFlow(base, currentIndex = 0)
-        } else {
-            base
+    val displayedResults = remember(results, djFlowEnabled, explicitHarmonicSeedTrack, recentHeardSeeds) {
+        when {
+            djFlowEnabled && explicitHarmonicSeedTrack != null -> {
+                QueueFlowOrganizer.rankForHarmonicSeed(results, explicitHarmonicSeedTrack, applyDjFlow = true)
+            }
+            djFlowEnabled && !hasExplicitHarmonicSeed && recentHeardSeeds.isNotEmpty() -> {
+                val sorted = QueueFlowOrganizer.sortByRecentHeardSeeds(results, recentHeardSeeds)
+                if (sorted.size > 2) QueueFlowOrganizer.organizeMagicDjFlow(sorted, currentIndex = 0) else sorted
+            }
+            djFlowEnabled && results.size > 2 -> {
+                QueueFlowOrganizer.organizeMagicDjFlow(results, currentIndex = 0)
+            }
+            else -> results
         }
     }
 

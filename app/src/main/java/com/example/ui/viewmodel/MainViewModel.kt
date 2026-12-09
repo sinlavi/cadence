@@ -864,23 +864,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             maxSeeds = 5
         )
         val primarySeed = recentSeeds.firstOrNull()
-        val result = LinkedHashMap<QuickVibePreset, List<TrackEntity>>()
-        QuickVibePreset.entries
-            .filter { it != QuickVibePreset.HARMONIC_MATCH }
-            .forEach { preset ->
-                val list = QueueFlowOrganizer.scoreQuickVibeCandidates(
-                    preset = preset,
-                    tracks = playable,
-                    seedTrack = primarySeed,
-                    limit = 15,
-                    applyDjFlow = true,
-                    recentSeeds = recentSeeds
-                ).map { it.track }
-                if (list.isNotEmpty()) {
-                    result[preset] = list
-                }
-            }
-        result
+        QueueFlowOrganizer.scoreAllHomeVibeShelves(
+            tracks = playable,
+            seedTrack = primarySeed,
+            recentSeeds = recentSeeds,
+            limit = 15
+        )
     }
         .conflate()
         .flowOn(Dispatchers.Default)
@@ -6014,6 +6003,8 @@ internal fun detectDuplicateTrackGroups(
 
         val firstByTag = HashMap<TrackDupTupleKey, TrackEntity>(tracks.size)
         val multiByTag = linkedMapOf<TrackDupTupleKey, ArrayList<TrackEntity>>()
+        var prevRawArtist: String? = null
+        var prevNormArtist = ""
         for (i in 0 until tracks.size) {
             val t = tracks[i]
             if (t.id in exactNeighborIds) {
@@ -6023,7 +6014,12 @@ internal fun detectDuplicateTrackGroups(
             } else {
                 val normTitle = TextNormalizer.normalizeForSearch(t.title)
                 if (normTitle.isNotEmpty()) {
-                    val normArtist = TextNormalizer.normalizeForSearch(t.artist)
+                    val normArtist = if (t.artist == prevRawArtist) {
+                        prevNormArtist
+                    } else {
+                        prevRawArtist = t.artist
+                        TextNormalizer.normalizeForSearch(t.artist).also { prevNormArtist = it }
+                    }
                     val durBucket = t.durationMs / 3000L
                     val tupleKey = TrackDupTupleKey(normTitle, normArtist, durBucket)
                     val first = firstByTag.putIfAbsent(tupleKey, t)
@@ -6443,19 +6439,22 @@ internal fun computePersonalizedMixesCore(
         }
 
         val vibe = VibeAnalyzer.analyze(tr)
-        val chillFit = (vibe.nocturnal * 60.0) + ((1f - vibe.energy) * 28.0) +
+        val dChE = (vibe.energy - 0.28).toDouble()
+        val chillFit = (vibe.nocturnal * 54.0) + (kotlin.math.exp(-(dChE * dChE) / 0.09) * 30.0) +
             (if (vibe.keyInfo?.isMinor == true) 14.0 else 0.0) + favBonus * 0.6
-        if (vibe.nocturnal >= 0.56f || vibe.primaryVibe == VibeCategory.NOCTURNAL_CHILL) {
+        if (vibe.nocturnal >= 0.54f && vibe.energy <= 0.68f || vibe.primaryVibe == VibeCategory.NOCTURNAL_CHILL) {
             topKInsertDesc(chillVibeIdx, chillVibeScores, 25, i, chillFit)
         }
-        val energyFit = (vibe.energy * 62.0) + (vibe.groove * 24.0) +
+        val energyFit = (vibe.energy * 60.0) + (vibe.groove * 24.0) +
             (if (vibe.effectiveBpm >= 118) 14.0 else 0.0) + favBonus * 0.6
-        if (vibe.energy >= 0.62f || vibe.primaryVibe == VibeCategory.HIGH_ENERGY) {
+        if ((vibe.energy >= 0.60f && vibe.nocturnal <= 0.62f) || vibe.primaryVibe == VibeCategory.HIGH_ENERGY) {
             topKInsertDesc(energyVibeIdx, energyVibeScores, 25, i, energyFit)
         }
-        val feelGoodFit = (vibe.valence * 54.0) + (vibe.groove * 30.0) +
+        val dFgE = (vibe.energy - 0.68).toDouble()
+        val feelGoodFit = (vibe.valence * 54.0) + (vibe.groove * 26.0) +
+            (kotlin.math.exp(-(dFgE * dFgE) / 0.11) * 16.0) +
             (if (vibe.keyInfo != null && !vibe.keyInfo.isMinor) 16.0 else 0.0) + favBonus * 0.6
-        if (vibe.valence >= 0.60f || vibe.primaryVibe == VibeCategory.FEEL_GOOD) {
+        if ((vibe.valence >= 0.58f && vibe.energy >= 0.42f) || vibe.primaryVibe == VibeCategory.FEEL_GOOD) {
             topKInsertDesc(feelGoodVibeIdx, feelGoodVibeScores, 25, i, feelGoodFit)
         }
     }
@@ -7202,17 +7201,18 @@ internal fun trackMatchesQueryWithLyrics(
     val metaHay = track.normalizedSearch.ifBlank {
         TextNormalizer.normalizeForSearch("${track.title} ${track.artist} ${track.album} ${track.folderName}")
     }
-    if (TextNormalizer.matchesAllSearchTokens(metaHay, normQuery, tokens)) {
+    if (tokens.size <= 1) {
+        return metaHay.contains(normQuery) || (!lyricNorm.isNullOrEmpty() && lyricNorm.contains(normQuery))
+    }
+    if (lyricNorm.isNullOrEmpty()) {
+        for (i in 0 until tokens.size) {
+            if (!metaHay.contains(tokens[i])) return false
+        }
         return true
     }
-    if (lyricNorm.isNullOrEmpty()) return false
-    if (TextNormalizer.matchesAllSearchTokens(lyricNorm, normQuery, tokens)) {
-        return true
-    }
-    if (tokens.size <= 1) return false
     for (i in 0 until tokens.size) {
         val token = tokens[i]
-        if (!metaHay.contains(token) && !lyricNorm.contains(token)) return false
+        if (!lyricNorm.contains(token) && !metaHay.contains(token)) return false
     }
     return true
 }
@@ -7240,14 +7240,34 @@ internal fun searchTracksWithLyricsCore(
 
     if (lyricsIndex.isNotEmpty() && merged.size < limit) {
         val lookup = tracksById ?: if (allTracks.isEmpty()) emptyMap() else allTracks.associateBy { it.id }
+        val singleToken = tokens.size == 1
+        val tok0 = tokens[0]
         for ((trackId, lyricNorm) in lyricsIndex) {
             if (trackId in seenIds) continue
-            val track = lookup[trackId] ?: continue
-            if (trackMatchesQueryWithLyrics(track, lyricNorm, normFull, tokens)) {
+            if (singleToken && !lyricNorm.contains(normFull)) {
+                val trFallback = lookup[trackId] ?: continue
+                if (!trackMatchesQueryWithLyrics(trFallback, lyricNorm, normFull, tokens)) continue
                 if (seenIds.add(trackId)) {
-                    merged.add(track)
+                    merged.add(trFallback)
                     if (merged.size >= limit) break
                 }
+                continue
+            }
+            val track = lookup[trackId] ?: continue
+            val metaHay = track.normalizedSearch.ifBlank {
+                TextNormalizer.normalizeForSearch("${track.title} ${track.artist} ${track.album} ${track.folderName}")
+            }
+            var allHit = true
+            for (i in 0 until tokens.size) {
+                val tk = tokens[i]
+                if (!lyricNorm.contains(tk) && !metaHay.contains(tk)) {
+                    allHit = false
+                    break
+                }
+            }
+            if (allHit && seenIds.add(trackId)) {
+                merged.add(track)
+                if (merged.size >= limit) break
             }
         }
     }
@@ -7263,30 +7283,54 @@ internal fun rankTrackSearchMatchesCore(
     lyricsIndex: Map<Long, String> = emptyMap()
 ): List<TrackEntity> {
     if (tracks.size <= 1 || normQuery.isEmpty()) return tracks
+    val multiToken = tokens.size > 1
     val scored = tracks.map { t ->
-        val titleNorm = TextNormalizer.normalizeForSearch(t.title)
-        val titleScore = TextNormalizer.scoreSearchCandidate(titleNorm, normQuery, tokens)
-        val score = if (titleScore >= 0) {
-            titleScore + 5_000
-        } else {
-            val artistNorm = TextNormalizer.normalizeForSearch(t.artist)
-            val artistScore = TextNormalizer.scoreSearchCandidate(artistNorm, normQuery, tokens)
-            if (artistScore >= 0) {
-                artistScore + 2_500
-            } else {
-                val hay = t.normalizedSearch.ifBlank {
-                    TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
+        val pre = t.normalizedSearch
+        var anyMetaToken = true
+        if (pre.isNotEmpty()) {
+            anyMetaToken = if (multiToken) {
+                var anyHit = false
+                for (k in 0 until tokens.size) {
+                    if (pre.contains(tokens[k])) { anyHit = true; break }
                 }
-                val metaScore = TextNormalizer.scoreSearchCandidate(hay, normQuery, tokens)
-                if (metaScore >= 0) {
-                    metaScore + 600
+                anyHit
+            } else {
+                pre.contains(normQuery)
+            }
+        }
+        val score = if (!anyMetaToken) {
+            val lyricNorm = lyricsIndex[t.id].orEmpty()
+            if (lyricNorm.isNotEmpty()) {
+                val lyricScore = TextNormalizer.scoreSearchCandidate(lyricNorm, normQuery, tokens)
+                if (lyricScore >= 0) 200 + (lyricScore / 8) else 100
+            } else {
+                0
+            }
+        } else {
+            val titleNorm = TextNormalizer.normalizeForSearch(t.title)
+            val titleScore = TextNormalizer.scoreSearchCandidate(titleNorm, normQuery, tokens)
+            if (titleScore >= 0) {
+                titleScore + 5_000
+            } else {
+                val artistNorm = TextNormalizer.normalizeForSearch(t.artist)
+                val artistScore = TextNormalizer.scoreSearchCandidate(artistNorm, normQuery, tokens)
+                if (artistScore >= 0) {
+                    artistScore + 2_500
                 } else {
-                    val lyricNorm = lyricsIndex[t.id].orEmpty()
-                    if (lyricNorm.isNotEmpty()) {
-                        val lyricScore = TextNormalizer.scoreSearchCandidate(lyricNorm, normQuery, tokens)
-                        if (lyricScore >= 0) 200 + (lyricScore / 8) else 100
+                    val hay = pre.ifBlank {
+                        TextNormalizer.normalizeForSearch("${t.title} ${t.artist} ${t.album} ${t.folderName}")
+                    }
+                    val metaScore = TextNormalizer.scoreSearchCandidate(hay, normQuery, tokens)
+                    if (metaScore >= 0) {
+                        metaScore + 600
                     } else {
-                        0
+                        val lyricNorm = lyricsIndex[t.id].orEmpty()
+                        if (lyricNorm.isNotEmpty()) {
+                            val lyricScore = TextNormalizer.scoreSearchCandidate(lyricNorm, normQuery, tokens)
+                            if (lyricScore >= 0) 200 + (lyricScore / 8) else 100
+                        } else {
+                            0
+                        }
                     }
                 }
             }
