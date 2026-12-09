@@ -93,6 +93,9 @@ class CadenceMediaService : MediaLibraryService() {
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val karaokeAudioProcessor = KaraokeAudioProcessor()
     private val balanceMonoAudioProcessor = BalanceMonoAudioProcessor()
+    private val realtimeSpectrumAudioProcessor by lazy {
+        RealtimeSpectrumAudioProcessor(container.audioSpectrumController)
+    }
 
     private val app get() = application as CadenceApplication
     private val container get() = app.container
@@ -554,7 +557,13 @@ class CadenceMediaService : MediaLibraryService() {
                 val baseSink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(karaokeAudioProcessor, balanceMonoAudioProcessor))
+                    .setAudioProcessors(
+                        arrayOf(
+                            karaokeAudioProcessor,
+                            balanceMonoAudioProcessor,
+                            realtimeSpectrumAudioProcessor
+                        )
+                    )
                     .build()
                 return object : ForwardingAudioSink(baseSink) {
                     override fun configure(
@@ -568,6 +577,7 @@ class CadenceMediaService : MediaLibraryService() {
 
                     override fun flush() {
                         karaokeAudioProcessor.onSinkFlush()
+                        container.audioSpectrumController.reset()
                         super.flush()
                     }
 
@@ -733,6 +743,7 @@ class CadenceMediaService : MediaLibraryService() {
                 }
                 if (playbackState == Player.STATE_ENDED) {
                     clearAiBufferingState()
+                    container.audioSpectrumController.reset()
                     recordTrackFinish(skipped = false)
                     container.sleepTimerController?.onTrackTransitionCompleted()
                 }
@@ -744,6 +755,7 @@ class CadenceMediaService : MediaLibraryService() {
                     startWidgetTickerLoop()
                     startPositionCheckpointLoop()
                 } else {
+                    container.audioSpectrumController.reset()
                     persistCurrentPosition()
                     widgetTickerJob?.cancel()
                     positionCheckpointJob?.cancel()

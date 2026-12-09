@@ -179,6 +179,7 @@ import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadenceHorizontalTabSwipe
 import com.example.ui.components.cadenceSliderDoubleTapReset
 import com.example.ui.components.cleanUiTag
+import com.example.ui.components.extractEmbeddedPictureBytesSync
 import com.example.ui.components.rememberStorageWritePermissionHelper
 import com.example.ui.icons.AppIcons
 import com.example.player.NeuralSeparationState
@@ -210,7 +211,9 @@ internal enum class LyricCardStyle(val label: String) {
     APP_THEME("App Theme"),
     DARK("Obsidian"),
     LIGHT("Editorial"),
-    ARTWORK("Artwork")
+    ARTWORK("Artwork"),
+    MIDNIGHT("Midnight Stage"),
+    SUNSET("Warm Amber")
 }
 
 internal data class ResolvedLyricCardPalette(
@@ -235,29 +238,36 @@ internal fun resolveLyricCardPalette(
         LyricCardStyle.DARK -> Color(0xFF0E131D)
         LyricCardStyle.LIGHT -> Color(0xFFF6F7FB)
         LyricCardStyle.ARTWORK -> artworkPalette?.dominant ?: Color(0xFF141B29)
+        LyricCardStyle.MIDNIGHT -> Color(0xFF130F26)
+        LyricCardStyle.SUNSET -> Color(0xFF281612)
     }
     val bottomBg = when (style) {
         LyricCardStyle.APP_THEME -> themeElevatedSurface
         LyricCardStyle.DARK -> Color(0xFF172033)
         LyricCardStyle.LIGHT -> Color(0xFFE7ECF5)
         LyricCardStyle.ARTWORK -> artworkPalette?.muted ?: Color(0xFF0E131D)
+        LyricCardStyle.MIDNIGHT -> Color(0xFF231942)
+        LyricCardStyle.SUNSET -> Color(0xFF422218)
     }
     val isDarkBg = when (style) {
         LyricCardStyle.APP_THEME -> themeIsDark
-        LyricCardStyle.DARK -> true
+        LyricCardStyle.DARK, LyricCardStyle.MIDNIGHT, LyricCardStyle.SUNSET -> true
         LyricCardStyle.LIGHT -> false
         LyricCardStyle.ARTWORK -> ColorUtils.calculateLuminance(topBg.toArgb()) < 0.42
     }
     val ink = when (style) {
         LyricCardStyle.APP_THEME -> themeOnBackground
-        LyricCardStyle.DARK -> Color(0xFFF5F7FB)
+        LyricCardStyle.DARK, LyricCardStyle.MIDNIGHT -> Color(0xFFF5F7FB)
         LyricCardStyle.LIGHT -> Color(0xFF111827)
+        LyricCardStyle.SUNSET -> Color(0xFFFFF5EB)
         LyricCardStyle.ARTWORK -> contrastOnColor(topBg)
     }
     val subtleInk = ink.copy(alpha = 0.74f)
     val rawAccent = when (style) {
         LyricCardStyle.APP_THEME, LyricCardStyle.DARK, LyricCardStyle.LIGHT -> themePrimary
         LyricCardStyle.ARTWORK -> artworkPalette?.vibrant ?: themePrimary
+        LyricCardStyle.MIDNIGHT -> Color(0xFF9E8CFF)
+        LyricCardStyle.SUNSET -> Color(0xFFFFB26B)
     }
     val accent = calibrateAccentColor(
         color = rawAccent,
@@ -280,6 +290,7 @@ fun LyricsScreen(
     trackId: Long,
     startInEditor: Boolean,
     autoFetchOnline: Boolean = false,
+    hasHostBottomBar: Boolean = false,
     viewModel: MainViewModel,
     artworkPalette: ArtworkPaletteColors?,
     onBack: () -> Unit,
@@ -327,6 +338,7 @@ fun LyricsScreen(
     var autoScroll by remember(settings.lyricsAutoScroll) { mutableStateOf(settings.lyricsAutoScroll) }
     var fontSizeSp by remember(settings.lyricsFontSizeSp) { mutableFloatStateOf(settings.lyricsFontSizeSp) }
     var showDisplayControls by remember { mutableStateOf(false) }
+    var centerAligned by remember { mutableStateOf(true) }
     var showLyricsSearch by remember { mutableStateOf(false) }
     var lyricsSearchQuery by remember { mutableStateOf("") }
     var shareSelectionMode by remember { mutableStateOf(false) }
@@ -786,7 +798,7 @@ fun LyricsScreen(
             .fillMaxSize()
             .then(containerBgModifier)
             .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(if (hasHostBottomBar) Modifier else Modifier.navigationBarsPadding())
             .testTag("lyrics_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1135,6 +1147,32 @@ fun LyricsScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Text(
+                                    text = "Alignment",
+                                    style = MaterialTheme.typography.caption,
+                                    color = subtleTextColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                CadenceFilterChip(
+                                    selected = centerAligned,
+                                    onClick = { centerAligned = true },
+                                    label = "Center",
+                                    modifier = Modifier.testTag("lyrics_align_center_chip")
+                                )
+                                CadenceFilterChip(
+                                    selected = !centerAligned,
+                                    onClick = { centerAligned = false },
+                                    label = "Left",
+                                    modifier = Modifier.testTag("lyrics_align_left_chip")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
                                     .clickable {
                                         val next = !settings.lyricsShowMiniPlayer
                                         viewModel.updateSettings { it.copy(lyricsShowMiniPlayer = next) }
@@ -1272,7 +1310,11 @@ fun LyricsScreen(
                                 actionLabel = "Search LRCLIB",
                                 onAction = { runProviderSearch() },
                                 icon = AppIcons.MusicNote,
-                                modifier = Modifier.weight(1f).fillMaxWidth()
+                                scrollable = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(bottom = 68.dp)
                             )
                         }
                     } else {
@@ -1366,18 +1408,31 @@ fun LyricsScreen(
                                             onLongClick = { toggleShareLine(idx) }
                                         )
                                 ) {
+                                    val lineTextAlign = if (centerAligned) TextAlign.Center else TextAlign.Start
+                                    val lineColAlign = if (centerAligned) Alignment.CenterHorizontally else Alignment.Start
+                                    val abStart = playback.abLoopStartMs
+                                    val abEnd = playback.abLoopEndMs
+                                    val isThisLineLooped = isCurrentPlayingTrack &&
+                                        line.timeMs != null &&
+                                        abStart != null &&
+                                        abEnd != null &&
+                                        abs(abStart - line.timeMs) <= 250L
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = CadenceSpacing.md, vertical = CadenceSpacing.sm),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                        horizontalAlignment = lineColAlign
                                     ) {
                                         AnimatedVisibility(
-                                            visible = line.timeMs != null && isActive && !shareSelectionMode,
+                                            visible = line.timeMs != null && (isActive || isThisLineLooped) && !shareSelectionMode,
                                             enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else fadeIn(tween(110)),
                                             exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else fadeOut(tween(90))
                                         ) {
-                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(bottom = 2.dp)
+                                            ) {
                                                 line.timeMs?.let { ts ->
                                                     Text(
                                                         text = LrcParser.formatTimestamp(ts),
@@ -1385,7 +1440,47 @@ fun LyricsScreen(
                                                         style = MaterialTheme.typography.overline.tabular(),
                                                         color = highlightColor
                                                     )
-                                                    Spacer(Modifier.height(2.dp))
+                                                }
+                                                if (isCurrentPlayingTrack && line.timeMs != null) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (isThisLineLooped) highlightColor.copy(alpha = 0.22f) else ext.tonalSurface.copy(alpha = 0.65f),
+                                                        border = if (isThisLineLooped) BorderStroke(0.8.dp, highlightColor) else null,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .clickable {
+                                                                if (isThisLineLooped) {
+                                                                    viewModel.container.playerConnection.clearAbLoop()
+                                                                    viewModel.showMessage("Stopped line loop.")
+                                                                } else {
+                                                                    val startMs = line.timeMs
+                                                                    val nextLineStart = lines.getOrNull(idx + 1)?.timeMs
+                                                                    val trackDur = syncState.durationMs.coerceAtLeast(startMs + 2500L)
+                                                                    val endMs = (nextLineStart ?: (startMs + 4500L)).coerceAtMost(trackDur)
+                                                                    viewModel.container.playerConnection.setAbLoopRange(startMs, endMs)
+                                                                    viewModel.showMessage("Looping line • tap again to stop.")
+                                                                }
+                                                            }
+                                                            .testTag("lyrics_line_loop_btn_$idx")
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                        ) {
+                                                            Icon(
+                                                                AppIcons.Repeat,
+                                                                contentDescription = if (isThisLineLooped) "Stop looping line" else "Loop this line",
+                                                                tint = if (isThisLineLooped) highlightColor else subtleTextColor,
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = if (isThisLineLooped) "LOOPING" else "LOOP",
+                                                                style = MaterialTheme.typography.overline,
+                                                                color = if (isThisLineLooped) highlightColor else subtleTextColor
+                                                            )
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1402,7 +1497,7 @@ fun LyricsScreen(
                                                     fontSize = (fontSizeSp + 2f).sp,
                                                     lineHeight = (fontSizeSp * settings.lyricsLineSpacingMultiplier).sp
                                                 ),
-                                                textAlign = TextAlign.Center
+                                                textAlign = lineTextAlign
                                             )
                                         } else if (isActive && line.words.isNotEmpty() && syncState.activeWordIndex >= 0) {
                                             val annotated = buildAnnotatedString {
@@ -1422,7 +1517,7 @@ fun LyricsScreen(
                                                 text = annotated,
                                                 fontSize = (fontSizeSp + 2f).sp,
                                                 lineHeight = (fontSizeSp * settings.lyricsLineSpacingMultiplier).sp,
-                                                textAlign = TextAlign.Center
+                                                textAlign = lineTextAlign
                                             )
                                         } else {
                                             Text(
@@ -1431,7 +1526,7 @@ fun LyricsScreen(
                                                 lineHeight = (fontSizeSp * settings.lyricsLineSpacingMultiplier).sp,
                                                 fontWeight = if (isActive || isSharePicked) FontWeight.Bold else FontWeight.Normal,
                                                 color = animatedTextColor,
-                                                textAlign = TextAlign.Center
+                                                textAlign = lineTextAlign
                                             )
                                         }
 
@@ -1684,6 +1779,7 @@ internal fun LyricCardShareDialog(
     val previewBgBottom = resolvedCardPalette.bottomBg
     val previewInk = resolvedCardPalette.ink
     val previewAccent = resolvedCardPalette.accent
+    var includeArtwork by remember { mutableStateOf(true) }
     var isGenerating by remember { mutableStateOf(false) }
 
     Dialog(
@@ -1748,6 +1844,14 @@ internal fun LyricCardShareDialog(
                                 label = st.label
                             )
                         }
+                        if (track != null) {
+                            CadenceFilterChip(
+                                selected = includeArtwork,
+                                onClick = { includeArtwork = !includeArtwork },
+                                label = "Artwork",
+                                modifier = Modifier.testTag("lyric_card_artwork_chip")
+                            )
+                        }
                     }
 
                     Box(
@@ -1772,7 +1876,7 @@ internal fun LyricCardShareDialog(
                             )
                             Divider(color = previewInk.copy(alpha = 0.16f))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (track != null) {
+                                if (track != null && includeArtwork) {
                                     TrackArtwork(
                                         artworkUri = track.artworkUri,
                                         contentUri = track.contentUri,
@@ -1833,7 +1937,8 @@ internal fun LyricCardShareDialog(
                                         topColor = previewBg.toArgb(),
                                         bottomColor = previewBgBottom.toArgb(),
                                         inkColor = previewInk.toArgb(),
-                                        accentColor = previewAccent.toArgb()
+                                        accentColor = previewAccent.toArgb(),
+                                        includeArtwork = includeArtwork
                                     )
                                 }
                                 isGenerating = false
@@ -1875,7 +1980,8 @@ internal fun renderAndSaveLyricCardPng(
     topColor: Int,
     bottomColor: Int,
     inkColor: Int,
-    accentColor: Int
+    accentColor: Int,
+    includeArtwork: Boolean = true
 ): Uri? {
     return runCatching {
         val width = 1080
@@ -1928,7 +2034,7 @@ internal fun renderAndSaveLyricCardPng(
         canvas.drawLine(96f, footerTop - 36f, width - 96f, footerTop - 36f, linePaint)
 
         // Cover art thumbnail if available
-        val coverBmp = loadTrackCoverForCard(context, track)
+        val coverBmp = if (includeArtwork) loadTrackCoverForCard(context, track) else null
         val artSize = 132f
         val textStartX = if (coverBmp != null) {
             val destRect = RectF(96f, footerTop, 96f + artSize, footerTop + artSize)
@@ -1992,19 +2098,29 @@ private fun loadTrackCoverForCard(context: Context, track: TrackEntity): Bitmap?
         inSampleSize = 2
         inPreferredConfig = Bitmap.Config.ARGB_8888
     }
-    runCatching {
-        val mmr = MediaMetadataRetriever()
-        mmr.setDataSource(context, Uri.parse(track.contentUri))
-        val bytes = mmr.embeddedPicture
-        mmr.release()
-        if (bytes != null) {
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        }
-    }
     if (!track.artworkUri.isNullOrBlank()) {
         runCatching {
-            context.contentResolver.openInputStream(Uri.parse(track.artworkUri))?.use { stream ->
-                return BitmapFactory.decodeStream(stream, null, opts)
+            val uri = Uri.parse(track.artworkUri)
+            val localPath = when {
+                track.artworkUri.startsWith("/") -> track.artworkUri
+                uri.scheme == "file" -> uri.path
+                else -> null
+            }
+            if (localPath != null) {
+                val f = File(localPath)
+                if (f.exists()) return BitmapFactory.decodeFile(localPath, opts)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    return BitmapFactory.decodeStream(stream, null, opts)
+                }
+            }
+        }
+    }
+    if (track.contentUri.isNotBlank()) {
+        runCatching {
+            val bytes = extractEmbeddedPictureBytesSync(context, track.contentUri)
+            if (bytes != null && bytes.isNotEmpty()) {
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
         }
     }
@@ -2378,7 +2494,9 @@ internal fun OnlineLyricsSearchDialog(
                                         } else {
                                             "Enable online lookups above to search LRCLIB and lyrics providers."
                                         },
-                                        icon = AppIcons.Lyrics
+                                        icon = AppIcons.Lyrics,
+                                        scrollable = true,
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 }
                                 else -> {
@@ -2525,7 +2643,6 @@ internal fun OnlineLyricsSearchDialog(
                         modifier = Modifier
                             .fillMaxSize()
                             .statusBarsPadding()
-                            .navigationBarsPadding()
                             .testTag("lyrics_search_preview_pane")
                     ) {
                         CadenceAdaptiveTopBar(
@@ -2615,13 +2732,23 @@ internal fun OnlineLyricsSearchDialog(
                             EmptyStateView(
                                 title = "Instrumental Track",
                                 subtitle = "This entry is marked as instrumental with no spoken lyrics.",
-                                icon = AppIcons.MusicNote
+                                icon = AppIcons.MusicNote,
+                                scrollable = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colors.surface)
                             )
                         } else if (previewLines.isEmpty()) {
                             EmptyStateView(
                                 title = "Empty Lyrics Text",
                                 subtitle = "No readable lyric lines were returned for this entry.",
-                                icon = AppIcons.Lyrics
+                                icon = AppIcons.Lyrics,
+                                scrollable = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colors.surface)
                             )
                         } else {
                             LazyColumn(
@@ -2714,7 +2841,6 @@ internal fun OnlineLyricsSearchDialog(
                     hostState = dialogSnackbarHostState,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
                         .padding(bottom = CadenceSpacing.sm)
                 )
             }

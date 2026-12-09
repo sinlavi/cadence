@@ -78,6 +78,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1819,6 +1820,47 @@ data class HostSystemBarInsets(
 
 val LocalHostSystemBarInsets = staticCompositionLocalOf<HostSystemBarInsets?> { null }
 
+class HostSystemBarInsetsState {
+    var current: HostSystemBarInsets? by mutableStateOf(null)
+}
+
+val LocalHostSystemBarInsetsState = staticCompositionLocalOf<HostSystemBarInsetsState?> { null }
+
+@Composable
+fun HostSystemBarInsetsObserver(state: HostSystemBarInsetsState) {
+    val insetDensity = LocalDensity.current
+    val hostRootView = LocalView.current.rootView
+    val hostStatusBarTopPx = maxOf(
+        WindowInsets.statusBars.getTop(insetDensity),
+        WindowInsets.displayCutout.getTop(insetDensity)
+    )
+    val hostNavBarBottomPx = WindowInsets.navigationBars.getBottom(insetDensity)
+    val hostImeBottomPx = WindowInsets.ime.getBottom(insetDensity)
+    val hostStatusBarTop = with(insetDensity) { hostStatusBarTopPx.toDp() }
+    val hostNavBarBottom = with(insetDensity) { hostNavBarBottomPx.toDp() }
+    val hostImeBottom = with(insetDensity) { hostImeBottomPx.toDp() }
+    val hostLoc = remember { IntArray(2) }
+    if (hostRootView.isAttachedToWindow && hostRootView.height > 0) {
+        hostRootView.getLocationOnScreen(hostLoc)
+    } else {
+        hostLoc[0] = 0
+        hostLoc[1] = 0
+    }
+    val next = HostSystemBarInsets(
+        statusBarTop = hostStatusBarTop,
+        navBarBottom = hostNavBarBottom,
+        imeBottom = hostImeBottom,
+        windowTopPx = hostLoc[1],
+        windowBottomPx = hostLoc[1] + hostRootView.height,
+        statusBarTopPx = hostStatusBarTopPx,
+        navBarBottomPx = hostNavBarBottomPx,
+        imeBottomPx = hostImeBottomPx
+    )
+    if (state.current != next) {
+        state.current = next
+    }
+}
+
 internal data class FullScreenDialogInsets(
     val statusTop: Dp,
     val navBottom: Dp,
@@ -1871,7 +1913,7 @@ internal fun ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme: Boolean) {
 @Composable
 internal fun rememberFullScreenDialogInsetsData(): FullScreenDialogInsets {
     val density = LocalDensity.current
-    val hostInsets = LocalHostSystemBarInsets.current
+    val hostInsets = LocalHostSystemBarInsetsState.current?.current ?: LocalHostSystemBarInsets.current
     val dialogView = LocalView.current
     val decorView = remember(dialogView) {
         (dialogView.parent as? DialogWindowProvider)?.window?.decorView ?: dialogView.rootView

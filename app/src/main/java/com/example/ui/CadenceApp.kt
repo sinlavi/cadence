@@ -175,13 +175,14 @@ import com.example.ui.components.DisplayTextPrefs
 import com.example.ui.components.FocusZoomOverlayHost
 import com.example.ui.components.GesturePrefsState
 import com.example.ui.components.GestureSettingsScreen
-import com.example.ui.components.HostSystemBarInsets
+import com.example.ui.components.HostSystemBarInsetsObserver
+import com.example.ui.components.HostSystemBarInsetsState
 import com.example.ui.components.LocalArtistArtworkPrefs
 import com.example.ui.components.LocalBatchActionBarSetter
 import com.example.ui.components.LocalBatchActionTools
 import com.example.ui.components.LocalDisplayTextPrefs
 import com.example.ui.components.LocalGesturePrefs
-import com.example.ui.components.LocalHostSystemBarInsets
+import com.example.ui.components.LocalHostSystemBarInsetsState
 import com.example.ui.components.LocalOpenFabSettings
 import com.example.ui.components.MiniPlayerSettingsScreen
 import com.example.ui.components.PersistentMiniPlayer
@@ -1153,38 +1154,12 @@ fun CadenceApp(
         ratingSystemMode = settings.ratingSystemMode,
         performanceMode = settings.performanceMode
     ) {
-        val insetDensity = LocalDensity.current
-        val hostRootView = LocalView.current.rootView
-        val hostStatusBarTopPx = maxOf(
-            WindowInsets.statusBars.getTop(insetDensity),
-            WindowInsets.displayCutout.getTop(insetDensity)
-        )
-        val hostNavBarBottomPx = WindowInsets.navigationBars.getBottom(insetDensity)
-        val hostImeBottomPx = WindowInsets.ime.getBottom(insetDensity)
-        val hostStatusBarTop = with(insetDensity) { hostStatusBarTopPx.toDp() }
-        val hostNavBarBottom = with(insetDensity) { hostNavBarBottomPx.toDp() }
-        val hostImeBottom = with(insetDensity) { hostImeBottomPx.toDp() }
-        val hostLoc = remember { IntArray(2) }
-        if (hostRootView.isAttachedToWindow && hostRootView.height > 0) {
-            hostRootView.getLocationOnScreen(hostLoc)
-        } else {
-            hostLoc[0] = 0
-            hostLoc[1] = 0
-        }
+        val hostSystemBarInsetsState = remember { HostSystemBarInsetsState() }
         CompositionLocalProvider(
             LocalDisplayTextPrefs provides displayTextPrefs,
             LocalArtistArtworkPrefs provides artistArtworkPrefs,
             LocalGesturePrefs provides gesturePrefsState,
-            LocalHostSystemBarInsets provides HostSystemBarInsets(
-                statusBarTop = hostStatusBarTop,
-                navBarBottom = hostNavBarBottom,
-                imeBottom = hostImeBottom,
-                windowTopPx = hostLoc[1],
-                windowBottomPx = hostLoc[1] + hostRootView.height,
-                statusBarTopPx = hostStatusBarTopPx,
-                navBarBottomPx = hostNavBarBottomPx,
-                imeBottomPx = hostImeBottomPx
-            ),
+            LocalHostSystemBarInsetsState provides hostSystemBarInsetsState,
             LocalOpenFabSettings provides {
                 navController.navigate(CadenceRoute.Settings(initialCategory = "FABS")) {
                     launchSingleTop = true
@@ -1226,6 +1201,7 @@ fun CadenceApp(
                 }
             )
         ) {
+        HostSystemBarInsetsObserver(hostSystemBarInsetsState)
         val ext = LocalCadenceTheme.current
 
         if (!startupReady) {
@@ -3176,6 +3152,7 @@ fun CadenceApp(
                                                 trackId = route.trackId,
                                                 startInEditor = route.startInEditor,
                                                 autoFetchOnline = route.autoFetchOnline,
+                                                hasHostBottomBar = route.fromPlayerNav,
                                                 viewModel = viewModel,
                                                 artworkPalette = artworkPalette,
                                                 onBack = { navController.popBackStack() },

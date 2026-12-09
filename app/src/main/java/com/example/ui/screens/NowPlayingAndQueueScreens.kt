@@ -14,6 +14,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -189,6 +190,7 @@ import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
+import com.example.player.VibeCategory
 import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.BatchActionBarOverlayConfig
@@ -198,6 +200,7 @@ import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CodecInfoDialog
 import com.example.ui.components.CollectionBatchActionBar
+import com.example.ui.components.CompactLiveSpectrumStrip
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KaraokeCountdownCue
@@ -320,6 +323,7 @@ fun NowPlayingScreen(
     var showDeviceManagerDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAbLoopBar by remember { mutableStateOf(false) }
+    var showSpectrumStrip by remember { mutableStateOf(false) }
     val isFetchingKaraokeLyrics by viewModel.isFetchingKaraokeLyrics.collectAsStateWithLifecycle()
     val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
     val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
@@ -1156,7 +1160,14 @@ fun NowPlayingScreen(
                         }
                         Divider(color = ext.dividerColor.copy(alpha = 0.5f), thickness = 0.6.dp)
                         if (lines.isEmpty()) {
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1167,7 +1178,10 @@ fun NowPlayingScreen(
                                         color = ext.subtleText,
                                         textAlign = TextAlign.Center
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                         Button(
                                             onClick = { viewModel.fetchLyricsForTrackSmart(track) },
                                             enabled = !isFetchingKaraokeLyrics,
@@ -1517,6 +1531,26 @@ fun NowPlayingScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = if (showSpectrumStrip) ext.primaryContainer else ext.tonalSurface,
+                        modifier = Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { showSpectrumStrip = !showSpectrumStrip }
+                            .testTag("np_spectrum_toggle_btn")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.GraphicEq,
+                                contentDescription = if (showSpectrumStrip) "Hide Live Spectrum" else "Show Live Spectrum",
+                                tint = if (showSpectrumStrip) accentColor else ext.subtleText,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                     val outLabel = activeOutputDevice?.shortLabel ?: "Speaker"
                     val isBt = activeOutputDevice?.isBluetooth == true
                     Surface(
@@ -1547,6 +1581,62 @@ fun NowPlayingScreen(
                             )
                         }
                     }
+                }
+
+                val activeTrackVibe by viewModel.currentTrackVibe.collectAsStateWithLifecycle()
+                val detectedVibe = activeTrackVibe
+                if (detectedVibe != null && !isWhiteNoiseLoop) {
+                    Spacer(Modifier.height(6.dp))
+                    val vibeBadgeIcon = when (detectedVibe.primaryVibe) {
+                        VibeCategory.NOCTURNAL_CHILL -> AppIcons.NightsStay
+                        VibeCategory.HIGH_ENERGY -> AppIcons.Bolt
+                        VibeCategory.FEEL_GOOD -> AppIcons.Celebration
+                        VibeCategory.DEEP_FOCUS -> AppIcons.Spa
+                        VibeCategory.MELANCHOLIC_SOUL -> AppIcons.MusicNote
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = ext.tonalSurface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { viewModel.playVibeMixForTrack(track) }
+                            .testTag("np_vibe_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = vibeBadgeIcon,
+                                contentDescription = "Detected Vibe",
+                                tint = accentColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = detectedVibe.compactSummary(),
+                                style = MaterialTheme.typography.overline.tabular(),
+                                color = MaterialTheme.colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "• Mix",
+                                style = MaterialTheme.typography.overline,
+                                color = accentColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showSpectrumStrip) {
+                    CompactLiveSpectrumStrip(
+                        viewModel = viewModel,
+                        isPlaying = playback.isPlaying,
+                        accentColor = accentColor,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
                 }
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
@@ -2219,9 +2309,13 @@ internal fun NowPlayingSeekSection(
     val duration = progress.durationMs.coerceAtLeast(1L)
     val sliderPos = if (isDragging) dragFraction else (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else progress.positionMs
-    val nearestBookmark = remember(bookmarks, displayPosMs) {
-        bookmarks.minByOrNull { kotlin.math.abs(it.positionMs - displayPosMs) }
-            ?.takeIf { kotlin.math.abs(it.positionMs - displayPosMs) <= 2_500L }
+    val nearestBookmark = if (bookmarks.isEmpty()) {
+        null
+    } else {
+        remember(bookmarks, displayPosMs) {
+            bookmarks.minByOrNull { kotlin.math.abs(it.positionMs - displayPosMs) }
+                ?.takeIf { kotlin.math.abs(it.positionMs - displayPosMs) <= 2_500L }
+        }
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -3241,22 +3335,46 @@ fun QueueScreen(
                         }
                     }
                     IconButton(
+                        onClick = { viewModel.applyMagicDjFlowToQueue() },
+                        enabled = queue.size > 2,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("queue_magic_dj_btn")
+                    ) {
+                        Icon(AppIcons.AutoAwesome, contentDescription = "Magic DJ Flow")
+                    }
+                    IconButton(
                         onClick = {
                             viewModel.container.playerConnection.shuffleUpcoming()
                             viewModel.showMessage("Shuffled upcoming tracks.")
                         },
-                        enabled = queue.size > 1
+                        enabled = queue.size > 1,
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(AppIcons.Shuffle, contentDescription = "Shuffle Up Next")
                     }
-                    IconButton(onClick = { showSaveDialog = true }, enabled = queue.isNotEmpty()) {
+                    IconButton(
+                        onClick = { showSaveDialog = true },
+                        enabled = queue.isNotEmpty(),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
                         Icon(AppIcons.PlaylistAdd, contentDescription = "Save Queue as Playlist")
                     }
                     Box {
-                        IconButton(onClick = { showQueueToolsMenu = true }) {
+                        IconButton(
+                            onClick = { showQueueToolsMenu = true },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Queue tools")
                         }
                         DropdownMenu(expanded = showQueueToolsMenu, onDismissRequest = { showQueueToolsMenu = false }) {
+                            DropdownMenuItem(
+                                enabled = queue.size > 2,
+                                onClick = {
+                                    showQueueToolsMenu = false
+                                    viewModel.applyMagicDjFlowToQueue()
+                                }
+                            ) { Text("Magic DJ Flow (Smart Mix Order)") }
                             DropdownMenuItem(
                                 enabled = queue.size > 1,
                                 onClick = {

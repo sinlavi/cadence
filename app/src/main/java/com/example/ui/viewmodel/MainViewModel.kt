@@ -80,10 +80,17 @@ import com.example.core.model.ThemeConfig
 import com.example.data.metadata.MetadataLookupResult
 import com.example.data.lyrics.LyricsLookupResult
 import com.example.data.tagger.TagWriteOutcome
+import com.example.player.AudioSpectrumSnapshot
+import com.example.player.AudioVibeAnalyzer
 import com.example.player.DownloadedModelInfo
 import com.example.player.LyricsOverlayService
 import com.example.player.ModelDownloadStatus
 import com.example.player.NeuralSeparationState
+import com.example.player.QueueFlowOrganizer
+import com.example.player.QuickVibePreset
+import com.example.player.TrackVibeProfile
+import com.example.player.VibeAnalyzer
+import com.example.player.VibeCategory
 import com.example.player.WhiteNoiseConfig
 import com.example.player.WhiteNoiseEngine
 import com.example.player.WhiteNoisePreset
@@ -308,6 +315,13 @@ data class DemoModeUiState(
     val demoTrackCount: Int = 0
 )
 
+data class VibeBatchScanState(
+    val isScanning: Boolean = false,
+    val scannedCount: Int = 0,
+    val totalCount: Int = 0,
+    val updatedCount: Int = 0
+)
+
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val container = (application as CadenceApplication).container
@@ -343,6 +357,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     }
     val eqState by lazy(LazyThreadSafetyMode.NONE) { container.audioEffectsController.state }
+    val audioSpectrum: StateFlow<AudioSpectrumSnapshot> by lazy(LazyThreadSafetyMode.NONE) {
+        container.audioSpectrumController.state
+    }
+    private val _vibeBatchScanState = MutableStateFlow(VibeBatchScanState())
+    val vibeBatchScanState: StateFlow<VibeBatchScanState> = _vibeBatchScanState.asStateFlow()
+    private val sessionAnalyzedVibeIds = java.util.Collections.synchronizedSet(HashSet<Long>())
+    val currentTrackVibe: StateFlow<TrackVibeProfile?> by lazy(LazyThreadSafetyMode.NONE) {
+        playbackState
+            .map { it.currentTrack }
+            .distinctUntilChanged { a, b ->
+                a?.id == b?.id &&
+                    a?.bpm == b?.bpm &&
+                    a?.musicalKey == b?.musicalKey &&
+                    a?.genre == b?.genre &&
+                    a?.grouping == b?.grouping
+            }
+            .map { track -> track?.let { VibeAnalyzer.analyze(it) } }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
+    fun registerSpectrumObserver() = container.audioSpectrumController.registerObserver()
+    fun unregisterSpectrumObserver() = container.audioSpectrumController.unregisterObserver()
     val playbackErrors by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.errors }
     val lastPlaybackBanner by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.lastErrorMessage }
     val karaokeDownloadedModels: StateFlow<Map<String, DownloadedModelInfo>> by lazy(LazyThreadSafetyMode.NONE) {
@@ -444,6 +480,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 x.album != y.album ||
                 x.albumArtist != y.albumArtist ||
                 x.genre != y.genre ||
+                x.grouping != y.grouping ||
+                x.bpm != y.bpm ||
+                x.musicalKey != y.musicalKey ||
                 x.year != y.year ||
                 x.format != y.format ||
                 x.bitDepth != y.bitDepth ||
@@ -458,6 +497,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 x.rating != y.rating ||
                 x.artworkUri != y.artworkUri ||
                 x.hasEmbeddedArtwork != y.hasEmbeddedArtwork ||
+                x.contentUri != y.contentUri
+            ) return false
+        }
+        return true
+    }
+
+    private fun tracksSameSmartViewStructure(a: List<TrackEntity>, b: List<TrackEntity>): Boolean {
+        if (a === b) return true
+        if (a.size != b.size) return false
+        for (i in a.indices) {
+            val x = a[i]
+            val y = b[i]
+            if (x.id != y.id ||
+                x.title != y.title ||
+                x.artist != y.artist ||
+                x.album != y.album ||
+                x.albumArtist != y.albumArtist ||
+                x.genre != y.genre ||
+                x.year != y.year ||
+                x.format != y.format ||
+                x.bitDepth != y.bitDepth ||
+                x.sampleRateHz != y.sampleRateHz ||
+                x.channels != y.channels ||
+                x.durationMs != y.durationMs ||
+                x.fileSizeBytes != y.fileSizeBytes ||
+                x.bitrateKbps != y.bitrateKbps ||
+                x.dateAddedSec != y.dateAddedSec ||
+                x.playCount != y.playCount ||
+                x.skipCount != y.skipCount ||
+                x.totalListenMs != y.totalListenMs ||
+                x.lastPlayedAt != y.lastPlayedAt ||
+                x.isFavorite != y.isFavorite ||
+                x.rating != y.rating ||
+                x.artworkUri != y.artworkUri ||
+                x.hasEmbeddedArtwork != y.hasEmbeddedArtwork ||
+                x.hasLyrics != y.hasLyrics ||
                 x.contentUri != y.contentUri
             ) return false
         }
@@ -586,7 +661,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch(Dispatchers.IO) {
                     val curHistory = settings.value.generatedMixHistory
                     val merged = (liveMixes + curHistory).distinctBy { it.id }.take(40)
-                    if (merged != curHistory) {
+                    val changed = curHistory.size != merged.size ||
+                        curHistory.indices.any { idx ->
+                            val a = curHistory[idx]
+                            val b = merged[idx]
+                            a.id != b.id || a.title != b.title || a.trackIds != b.trackIds
+                        }
+                    if (changed) {
                         container.settingsRepository.updateSettings { it.copy(generatedMixHistory = merged) }
                     }
                 }
@@ -626,6 +707,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusText = "Loaded $demoCount random tracks from iTunes Search API."
                 )
             }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            playbackState
+                .map { it.currentTrack }
+                .distinctUntilChanged { a, b -> a?.id == b?.id }
+                .collect { track ->
+                    if (track != null &&
+                        track.id > 0L &&
+                        !track.isDemoTrack() &&
+                        !WhiteNoiseEngine.isWhiteNoiseTrack(track) &&
+                        (track.bpm <= 0 || track.musicalKey.isBlank()) &&
+                        sessionAnalyzedVibeIds.add(track.id)
+                    ) {
+                        val analyzed = AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track)
+                        if (analyzed != null && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
+                            db.trackDao().updateInferredBpmAndKeyIfMissing(
+                                trackId = track.id,
+                                bpm = analyzed.bpm,
+                                musicalKey = analyzed.musicalKey
+                            )
+                        }
+                    }
+                }
         }
     }
 
@@ -756,12 +860,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 combine(
                     db.trackDao().searchTracks(anchorToken, rawAnchor),
                     lyricsSearchIndex,
-                    allTracks,
                     allTracksById
-                ) { sqlCandidates, lyricsIdx, tracksList, tracksMap ->
+                ) { sqlCandidates, lyricsIdx, tracksMap ->
                     searchTracksWithLyricsCore(
                         sqlCandidates = sqlCandidates,
-                        allTracks = tracksList,
+                        allTracks = emptyList(),
                         lyricsIndex = lyricsIdx,
                         normFull = normFull,
                         tokens = tokens,
@@ -1424,6 +1527,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val smartViewResults: StateFlow<Map<SmartViewCategory, List<TrackEntity>>> = allTracks
+        .distinctUntilChanged(::tracksSameSmartViewStructure)
         .debounceAfterFirst(180)
         .map { tracks -> computeAllSmartViewsCore(tracks) }
         .conflate()
@@ -1888,40 +1992,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val pool = allTracks.value
             if (pool.isEmpty()) return@launch
             val splitEnabled = settings.value.splitArtistNamesEnabled
-            val seedGenre = seed.genre.trim().lowercase()
-            val seedArtists = TextNormalizer.splitArtistNamesIfEnabled(seed.artist, splitEnabled)
-                .map { TextNormalizer.normalizeForSearch(it) }
-                .filter { it.isNotEmpty() }
-                .toSet()
-            val seedAlbumArtists = TextNormalizer.splitArtistNamesIfEnabled(seed.albumArtist, splitEnabled)
+            val seedProfile = VibeAnalyzer.analyze(seed)
+            val seedArtists = (
+                TextNormalizer.splitArtistNamesIfEnabled(seed.artist, splitEnabled) +
+                    TextNormalizer.splitArtistNamesIfEnabled(seed.albumArtist, splitEnabled)
+                )
                 .map { TextNormalizer.normalizeForSearch(it) }
                 .filter { it.isNotEmpty() }
                 .toSet()
 
-            val scored = pool.filter { it.id != seed.id }.sortedByDescending { cand ->
-                var score = 0
-                val cGenre = cand.genre.trim().lowercase()
-                val cArtists = TextNormalizer.splitArtistNamesIfEnabled(cand.artist, splitEnabled)
-                    .map { TextNormalizer.normalizeForSearch(it) }
-                    .filter { it.isNotEmpty() }
-                val cAlbumArtists = TextNormalizer.splitArtistNamesIfEnabled(cand.albumArtist, splitEnabled)
-                    .map { TextNormalizer.normalizeForSearch(it) }
-                    .filter { it.isNotEmpty() }
-                if (seedGenre.isNotBlank() && cGenre == seedGenre) score += 35
-                if (seedArtists.isNotEmpty() && (cArtists.any { it in seedArtists } || cAlbumArtists.any { it in seedArtists })) score += 25
-                if (seedAlbumArtists.isNotEmpty() && cAlbumArtists.any { it in seedAlbumArtists }) score += 12
-                if (seed.year > 0 && cand.year > 0 && abs(seed.year - cand.year) <= 5) score += 15
-                if (seed.bpm > 0 && cand.bpm > 0 && abs(seed.bpm - cand.bpm) <= 12) score += 12
-                if (cand.isFavorite) score += 4
-                score += cand.rating * 2
-                score
-            }.take(24)
+            val topMatched = pool.filter { it.id != seed.id }
+                .map { cand ->
+                    val candArtists = (
+                        TextNormalizer.splitArtistNamesIfEnabled(cand.artist, splitEnabled) +
+                            TextNormalizer.splitArtistNamesIfEnabled(cand.albumArtist, splitEnabled)
+                        )
+                        .map { TextNormalizer.normalizeForSearch(it) }
+                        .filter { it.isNotEmpty() }
+                        .toSet()
+                    val sim = VibeAnalyzer.similarityScore(
+                        seed = seed,
+                        candidate = cand,
+                        seedProfile = seedProfile,
+                        seedArtists = seedArtists,
+                        candArtists = candArtists
+                    )
+                    cand to sim
+                }
+                .sortedByDescending { it.second }
+                .take(24)
+                .map { it.first }
 
-            val radioQueue = listOf(seed) + scored
+            val radioQueue = QueueFlowOrganizer.organizeMagicDjFlow(listOf(seed) + topMatched, currentIndex = 0)
             withContext(Dispatchers.Main.immediate) {
                 container.playerConnection.playTracks(radioQueue, 0)
             }
-            showMessage("Playing ${radioQueue.size}-track radio inspired by \"${seed.title}\".")
+            val cue = buildString {
+                append(seedProfile.primaryVibe.shortLabel)
+                if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
+                seedProfile.keyInfo?.let { append(" • ${it.standardLabel}") }
+            }
+            showMessage("Playing ${radioQueue.size}-track radio ($cue) from \"${seed.title}\".")
         }
     }
 
@@ -2076,6 +2187,133 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         container.playerConnection.playTracks(tracks.shuffled(), 0, shuffle = true)
         showMessage("Shuffling ${tracks.size} track(s).")
+    }
+
+    fun applyMagicDjFlowToQueue() {
+        val applied = container.playerConnection.applyMagicDjFlow()
+        if (applied) {
+            showMessage("Applied Magic DJ Flow: balanced artists & smooth transitions.")
+        } else {
+            showMessage("Queue needs at least 3 tracks to organize Magic DJ Flow.")
+        }
+    }
+
+    fun playQuickVibePreset(preset: QuickVibePreset) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            if (playable.isEmpty()) {
+                showMessage("No tracks in library yet.")
+                return@launch
+            }
+            val seed = playbackState.value.currentTrack?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            val curated = QueueFlowOrganizer.buildQuickVibeQueue(
+                preset = preset,
+                tracks = playable,
+                seedTrack = seed
+            )
+            if (curated.isEmpty()) {
+                showMessage("Could not build ${preset.label} queue.")
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                container.playerConnection.playTracks(curated, 0, shuffle = false)
+            }
+            val anchorCue = if (preset == QuickVibePreset.HARMONIC_MATCH && seed != null) {
+                val p = VibeAnalyzer.analyze(seed)
+                buildString {
+                    append("Playing Harmonic Mix (${curated.size})")
+                    if (p.effectiveBpm > 0) append(" • ${p.effectiveBpm} BPM")
+                    p.keyInfo?.let { append(" • ${it.displayBadge}") }
+                }
+            } else {
+                "Playing ${preset.label} (${curated.size} tracks)"
+            }
+            showMessage(anchorCue)
+        }
+    }
+
+    fun playVibeMixForTrack(track: TrackEntity) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            if (playable.isEmpty()) return@launch
+            val curated = QueueFlowOrganizer.buildQuickVibeQueue(
+                preset = QuickVibePreset.HARMONIC_MATCH,
+                tracks = playable,
+                seedTrack = track
+            )
+            if (curated.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    container.playerConnection.playTracks(curated, 0, shuffle = false)
+                }
+                val profile = VibeAnalyzer.analyze(track)
+                showMessage("Playing ${profile.primaryVibe.label} mix (${curated.size} tracks)")
+            }
+        }
+    }
+
+    suspend fun detectTrackBpmAndKey(track: TrackEntity): Pair<Int, String>? {
+        val analyzed = AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track) ?: return null
+        if (track.id > 0L && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
+            withContext(Dispatchers.IO) {
+                db.trackDao().updateInferredBpmAndKeyIfMissing(
+                    trackId = track.id,
+                    bpm = analyzed.bpm,
+                    musicalKey = analyzed.musicalKey
+                )
+            }
+        }
+        return analyzed.bpm to analyzed.musicalKey
+    }
+
+    fun analyzeLibraryVibesMissingTags() {
+        if (_vibeBatchScanState.value.isScanning) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val targets = allTracks.value.filter {
+                it.id > 0L &&
+                    !it.isDemoTrack() &&
+                    !WhiteNoiseEngine.isWhiteNoiseTrack(it) &&
+                    (it.bpm <= 0 || it.musicalKey.isBlank())
+            }
+            if (targets.isEmpty()) {
+                showMessage("All local tracks already have BPM & musical key metadata.")
+                return@launch
+            }
+            _vibeBatchScanState.value = VibeBatchScanState(
+                isScanning = true,
+                scannedCount = 0,
+                totalCount = targets.size,
+                updatedCount = 0
+            )
+            var updated = 0
+            try {
+                targets.forEachIndexed { idx, track ->
+                    if (!isActive) return@forEachIndexed
+                    val analyzed = AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track)
+                    if (analyzed != null && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
+                        db.trackDao().updateInferredBpmAndKeyIfMissing(
+                            trackId = track.id,
+                            bpm = analyzed.bpm,
+                            musicalKey = analyzed.musicalKey
+                        )
+                        updated++
+                    }
+                    _vibeBatchScanState.value = VibeBatchScanState(
+                        isScanning = true,
+                        scannedCount = idx + 1,
+                        totalCount = targets.size,
+                        updatedCount = updated
+                    )
+                }
+            } finally {
+                _vibeBatchScanState.value = VibeBatchScanState(
+                    isScanning = false,
+                    scannedCount = targets.size,
+                    totalCount = targets.size,
+                    updatedCount = updated
+                )
+            }
+            showMessage("Detected BPM & key for $updated of ${targets.size} track(s).")
+        }
     }
 
     fun playFilteredTracks(
@@ -5855,6 +6093,12 @@ internal fun computePersonalizedMixesCore(
     val quickScores = DoubleArray(20)
     val rediscoverIdx = ArrayList<Int>(21)
     val rediscoverScores = DoubleArray(20)
+    val chillVibeIdx = ArrayList<Int>(26)
+    val chillVibeScores = DoubleArray(25)
+    val energyVibeIdx = ArrayList<Int>(26)
+    val energyVibeScores = DoubleArray(25)
+    val feelGoodVibeIdx = ArrayList<Int>(26)
+    val feelGoodVibeScores = DoubleArray(25)
 
     class GroupIdxBucket(val name: String) {
         var weight: Long = 0L
@@ -5920,6 +6164,23 @@ internal fun computePersonalizedMixesCore(
             val rPri = if (isStars) tr.rating.toDouble() else if (tr.isFavorite) 5.0 else 0.0
             val compScore = (rPri * 1_000_000_000_000.0) - (tr.playCount * 1_000_000_000.0) + (tr.dateAddedSec / 1_000.0)
             topKInsertDesc(rediscoverIdx, rediscoverScores, 20, i, compScore)
+        }
+
+        val vibe = VibeAnalyzer.analyze(tr)
+        val chillFit = (vibe.nocturnal * 60.0) + ((1f - vibe.energy) * 28.0) +
+            (if (vibe.keyInfo?.isMinor == true) 14.0 else 0.0) + favBonus * 0.6
+        if (vibe.nocturnal >= 0.56f || vibe.primaryVibe == VibeCategory.NOCTURNAL_CHILL) {
+            topKInsertDesc(chillVibeIdx, chillVibeScores, 25, i, chillFit)
+        }
+        val energyFit = (vibe.energy * 62.0) + (vibe.groove * 24.0) +
+            (if (vibe.effectiveBpm >= 118) 14.0 else 0.0) + favBonus * 0.6
+        if (vibe.energy >= 0.62f || vibe.primaryVibe == VibeCategory.HIGH_ENERGY) {
+            topKInsertDesc(energyVibeIdx, energyVibeScores, 25, i, energyFit)
+        }
+        val feelGoodFit = (vibe.valence * 54.0) + (vibe.groove * 30.0) +
+            (if (vibe.keyInfo != null && !vibe.keyInfo.isMinor) 16.0 else 0.0) + favBonus * 0.6
+        if (vibe.valence >= 0.60f || vibe.primaryVibe == VibeCategory.FEEL_GOOD) {
+            topKInsertDesc(feelGoodVibeIdx, feelGoodVibeScores, 25, i, feelGoodFit)
         }
     }
 
@@ -6041,6 +6302,33 @@ internal fun computePersonalizedMixesCore(
             subtitle = "${rediscoverIdx.size} tracks • Rarely played & top picks",
             badge = "REDISCOVER",
             selectedIndices = rediscoverIdx
+        )
+    }
+    if (chillVibeIdx.size >= 3) {
+        mixes += buildMixFromIndices(
+            id = "vibe_night_drive",
+            title = "Night Drive & Chill",
+            subtitle = "${chillVibeIdx.size} tracks • Downtempo BPM, minor keys & chill genres",
+            badge = "VIBE",
+            selectedIndices = chillVibeIdx
+        )
+    }
+    if (energyVibeIdx.size >= 3) {
+        mixes += buildMixFromIndices(
+            id = "vibe_high_energy",
+            title = "High-Energy Pulse",
+            subtitle = "${energyVibeIdx.size} tracks • Fast tempo & energetic genres",
+            badge = "BPM MIX",
+            selectedIndices = energyVibeIdx
+        )
+    }
+    if (feelGoodVibeIdx.size >= 3) {
+        mixes += buildMixFromIndices(
+            id = "vibe_feel_good",
+            title = "Major Groove & Glow",
+            subtitle = "${feelGoodVibeIdx.size} tracks • Bright keys & upbeat rhythm",
+            badge = "GROOVE",
+            selectedIndices = feelGoodVibeIdx
         )
     }
     return mixes

@@ -150,12 +150,7 @@ interface TrackDao {
             album LIKE '%' || :raw || '%' OR
             genre LIKE '%' || :raw || '%' OR
             composer LIKE '%' || :raw || '%' OR
-            folderName LIKE '%' || :raw || '%' OR
-            id IN (
-                SELECT trackId FROM lyrics_entries
-                WHERE plainLyrics LIKE '%' || :raw || '%'
-                   OR syncedLrc LIKE '%' || :raw || '%'
-            )
+            folderName LIKE '%' || :raw || '%'
         )
         ORDER BY playCount DESC, title COLLATE NOCASE ASC
         LIMIT 250
@@ -220,6 +215,16 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE id = :trackId")
     suspend fun updateTrackArtworkUri(trackId: Long, artworkUri: String?)
+
+    @Query(
+        """
+        UPDATE tracks
+        SET bpm = CASE WHEN bpm <= 0 AND :bpm > 0 THEN :bpm ELSE bpm END,
+            musicalKey = CASE WHEN TRIM(musicalKey) = '' AND TRIM(:musicalKey) != '' THEN :musicalKey ELSE musicalKey END
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateInferredBpmAndKeyIfMissing(trackId: Long, bpm: Int, musicalKey: String)
 
     @Query("UPDATE tracks SET playCount = playCount + 1, lastPlayedAt = :timestamp, totalListenMs = totalListenMs + :listenMs WHERE id = :trackId")
     suspend fun recordPlayCompletion(trackId: Long, timestamp: Long, listenMs: Long)

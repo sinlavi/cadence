@@ -1327,7 +1327,7 @@ class LibraryScanner(
             totalTracks = t?.totalTracks?.toIntOrNull() ?: base.totalTracks,
             discNumber = t?.discNumber?.toIntOrNull() ?: base.discNumber,
             totalDiscs = t?.totalDiscs?.toIntOrNull() ?: base.totalDiscs,
-            bpm = t?.bpm?.toIntOrNull() ?: base.bpm,
+            bpm = t?.bpm?.let { com.example.player.VibeAnalyzer.parseBpmValue(it).takeIf { v -> v > 0 } } ?: base.bpm,
             isCompilation = t?.isCompilation ?: base.isCompilation,
             durationMs = resolvedDurationMs,
             bitrateKbps = resolvedBitrate,

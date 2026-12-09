@@ -220,6 +220,7 @@ fun TagEditorScreen(
     var showLyricsSection by remember { mutableStateOf(false) }
 
     var isLookingUp by remember { mutableStateOf(false) }
+    var isDetectingVibe by remember(trackIds) { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var lookupCandidates by remember { mutableStateOf<List<MetadataCandidate>>(emptyList()) }
     var lookupNotices by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -1321,6 +1322,48 @@ fun TagEditorScreen(
                                         modifier = Modifier.weight(1f),
                                         singleLine = true
                                     )
+                                }
+                                val singleTrackForVibe = tracks.singleOrNull()
+                                OutlinedButton(
+                                    onClick = {
+                                        val target = singleTrackForVibe ?: return@OutlinedButton
+                                        isDetectingVibe = true
+                                        scope.launch {
+                                            try {
+                                                val result = viewModel.detectTrackBpmAndKey(target)
+                                                if (result != null && (result.first > 0 || result.second.isNotBlank())) {
+                                                    val (detectedBpm, detectedKey) = result
+                                                    updateTags(
+                                                        tags.copy(
+                                                            bpm = if (detectedBpm > 0) detectedBpm.toString() else tags.bpm,
+                                                            musicalKey = detectedKey.ifBlank { tags.musicalKey }
+                                                        )
+                                                    )
+                                                    val summary = listOfNotNull(
+                                                        detectedBpm.takeIf { it > 0 }?.let { "$it BPM" },
+                                                        detectedKey.takeIf { it.isNotBlank() }
+                                                    ).joinToString(" • ")
+                                                    viewModel.showMessage("Detected $summary from audio.")
+                                                } else {
+                                                    viewModel.showMessage("Could not estimate BPM/key from this audio file.")
+                                                }
+                                            } finally {
+                                                isDetectingVibe = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDetectingVibe && singleTrackForVibe != null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tag_editor_detect_vibe_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.AutoAwesome,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isDetectingVibe) "Analyzing audio BPM & key..." else "Auto-Detect BPM & Key from Audio")
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)) {
                                     OutlinedTextField(

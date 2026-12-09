@@ -847,6 +847,14 @@ private suspend fun extractEmbeddedPictureBytesShared(context: Context, contentU
     }
 }
 
+fun findCachedTrackArtworkBitmap(contentUri: String?): Bitmap? {
+    if (contentUri.isNullOrBlank()) return null
+    return ArtworkBitmapMemoryCache.get("${contentUri}#hi") ?: ArtworkBitmapMemoryCache.get(contentUri)
+}
+
+fun extractEmbeddedPictureBytesSync(context: Context, contentUri: String): ByteArray? =
+    extractEmbeddedPictureBytes(context, contentUri)
+
 private fun extractEmbeddedPictureBytes(context: Context, contentUri: String): ByteArray? {
     if (contentUri.startsWith(DEMO_URI_PREFIX)) return null
     val uri = Uri.parse(contentUri)

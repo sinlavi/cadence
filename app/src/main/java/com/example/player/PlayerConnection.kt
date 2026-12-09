@@ -673,6 +673,21 @@ class PlayerConnection(
         _progressState.value = _progressState.value.copy(positionMs = safeStart)
     }
 
+    fun setAbLoopRange(startMs: Long, endMs: Long) {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
+        val mc = controller ?: return
+        val safeStart = startMs.coerceAtLeast(0L)
+        val safeEnd = endMs.coerceAtLeast(safeStart + 500L)
+        lastManualSeekAtMs = System.currentTimeMillis()
+        mc.seekTo(safeStart)
+        if (!mc.isPlaying) {
+            if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+            mc.play()
+        }
+        _uiState.value = _uiState.value.copy(abLoopStartMs = safeStart, abLoopEndMs = safeEnd)
+        _progressState.value = _progressState.value.copy(positionMs = safeStart)
+    }
+
     fun updateAbLoopRange(startMs: Long, endMs: Long) {
         val cur = _uiState.value
         if (cur.abLoopStartMs == null && cur.abLoopEndMs == null) return
@@ -998,6 +1013,37 @@ class PlayerConnection(
                 queueDao.replaceQueue(nextIds)
             }
         }
+    }
+
+    fun applyMagicDjFlow(): Boolean {
+        val mc = controller ?: return false
+        val curIdx = mc.currentMediaItemIndex
+        if (mc.mediaItemCount <= curIdx + 2) return false
+        scope.launch(Dispatchers.IO) {
+            queueDbMutex.withLock {
+                val ids = queueDao.getQueueTrackIdsOnce()
+                if (ids.size <= curIdx + 2) return@withLock
+                val tracksMap = trackDao.getTracksByIds(ids).associateBy { it.id }
+                val orderedTracks = ids.mapNotNull { tracksMap[it] }
+                if (orderedTracks.size <= curIdx + 2) return@withLock
+                val organized = QueueFlowOrganizer.organizeMagicDjFlow(orderedTracks, curIdx)
+                val nextIds = organized.map { it.id }
+                if (nextIds == ids) return@withLock
+                val currentItemId = ids.getOrNull(curIdx)
+                val mediaItems = organized.map { it.toMediaItem() }
+                val newIdx = if (currentItemId != null) nextIds.indexOf(currentItemId).coerceAtLeast(0) else 0
+                withContext(Dispatchers.Main.immediate) {
+                    val currentPos = mc.currentPosition.coerceAtLeast(0L)
+                    val wasPlaying = mc.isPlaying
+                    mc.setMediaItems(mediaItems, newIdx, currentPos)
+                    mc.prepare()
+                    if (wasPlaying) mc.play()
+                    syncStateFromController(mc)
+                }
+                queueDao.replaceQueue(nextIds)
+            }
+        }
+        return true
     }
 
     fun reverseQueue() {
