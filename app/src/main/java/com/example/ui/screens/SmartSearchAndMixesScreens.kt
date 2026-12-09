@@ -10,8 +10,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,17 +24,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
 import androidx.compose.material.Divider
@@ -52,7 +46,6 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.minimumInteractiveComponentSize
@@ -66,30 +59,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import com.example.ui.components.ArtworkKind
 import com.example.core.model.GeneratedSmartMix
 import com.example.core.model.PlayShuffleFabAction
 import com.example.core.model.PlayShuffleFabPage
-import com.example.core.model.SmartCondition
 import com.example.core.model.SmartField
-import com.example.core.model.SmartOperator
-import com.example.core.model.SmartPlaylistDefinition
 import com.example.core.model.SmartSortSpec
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
-import com.example.player.MusicalKeyInfo
 import com.example.player.QueueFlowOrganizer
 import com.example.player.VibeAnalyzer
-import com.example.player.VibeCategory
-import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceButtonDefaults
@@ -104,18 +88,12 @@ import com.example.ui.components.PlayShuffleEditableFab
 import com.example.ui.components.PlaylistCardGridItem
 import com.example.ui.components.PlaylistCollageArtwork
 import com.example.ui.components.SingleLineButtonLabel
-import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cadenceDoubleTapHeaderToTop
-import com.example.ui.components.cadencePressScale
-import com.example.ui.components.cadenceSpringBackFocusZoom
-import com.example.ui.components.cleanUiTag
 import com.example.ui.components.suggestDefaultPlaylistName
 import com.example.ui.icons.AppIcons
-import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
 import com.example.ui.theme.LocalIsCompactWidth
-import com.example.ui.theme.cadenceButtonElevation
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 
@@ -353,73 +331,6 @@ fun AllMixesScreen(
     }
 }
 
-private enum class HarmonyBpmRange(
-    val id: String,
-    val label: String,
-    val op: SmartOperator,
-    val v1: String,
-    val v2: String = ""
-) {
-    ANY("any", "Any BPM", SmartOperator.GREATER_EQUAL, "0"),
-    SLOW("slow", "65–95", SmartOperator.BETWEEN, "65", "95"),
-    MID("mid", "95–120", SmartOperator.BETWEEN, "95", "120"),
-    UPBEAT("upbeat", "120–145", SmartOperator.BETWEEN, "120", "145"),
-    FAST("fast", "145+", SmartOperator.GREATER_EQUAL, "145")
-}
-
-private enum class HarmonyEnergyRange(
-    val id: String,
-    val label: String,
-    val op: SmartOperator,
-    val v1: String,
-    val v2: String = ""
-) {
-    ANY("any", "Any Energy", SmartOperator.GREATER_EQUAL, "0"),
-    CHILL("chill", "Chill <45%", SmartOperator.LESS_THAN, "45"),
-    BALANCED("balanced", "Balanced 45–75%", SmartOperator.BETWEEN, "45", "75"),
-    PEAK("peak", "High 75%+", SmartOperator.GREATER_EQUAL, "75")
-}
-
-private fun upsertHarmonyCondition(
-    def: SmartPlaylistDefinition,
-    field: SmartField,
-    operator: SmartOperator,
-    value: String,
-    secondValue: String = ""
-): SmartPlaylistDefinition {
-    val existing = def.rootGroup.conditions
-    val idx = existing.indexOfFirst { it.field == field && !it.exclude }
-    val updatedCond = if (idx >= 0) {
-        existing[idx].copy(operator = operator, value = value, secondValue = secondValue)
-    } else {
-        SmartCondition(
-            id = "harmony_${field.name.lowercase()}",
-            field = field,
-            operator = operator,
-            value = value,
-            secondValue = secondValue
-        )
-    }
-    val nextConds = if (idx >= 0) {
-        existing.toMutableList().apply { set(idx, updatedCond) }
-    } else {
-        existing + updatedCond
-    }
-    return def.copy(rootGroup = def.rootGroup.copy(conditions = nextConds))
-}
-
-private fun camelotSelectionValue(targetCode: String, includeNeighbors: Boolean): String {
-    val targetInfo = MusicalKeyInfo.parse(targetCode) ?: return targetCode
-    if (!includeNeighbors) return targetInfo.camelotCode
-    val compatCodes = (1..12).flatMap { num -> listOf("${num}A", "${num}B") }
-        .filter { code ->
-            val info = MusicalKeyInfo.parse(code) ?: return@filter false
-            MusicalKeyInfo.harmonicCompatibility(targetInfo, info) >= 25.0
-        }
-    return compatCodes.ifEmpty { listOf(targetInfo.camelotCode) }.joinToString(", ")
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartSearchScreen(
     viewModel: MainViewModel,
@@ -443,6 +354,7 @@ fun SmartSearchScreen(
     val results by viewModel.smartSearchResults.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
 
     var showSortOptions by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
@@ -451,9 +363,19 @@ fun SmartSearchScreen(
         mutableStateOf(if (harmonyMode) "Harmonic Vibe Mix" else "Smart Search Results")
     }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var showHarmonyStudio by rememberSaveable(harmonyMode) { mutableStateOf(harmonyMode) }
     var djFlowEnabled by rememberSaveable(harmonyMode) { mutableStateOf(harmonyMode) }
-    var includeHarmonicNeighbors by rememberSaveable(harmonyMode) { mutableStateOf(true) }
+
+    val isHarmonicContext = remember(harmonyMode, def.rootGroup) {
+        harmonyMode || def.rootGroup.conditions.any {
+            it.field in setOf(
+                SmartField.HARMONIC_SEED,
+                SmartField.CAMELOT_KEY,
+                SmartField.PRIMARY_VIBE,
+                SmartField.EFFECTIVE_BPM,
+                SmartField.VIBE_ENERGY
+            )
+        }
+    }
 
     val displayedResults = remember(results, djFlowEnabled) {
         if (djFlowEnabled && results.size > 2) {
@@ -463,8 +385,8 @@ fun SmartSearchScreen(
         }
     }
 
-    val statusBadgeByTrackId = remember(displayedResults, showHarmonyStudio) {
-        if (!showHarmonyStudio) emptyMap()
+    val statusBadgeByTrackId = remember(displayedResults, isHarmonicContext) {
+        if (!isHarmonicContext) emptyMap()
         else displayedResults.associate { tr ->
             val profile = VibeAnalyzer.analyze(tr)
             val badge = buildString {
@@ -475,23 +397,6 @@ fun SmartSearchScreen(
                 }
             }
             tr.id to badge.takeIf { it.isNotEmpty() }
-        }
-    }
-
-    val availableKeys = remember(allTracks, showHarmonyStudio) {
-        if (!showHarmonyStudio) emptyList()
-        else {
-            val counts = mutableMapOf<String, Int>()
-            allTracks.forEach { t ->
-                if (!WhiteNoiseEngine.isWhiteNoiseTrack(t)) {
-                    MusicalKeyInfo.parse(t.musicalKey)?.camelotCode?.let { code ->
-                        counts[code] = (counts[code] ?: 0) + 1
-                    }
-                }
-            }
-            val ordered = counts.entries.sortedByDescending { it.value }.map { it.key }
-            if (ordered.isNotEmpty()) ordered
-            else (1..12).flatMap { listOf("${it}A", "${it}B") }
         }
     }
 
@@ -676,7 +581,7 @@ fun SmartSearchScreen(
                 },
                 title = {
                     Text(
-                        text = if (showHarmonyStudio) "Smart Search & Harmony" else "Smart Rule Search",
+                        text = if (harmonyMode) "Harmony Search" else "Smart Rule Search",
                         style = MaterialTheme.typography.h6,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -690,30 +595,7 @@ fun SmartSearchScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            val next = !showHarmonyStudio
-                            showHarmonyStudio = next
-                            if (next && def.rootGroup.conditions.none {
-                                it.field == SmartField.PRIMARY_VIBE ||
-                                    it.field == SmartField.CAMELOT_KEY ||
-                                    it.field == SmartField.EFFECTIVE_BPM ||
-                                    it.field == SmartField.VIBE_ENERGY
-                            }) {
-                                viewModel.initSmartSearchForHarmonyBuilder()
-                            }
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("smart_search_harmony_toggle")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Tune,
-                            contentDescription = if (showHarmonyStudio) "Hide Harmony Builder" else "Show Harmony Builder",
-                            tint = if (showHarmonyStudio) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (showHarmonyStudio) {
+                            if (harmonyMode) {
                                 viewModel.initSmartSearchForHarmonyBuilder()
                             } else {
                                 viewModel.updateSmartSearchDefinition(viewModel.defaultSmartSearchDefinition())
@@ -743,53 +625,6 @@ fun SmartSearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = if (showSmartSearchSelectAllFab) 80.dp else CadenceSpacing.xxl)
             ) {
-                if (showHarmonyStudio) {
-                    item(key = "smart_search_harmony_studio", contentType = "harmony_studio") {
-                        HarmonyBuilderStudioPanel(
-                            definition = def,
-                            availableKeys = availableKeys,
-                            includeHarmonicNeighbors = includeHarmonicNeighbors,
-                            djFlowEnabled = djFlowEnabled,
-                            matchedCount = displayedResults.size,
-                            onDefinitionChange = { viewModel.updateSmartSearchDefinition(it) },
-                            onToggleHarmonicNeighbors = { nextCompat ->
-                                includeHarmonicNeighbors = nextCompat
-                                val currentKeyTokens = def.rootGroup.conditions
-                                    .firstOrNull { it.field == SmartField.CAMELOT_KEY && !it.exclude }
-                                    ?.value
-                                    ?.split(",", ";")
-                                    ?.map { it.trim() }
-                                    ?.filter { it.isNotBlank() }
-                                    .orEmpty()
-                                val primaryCode = currentKeyTokens.firstOrNull()
-                                if (!primaryCode.isNullOrBlank()) {
-                                    viewModel.updateSmartSearchDefinition(
-                                        upsertHarmonyCondition(
-                                            def = def,
-                                            field = SmartField.CAMELOT_KEY,
-                                            operator = SmartOperator.IS_ANY_OF,
-                                            value = camelotSelectionValue(primaryCode, nextCompat)
-                                        )
-                                    )
-                                }
-                            },
-                            onToggleDjFlow = { djFlowEnabled = !djFlowEnabled },
-                            onPlayMix = {
-                                if (displayedResults.isNotEmpty()) {
-                                    viewModel.playCustomTrackList(
-                                        tracks = displayedResults,
-                                        startIndex = 0,
-                                        shuffle = false,
-                                        statusMessage = "Playing curated mix (${displayedResults.size} tracks)"
-                                    )
-                                }
-                            },
-                            onSaveRegularPlaylist = { showSaveMixDialog = true },
-                            hPad = hPad
-                        )
-                    }
-                }
-
                 item(key = "smart_search_quick_filters", contentType = "quick_filters") {
                     SmartSearchQuickFilterStrip(
                         definition = def,
@@ -807,9 +642,92 @@ fun SmartSearchScreen(
                         onRemoveGroup = null,
                         suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
                         indexedSuggestionsProvider = { field -> viewModel.libraryIndexedAutocompleteSuggestions(field) },
-                        autoFocusEmptyField = autoFocusEmptyField && !harmonyMode
+                        autoFocusEmptyField = autoFocusEmptyField && !harmonyMode,
+                        allTracks = allTracks,
+                        currentTrackId = currentTrackId,
+                        playlists = playlists,
+                        playlistCoverMap = playlistCoverMap,
+                        onLoadPlaylistTracks = { plId -> viewModel.getTracksForPlaylist(plId) }
                     )
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
+
+                if (isHarmonicContext) {
+                    item(key = "smart_search_harmony_actions", contentType = "harmony_actions") {
+                        Surface(
+                            color = ext.elevatedSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("smart_search_harmony_actions")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad, vertical = CadenceSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    CadenceFilterChip(
+                                        selected = djFlowEnabled,
+                                        onClick = { djFlowEnabled = !djFlowEnabled },
+                                        label = "Harmonic DJ Flow",
+                                        leadingIcon = AppIcons.Tune,
+                                        modifier = Modifier.testTag("harmony_dj_flow_toggle")
+                                    )
+                                    Text(
+                                        text = "${displayedResults.size} matched",
+                                        style = MaterialTheme.typography.caption.tabular(),
+                                        color = ext.subtleText
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            if (displayedResults.isNotEmpty()) {
+                                                viewModel.playCustomTrackList(
+                                                    tracks = displayedResults,
+                                                    startIndex = 0,
+                                                    shuffle = false,
+                                                    statusMessage = "Playing curated mix (${displayedResults.size} tracks)"
+                                                )
+                                            }
+                                        },
+                                        enabled = displayedResults.isNotEmpty(),
+                                        contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                            .testTag("harmony_play_mix_btn")
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel("PLAY MIX (${displayedResults.size})")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showSaveMixDialog = true },
+                                        enabled = displayedResults.isNotEmpty(),
+                                        contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                            .testTag("harmony_save_playlist_btn")
+                                    ) {
+                                        Icon(AppIcons.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel("SAVE PLAYLIST")
+                                    }
+                                }
+                            }
+                        }
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                    }
                 }
 
                 item(key = "smart_search_sort_row", contentType = "sort_row") {
@@ -915,7 +833,7 @@ fun SmartSearchScreen(
                     emptySubtitle = "Adjust your rules, Harmony presets, or filters above to match songs.",
                     emptyActionLabel = "Reset Rules",
                     onEmptyAction = {
-                        if (showHarmonyStudio) {
+                        if (harmonyMode) {
                             viewModel.initSmartSearchForHarmonyBuilder()
                         } else {
                             viewModel.updateSmartSearchDefinition(viewModel.defaultSmartSearchDefinition())
@@ -948,7 +866,7 @@ fun SmartSearchScreen(
                         viewModel.showMessage("Added to queue: ${TextNormalizer.stripUrlsForDisplay(tr.title, true)}")
                     },
                     onTrackMore = onTrackMore,
-                    trackStatusBadgeProvider = if (showHarmonyStudio) {
+                    trackStatusBadgeProvider = if (isHarmonicContext) {
                         { tr -> statusBadgeByTrackId[tr.id] }
                     } else null
                 )
@@ -981,291 +899,5 @@ fun SmartSearchScreen(
             }
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HarmonyBuilderStudioPanel(
-    definition: SmartPlaylistDefinition,
-    availableKeys: List<String>,
-    includeHarmonicNeighbors: Boolean,
-    djFlowEnabled: Boolean,
-    matchedCount: Int,
-    onDefinitionChange: (SmartPlaylistDefinition) -> Unit,
-    onToggleHarmonicNeighbors: (Boolean) -> Unit,
-    onToggleDjFlow: () -> Unit,
-    onPlayMix: () -> Unit,
-    onSaveRegularPlaylist: () -> Unit,
-    hPad: androidx.compose.ui.unit.Dp
-) {
-    val ext = LocalCadenceTheme.current
-    val vibeCond = definition.rootGroup.conditions.firstOrNull { it.field == SmartField.PRIMARY_VIBE && !it.exclude }
-    val selectedVibeTokens = remember(vibeCond?.value) {
-        vibeCond?.value?.split(",", ";")?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet().orEmpty()
-    }
-    val keyCond = definition.rootGroup.conditions.firstOrNull { it.field == SmartField.CAMELOT_KEY && !it.exclude }
-    val selectedKeyTokens = remember(keyCond?.value) {
-        keyCond?.value?.split(",", ";")?.map { it.trim().uppercase() }?.filter { it.isNotBlank() }.orEmpty()
-    }
-    val activeAnchorKey = selectedKeyTokens.firstOrNull()
-    val bpmCond = definition.rootGroup.conditions.firstOrNull { it.field == SmartField.EFFECTIVE_BPM && !it.exclude }
-    val energyCond = definition.rootGroup.conditions.firstOrNull { it.field == SmartField.VIBE_ENERGY && !it.exclude }
-
-    Surface(
-        color = ext.elevatedSurface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("smart_search_harmony_panel")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "HARMONY & VIBE BUILDER",
-                    style = MaterialTheme.typography.overline,
-                    color = MaterialTheme.colors.primary
-                )
-                Text(
-                    text = "$matchedCount matched",
-                    style = MaterialTheme.typography.caption.tabular(),
-                    color = ext.subtleText
-                )
-            }
-
-            // 1. Vibe Mood
-            Text(
-                text = "Vibe Mood",
-                style = MaterialTheme.typography.caption,
-                color = ext.subtleText
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item(key = "hb_vibe_all") {
-                    CadenceFilterChip(
-                        selected = selectedVibeTokens.isEmpty(),
-                        onClick = {
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.PRIMARY_VIBE,
-                                    operator = SmartOperator.IS_ANY_OF,
-                                    value = ""
-                                )
-                            )
-                        },
-                        label = "All Vibes",
-                        modifier = Modifier.testTag("harmony_vibe_all")
-                    )
-                }
-                items(VibeCategory.entries, key = { it.name }) { cat ->
-                    val isSelected = cat.shortLabel in selectedVibeTokens || cat.label in selectedVibeTokens || cat.name in selectedVibeTokens
-                    CadenceFilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            val nextValue = if (isSelected) "" else cat.shortLabel
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.PRIMARY_VIBE,
-                                    operator = SmartOperator.IS_ANY_OF,
-                                    value = nextValue
-                                )
-                            )
-                        },
-                        label = cat.shortLabel,
-                        modifier = Modifier.testTag("harmony_vibe_${cat.name.lowercase()}")
-                    )
-                }
-            }
-
-            // 2. Camelot Key
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Harmonic Key (Camelot)",
-                    style = MaterialTheme.typography.caption,
-                    color = ext.subtleText
-                )
-                CadenceFilterChip(
-                    selected = includeHarmonicNeighbors,
-                    onClick = { onToggleHarmonicNeighbors(!includeHarmonicNeighbors) },
-                    label = "±Harmonic",
-                    leadingIcon = AppIcons.Key,
-                    modifier = Modifier.testTag("harmony_compat_toggle")
-                )
-            }
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                item(key = "hb_key_any") {
-                    CadenceFilterChip(
-                        selected = activeAnchorKey == null,
-                        onClick = {
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.CAMELOT_KEY,
-                                    operator = SmartOperator.IS_ANY_OF,
-                                    value = ""
-                                )
-                            )
-                        },
-                        label = "Any Key",
-                        modifier = Modifier.testTag("harmony_key_any")
-                    )
-                }
-                items(availableKeys, key = { it }) { code ->
-                    val isSelected = activeAnchorKey.equals(code, ignoreCase = true)
-                    val keyLabel = remember(code) { MusicalKeyInfo.parse(code)?.displayBadge ?: code }
-                    CadenceFilterChip(
-                        selected = isSelected,
-                        onClick = {
-                            val nextVal = if (isSelected) "" else camelotSelectionValue(code, includeHarmonicNeighbors)
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.CAMELOT_KEY,
-                                    operator = SmartOperator.IS_ANY_OF,
-                                    value = nextVal
-                                )
-                            )
-                        },
-                        label = keyLabel,
-                        modifier = Modifier.testTag("harmony_key_$code")
-                    )
-                }
-            }
-
-            // 3. BPM Quick Ranges
-            Text(
-                text = "Tempo (BPM)",
-                style = MaterialTheme.typography.caption,
-                color = ext.subtleText
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(HarmonyBpmRange.entries, key = { it.name }) { rng ->
-                    val selected = bpmCond != null &&
-                        bpmCond.operator == rng.op &&
-                        bpmCond.value.trim() == rng.v1 &&
-                        bpmCond.secondValue.trim() == rng.v2
-                    CadenceFilterChip(
-                        selected = selected,
-                        onClick = {
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.EFFECTIVE_BPM,
-                                    operator = rng.op,
-                                    value = rng.v1,
-                                    secondValue = rng.v2
-                                )
-                            )
-                        },
-                        label = rng.label,
-                        modifier = Modifier.testTag("harmony_bpm_${rng.id}")
-                    )
-                }
-            }
-
-            // 4. Energy Quick Ranges
-            Text(
-                text = "Energy",
-                style = MaterialTheme.typography.caption,
-                color = ext.subtleText
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(HarmonyEnergyRange.entries, key = { it.name }) { rng ->
-                    val selected = energyCond != null &&
-                        energyCond.operator == rng.op &&
-                        energyCond.value.trim() == rng.v1 &&
-                        energyCond.secondValue.trim() == rng.v2
-                    CadenceFilterChip(
-                        selected = selected,
-                        onClick = {
-                            onDefinitionChange(
-                                upsertHarmonyCondition(
-                                    def = definition,
-                                    field = SmartField.VIBE_ENERGY,
-                                    operator = rng.op,
-                                    value = rng.v1,
-                                    secondValue = rng.v2
-                                )
-                            )
-                        },
-                        label = rng.label,
-                        modifier = Modifier.testTag("harmony_energy_${rng.id}")
-                    )
-                }
-            }
-
-            // 5. Flow & Mix Actions
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                CadenceFilterChip(
-                    selected = djFlowEnabled,
-                    onClick = onToggleDjFlow,
-                    label = "Harmonic DJ Flow",
-                    leadingIcon = AppIcons.Tune,
-                    modifier = Modifier.testTag("harmony_dj_flow_toggle")
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)
-            ) {
-                Button(
-                    onClick = onPlayMix,
-                    enabled = matchedCount > 0,
-                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                        .testTag("harmony_play_mix_btn")
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    SingleLineButtonLabel("PLAY MIX ($matchedCount)")
-                }
-                OutlinedButton(
-                    onClick = onSaveRegularPlaylist,
-                    enabled = matchedCount > 0,
-                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
-                        .testTag("harmony_save_playlist_btn")
-                ) {
-                    Icon(AppIcons.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    SingleLineButtonLabel("SAVE PLAYLIST")
-                }
-            }
-        }
-    }
-    Divider(color = ext.dividerColor, thickness = 0.6.dp)
 }
 

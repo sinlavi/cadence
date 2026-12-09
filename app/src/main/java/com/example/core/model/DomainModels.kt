@@ -579,6 +579,7 @@ enum class SmartField(val label: String, val kind: SmartFieldKind) {
     DATE_ADDED_DAYS_AGO("Days Since Added", SmartFieldKind.NUMBER),
     DATE_MODIFIED_DAYS_AGO("Days Since Modified", SmartFieldKind.NUMBER),
     LAST_PLAYED_DAYS_AGO("Days Since Last Played", SmartFieldKind.NUMBER),
+    HARMONIC_SEED("Harmonic Seed Track", SmartFieldKind.TEXT),
     PRIMARY_VIBE("Vibe Category", SmartFieldKind.TEXT),
     CAMELOT_KEY("Camelot Key", SmartFieldKind.TEXT),
     EFFECTIVE_BPM("Effective BPM (Est.)", SmartFieldKind.NUMBER),
@@ -784,6 +785,11 @@ data class HomeShortcutItem(
 object HomeShortcutSorter {
     fun shortcutId(kind: HomeShortcutKind, targetKey: String): String = "${kind.name}:$targetKey"
 
+    fun isProtectedShortcut(item: HomeShortcutItem): Boolean =
+        item.kind == HomeShortcutKind.LAST_TRACK ||
+            item.kind == HomeShortcutKind.LAST_PAGE ||
+            (item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder"))
+
     fun builtInDefaults(): List<HomeShortcutItem> = listOf(
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
@@ -796,6 +802,12 @@ object HomeShortcutSorter {
             kind = HomeShortcutKind.LAST_PAGE,
             title = "Last Page",
             targetKey = "last_page"
+        ),
+        HomeShortcutItem(
+            id = shortcutId(HomeShortcutKind.TOOL, "harmony"),
+            kind = HomeShortcutKind.TOOL,
+            title = "Harmony",
+            targetKey = "harmony"
         ),
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.ACTION, "shuffle_albums"),
@@ -870,7 +882,9 @@ object HomeShortcutSorter {
         dynamicItems: List<HomeShortcutItem> = emptyList()
     ): List<HomeShortcutItem> {
         val byId = LinkedHashMap<String, HomeShortcutItem>()
-        persisted.forEach { byId[it.id] = it }
+        persisted.forEach { item ->
+            byId[item.id] = if (isProtectedShortcut(item) && item.isRemoved) item.copy(isRemoved = false) else item
+        }
 
         val dynamicById = dynamicItems.associateBy { it.id }
 
@@ -882,19 +896,23 @@ object HomeShortcutSorter {
             } else if (dyn != null) {
                 byId[def.id] = existing.copy(
                     title = dyn.title.ifBlank { existing.title },
-                    extraMeta = dyn.extraMeta.ifBlank { existing.extraMeta }
+                    extraMeta = dyn.extraMeta.ifBlank { existing.extraMeta },
+                    isRemoved = if (isProtectedShortcut(existing)) false else existing.isRemoved
                 )
+            } else if (isProtectedShortcut(existing) && existing.isRemoved) {
+                byId[def.id] = existing.copy(isRemoved = false)
             }
         }
 
         for (dyn in dynamicItems) {
             val existing = byId[dyn.id]
             if (existing == null) {
-                byId[dyn.id] = dyn
+                byId[dyn.id] = if (isProtectedShortcut(dyn)) dyn.copy(isRemoved = false) else dyn
             } else {
                 byId[dyn.id] = existing.copy(
                     title = dyn.title.ifBlank { existing.title },
-                    extraMeta = dyn.extraMeta.ifBlank { existing.extraMeta }
+                    extraMeta = dyn.extraMeta.ifBlank { existing.extraMeta },
+                    isRemoved = if (isProtectedShortcut(existing)) false else existing.isRemoved
                 )
             }
         }
@@ -908,7 +926,7 @@ object HomeShortcutSorter {
     ): List<HomeShortcutItem> {
         val defaultOrder = builtInDefaults().mapIndexed { index, it -> it.id to index }.toMap()
         return items
-            .filter { !it.isRemoved }
+            .filter { !it.isRemoved || isProtectedShortcut(it) }
             .sortedWith(
                 compareByDescending<HomeShortcutItem> { it.isPinned }
                     .thenByDescending { scoreShortcut(it, nowMs) }
@@ -926,15 +944,16 @@ object HomeShortcutSorter {
             0.0
         }
         val userAddedBoost = if (item.isUserAdded && item.useCount == 0) 25.0 else 0.0
-        val contextBoost = when (item.kind) {
-            HomeShortcutKind.LAST_TRACK, HomeShortcutKind.LAST_PAGE -> 12.0
+        val contextBoost = when {
+            item.kind == HomeShortcutKind.LAST_TRACK || item.kind == HomeShortcutKind.LAST_PAGE -> 12.0
+            item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder") -> 11.5
             else -> 0.0
         }
         return freqScore + recencyScore + userAddedBoost + contextBoost
     }
 
     fun hasRemovedDefaults(persisted: List<HomeShortcutItem>): Boolean =
-        persisted.any { it.isRemoved }
+        persisted.any { it.isRemoved && !isProtectedShortcut(it) }
 }
 
 @Serializable

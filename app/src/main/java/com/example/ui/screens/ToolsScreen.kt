@@ -259,18 +259,18 @@ fun ToolsHubScreen(
                         Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                         SettingsActionRow(
                             title = "Vibe & Similarity Radio",
-                            subtitle = "Blend seed-based similarity radio with 5D Vibe mood, Camelot key & BPM locks",
+                            subtitle = "Play & queue a smart Radio station from the current song (configure in Settings)",
                             icon = AppIcons.Radio,
                             onClick = onOpenVibeRadio,
                             modifier = Modifier.cadencePressScale().testTag("tools_hub_vibe_radio")
                         )
                         Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                         SettingsActionRow(
-                            title = "Vibe & Harmony Playlist Builder",
-                            subtitle = "Open Smart Search pre-loaded with Vibe Mood, Camelot key, BPM & Energy rules",
+                            title = "Harmony",
+                            subtitle = "Build harmonious mixes with Seed Track picker, Camelot key wheel, BPM & Vibe range sliders",
                             icon = AppIcons.Tune,
                             onClick = onOpenVibePlaylistBuilder,
-                            modifier = Modifier.cadencePressScale().testTag("tools_hub_vibe_builder")
+                            modifier = Modifier.cadencePressScale().testTag("tools_hub_harmony")
                         )
                         Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                         SettingsActionRow(

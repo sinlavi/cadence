@@ -357,6 +357,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     }
     val eqState by lazy(LazyThreadSafetyMode.NONE) { container.audioEffectsController.state }
+    val spectrumBands: StateFlow<FloatArray> by lazy(LazyThreadSafetyMode.NONE) {
+        container.realtimeSpectrumAudioProcessor.spectrumBands
+    }
     private val _vibeBatchScanState = MutableStateFlow(VibeBatchScanState())
     val vibeBatchScanState: StateFlow<VibeBatchScanState> = _vibeBatchScanState.asStateFlow()
     private val sessionAnalyzedVibeIds = java.util.Collections.synchronizedSet(HashSet<Long>())
@@ -1291,6 +1294,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 combinator = SmartCombinator.ALL,
                 conditions = listOf(
                     SmartCondition(
+                        id = "harmony_seed",
+                        field = SmartField.HARMONIC_SEED,
+                        operator = SmartOperator.EQUALS,
+                        value = ""
+                    ),
+                    SmartCondition(
                         id = "harmony_vibe",
                         field = SmartField.PRIMARY_VIBE,
                         operator = SmartOperator.IS_ANY_OF,
@@ -1305,14 +1314,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SmartCondition(
                         id = "harmony_bpm",
                         field = SmartField.EFFECTIVE_BPM,
-                        operator = SmartOperator.GREATER_EQUAL,
-                        value = "0"
+                        operator = SmartOperator.BETWEEN,
+                        value = "0",
+                        secondValue = "220"
                     ),
                     SmartCondition(
                         id = "harmony_energy",
                         field = SmartField.VIBE_ENERGY,
-                        operator = SmartOperator.GREATER_EQUAL,
-                        value = "0"
+                        operator = SmartOperator.BETWEEN,
+                        value = "0",
+                        secondValue = "100"
                     )
                 )
             ),
@@ -2058,54 +2069,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playSimilarRadio(seed: TrackEntity) {
+    fun playSimilarRadioByTrackId(trackId: Long = -1L, addToQueueOnly: Boolean = false) {
+        val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+        if (playable.isEmpty()) {
+            showMessage("No playable tracks found for Radio.")
+            return
+        }
+        val seed = playable.firstOrNull { it.id == trackId }
+            ?: playbackState.value.currentTrack?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            ?: playable.maxByOrNull { it.playCount * 2L + it.rating * 3L + (if (it.isFavorite) 5L else 0L) }
+            ?: playable.first()
+        playSimilarRadio(seed = seed, addToQueueOnly = addToQueueOnly)
+    }
+
+    fun playSimilarRadio(seed: TrackEntity) = playSimilarRadio(seed = seed, addToQueueOnly = false)
+
+    fun playSimilarRadio(seed: TrackEntity, addToQueueOnly: Boolean) {
         viewModelScope.launch(Dispatchers.Default) {
-            val pool = allTracks.value
-            if (pool.isEmpty()) return@launch
+            val pool = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            if (pool.isEmpty()) {
+                showMessage("No tracks available for Radio.")
+                return@launch
+            }
+            val cfg = settings.value.vibeRadioConfig
             val splitEnabled = settings.value.splitArtistNamesEnabled
             val seedProfile = VibeAnalyzer.analyze(seed)
-            val seedArtists = (
-                TextNormalizer.splitArtistNamesIfEnabled(seed.artist, splitEnabled) +
-                    TextNormalizer.splitArtistNamesIfEnabled(seed.albumArtist, splitEnabled)
-                )
-                .map { TextNormalizer.normalizeForSearch(it) }
-                .filter { it.isNotEmpty() }
-                .toSet()
-
-            val topMatched = pool.filter { it.id != seed.id }
-                .map { cand ->
-                    val candArtists = (
-                        TextNormalizer.splitArtistNamesIfEnabled(cand.artist, splitEnabled) +
-                            TextNormalizer.splitArtistNamesIfEnabled(cand.albumArtist, splitEnabled)
-                        )
-                        .map { TextNormalizer.normalizeForSearch(it) }
-                        .filter { it.isNotEmpty() }
-                        .toSet()
-                    val sim = VibeAnalyzer.similarityScore(
-                        seed = seed,
-                        candidate = cand,
-                        seedProfile = seedProfile,
-                        seedArtists = seedArtists,
-                        candArtists = candArtists
-                    )
-                    cand to sim
-                }
-                .sortedByDescending { it.second }
-                .take(24)
-                .map { it.first }
-
-            val radioQueue = QueueFlowOrganizer.organizeMagicDjFlow(listOf(seed) + topMatched, currentIndex = 0)
+            val scored = QueueFlowOrganizer.buildVibeRadioTracks(
+                seed = seed,
+                tracks = pool,
+                config = cfg,
+                splitArtistsEnabled = splitEnabled
+            )
+            val radioQueue = scored.map { it.track }.ifEmpty { listOf(seed) }
             withContext(Dispatchers.Main.immediate) {
-                container.playerConnection.playTracks(radioQueue, 0)
+                if (addToQueueOnly) {
+                    container.playerConnection.addToEnd(radioQueue)
+                } else {
+                    container.playerConnection.playTracks(radioQueue, 0)
+                }
             }
             val cue = buildString {
                 append(seedProfile.primaryVibe.shortLabel)
                 if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
-                seedProfile.keyInfo?.let { append(" • ${it.standardLabel}") }
+                seedProfile.keyInfo?.let { append(" • ${it.camelotCode}") }
             }
-            showMessage("Playing ${radioQueue.size}-track radio ($cue) from \"${seed.title}\".")
+            val verb = if (addToQueueOnly) "Queued" else "Playing"
+            showMessage("$verb ${radioQueue.size}-track radio ($cue) from \"${seed.title}\".")
         }
     }
+
+    suspend fun getTracksForPlaylist(playlistId: Long): List<TrackEntity> =
+        withContext(Dispatchers.IO) {
+            db.playlistDao().getPlaylistTracksOnce(playlistId)
+        }
 
     suspend fun getTracksForAlbum(albumName: String, albumArtist: String): List<TrackEntity> =
         kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -4319,6 +4335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeHomeShortcut(item: HomeShortcutItem) {
+        if (HomeShortcutSorter.isProtectedShortcut(item)) return
         updateSettings { cur ->
             val mutable = cur.homeShortcuts.toMutableList()
             val idx = mutable.indexOfFirst { it.id == item.id }

@@ -37,6 +37,7 @@ import com.example.core.model.SearchFabAction
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.model.ThemeConfig
+import com.example.player.VibeRadioConfig
 import com.example.player.WhiteNoisePreset
 import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.generateRandomStartupThemeConfig
@@ -253,7 +254,9 @@ data class AppSettingsSnapshot(
     // App Updates
     val autoCheckGitHubUpdates: Boolean = true,
     // Saved White Noise Custom Presets
-    val savedWhiteNoisePresets: List<WhiteNoisePreset> = emptyList()
+    val savedWhiteNoisePresets: List<WhiteNoisePreset> = emptyList(),
+    // Vibe & Similarity Radio Configuration
+    val vibeRadioConfig: VibeRadioConfig = VibeRadioConfig()
 ) {
     fun playShuffleFabActionFor(page: PlayShuffleFabPage): PlayShuffleFabAction = when (page) {
         PlayShuffleFabPage.HOME -> homePlayFabAction

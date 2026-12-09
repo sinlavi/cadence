@@ -8522,6 +8522,7 @@ fun ChromeBookmarkShortcutChip(
         HomeShortcutKind.GENRE -> "Genre"
         HomeShortcutKind.YEAR -> "Release year"
         HomeShortcutKind.TOOL -> when (item.targetKey) {
+            "harmony", "vibe_builder" -> "Harmony builder"
             "trimmer" -> "Cut snippets"
             "merger" -> "Join tracks"
             "eq" -> "Audio DSP"
@@ -8628,6 +8629,7 @@ fun ChromeBookmarkShortcutChip(
                     }
                     HomeShortcutKind.TOOL -> {
                         val icon = when (item.targetKey) {
+                            "harmony", "vibe_builder" -> AppIcons.Tune
                             "trimmer" -> AppIcons.ContentCut
                             "merger" -> AppIcons.MergeType
                             "eq" -> AppIcons.Equalizer
@@ -8793,7 +8795,7 @@ fun ScreenFooterShortcutsSection(
             horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
         ) {
             items(shortcutItems, key = { "footer_sc_${it.id}" }) { item ->
-                val isLastItem = item.kind == HomeShortcutKind.LAST_TRACK || item.kind == HomeShortcutKind.LAST_PAGE
+                val isProtected = HomeShortcutSorter.isProtectedShortcut(item)
                 ChromeBookmarkShortcutChip(
                     item = item,
                     lastTrack = if (item.kind == HomeShortcutKind.LAST_TRACK) lastTrack else null,
@@ -8804,7 +8806,7 @@ fun ScreenFooterShortcutsSection(
                     } else null,
                     playlistCoverMap = playlistCoverMap,
                     mixCoverMap = mixCoverMap,
-                    canRemove = !isLastItem,
+                    canRemove = !isProtected,
                     hasRemovedDefaults = hasRemovedDefaults,
                     onClick = { onOpenShortcut(item) },
                     onTogglePin = { viewModel.togglePinHomeShortcut(item) },

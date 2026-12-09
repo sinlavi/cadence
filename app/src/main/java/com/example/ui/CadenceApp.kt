@@ -230,7 +230,6 @@ import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.TrackCollectionDetailScreen
 import com.example.ui.screens.VibeDetailScreen
-import com.example.ui.screens.VibeRadioScreen
 import com.example.ui.screens.VocalRemoverScreen
 import com.example.ui.screens.WhiteNoiseScreen
 import com.example.ui.theme.AdaptivePerformanceMonitor
@@ -1090,7 +1089,6 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.ToolTrimmer>() -> "tools::trimmer" to "Audio Trimmer"
             dest.hasRoute<CadenceRoute.ToolMerger>() -> "tools::merger" to "Audio Merger"
             dest.hasRoute<CadenceRoute.ToolWhiteNoise>() -> "tools::white_noise" to "White Noise"
-            dest.hasRoute<CadenceRoute.ToolVibeRadio>() -> "tools::vibe_radio" to "Vibe Radio"
             dest.hasRoute<CadenceRoute.SmartSearch>() -> {
                 val r = entry.toRoute<CadenceRoute.SmartSearch>()
                 if (r.harmonyMode) "tools::vibe_builder" to "Harmony Search"
@@ -1921,8 +1919,7 @@ fun CadenceApp(
                                     dest.hasRoute<CadenceRoute.ToolLyricFetcher>() ||
                                     dest.hasRoute<CadenceRoute.ToolTrimmer>() ||
                                     dest.hasRoute<CadenceRoute.ToolMerger>() ||
-                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>() ||
-                                    dest.hasRoute<CadenceRoute.ToolVibeRadio>()
+                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>()
                                 NavDestinationKey.LIBRARY -> isLibraryLikeDestination(dest) &&
                                     (activeLibraryTab.toNavDestination() !in visibleTopItems)
                                 NavDestinationKey.SEARCH -> dest.hasRoute<CadenceRoute.Search>()
@@ -2030,7 +2027,7 @@ fun CadenceApp(
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
-                                    "vibe_radio" -> navController.navigate(CadenceRoute.ToolVibeRadio(-1L))
+                                    "vibe_radio" -> viewModel.playSimilarRadioByTrackId(-1L)
                                     "vibe_builder" -> navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
@@ -2096,6 +2093,7 @@ fun CadenceApp(
                                     "smart_lists" -> navigateToLibraryTab(LibraryTabKey.COLLECTIONS)
                                 }
                                 HomeShortcutKind.TOOL -> when (item.targetKey) {
+                                    "harmony", "vibe_builder" -> navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                     "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
@@ -2763,7 +2761,7 @@ fun CadenceApp(
                                                 navController.navigate(CadenceRoute.ToolWhiteNoise)
                                             },
                                             onOpenVibeRadio = {
-                                                navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = playback.currentTrack?.id ?: -1L))
+                                                viewModel.playSimilarRadioByTrackId(playback.currentTrack?.id ?: -1L)
                                             },
                                             onOpenVibePlaylistBuilder = {
                                                 navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
@@ -2892,6 +2890,9 @@ fun CadenceApp(
                                                             autoFocusValue = true
                                                         )
                                                     )
+                                                },
+                                                onOpenHarmony = {
+                                                    navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                                 },
                                                 onOpenSmartView = ::openSmartViewCategory,
                                                 onOpenListeningReview = { isYearly, periodKey ->
@@ -3220,7 +3221,7 @@ fun CadenceApp(
                                                 startInDetails = route.startInDetails,
                                                 autoFetchOnline = route.autoFetchOnline,
                                                 onOpenVibeRadio = { trId ->
-                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = trId))
+                                                    viewModel.playSimilarRadioByTrackId(trId)
                                                 },
                                                 onBack = { navController.popBackStack() }
                                             )
@@ -3281,7 +3282,7 @@ fun CadenceApp(
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
                                                 onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
                                                 onOpenVibeRadio = {
-                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = playback.currentTrack?.id ?: -1L))
+                                                    viewModel.playSimilarRadioByTrackId(playback.currentTrack?.id ?: -1L)
                                                 },
                                                 onOpenVibePlaylistBuilder = {
                                                     navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
@@ -3309,7 +3310,7 @@ fun CadenceApp(
                                                 onBack = { navController.popBackStack() },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onOpenVibeRadio = { seedId ->
-                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = seedId))
+                                                    viewModel.playSimilarRadioByTrackId(seedId)
                                                 },
                                                 onOpenVibeBuilder = {
                                                     navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
@@ -3322,16 +3323,6 @@ fun CadenceApp(
                                                 onOpenAlbum = { albName, albArt ->
                                                     navController.navigate(CadenceRoute.AlbumDetail(albName, albArt))
                                                 }
-                                            )
-                                        }
-
-                                        composable<CadenceRoute.ToolVibeRadio> { entry ->
-                                            val route = entry.toRoute<CadenceRoute.ToolVibeRadio>()
-                                            VibeRadioScreen(
-                                                initialSeedTrackId = route.seedTrackId,
-                                                viewModel = viewModel,
-                                                onBack = { navController.popBackStack() },
-                                                onTrackMore = { tr -> openTrackSheet(tr) }
                                             )
                                         }
 

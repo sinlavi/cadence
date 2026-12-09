@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -49,6 +50,7 @@ import androidx.compose.material.Button
 import androidx.compose.material.Divider
 import androidx.compose.material.DropdownMenu
 import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.FloatingActionButton
 import androidx.compose.material.FloatingActionButtonDefaults
 import androidx.compose.material.Icon
@@ -56,6 +58,7 @@ import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.RangeSlider
 import androidx.compose.material.Slider
 import androidx.compose.material.Surface
 import androidx.compose.material.Switch
@@ -112,10 +115,15 @@ import com.example.core.model.SmartSortSpec
 import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
+import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.smart.SmartPlaylistEvaluator
+import com.example.player.MusicalKeyInfo
+import com.example.player.VibeAnalyzer
+import com.example.player.VibeCategory
+import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAnimatedTabIndicator
@@ -123,6 +131,7 @@ import com.example.ui.components.CadenceAutocompleteDropdown
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
+import com.example.ui.components.CadenceLibraryPickerScreen
 import com.example.ui.components.CadencePullRefreshBox
 import com.example.ui.components.CollectionListRow
 import com.example.ui.components.ConfigureFullScreenEdgeToEdgeDialogWindow
@@ -146,6 +155,7 @@ import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadenceHoldToInspect
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSliderDoubleTapReset
+import com.example.ui.components.cleanUiTag
 import com.example.ui.components.rememberRankedAutocompleteMatches
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -156,6 +166,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
+import kotlin.math.roundToInt
 
 @Composable
 fun PlaylistsLibraryPane(
@@ -878,6 +889,11 @@ fun SmartRuleEditorScreen(
         }
     }
 
+    val allTracksState by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playlistsState by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlistCoverMapState by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
+
     var name by remember(initial) { mutableStateOf(defaultSmartName) }
     var description by remember(initial) { mutableStateOf(initial?.description ?: "") }
     var definition by remember(initial) { mutableStateOf(defaultDefinition) }
@@ -981,6 +997,11 @@ fun SmartRuleEditorScreen(
                 onTogglePreviewTracks = { showPreviewTracks = !showPreviewTracks },
                 suggestionsProvider = { field -> viewModel.libraryAutocompleteSuggestions(field) },
                 indexedSuggestionsProvider = { field -> viewModel.libraryIndexedAutocompleteSuggestions(field) },
+                allTracks = allTracksState,
+                currentTrackId = playbackState.currentTrack?.id,
+                playlists = playlistsState,
+                playlistCoverMap = playlistCoverMapState,
+                onLoadPlaylistTracks = { plId -> viewModel.getTracksForPlaylist(plId) },
                 metadataHeaderSlot = {
                     Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                         Column(
@@ -1081,6 +1102,11 @@ internal fun SmartRuleEditorContent(
     suggestionsProvider: ((SmartField) -> List<String>)? = null,
     indexedSuggestionsProvider: ((SmartField) -> List<TextNormalizer.IndexedSuggestion>)? = null,
     autoFocusEmptyField: Boolean = false,
+    allTracks: List<TrackEntity> = emptyList(),
+    currentTrackId: Long? = null,
+    playlists: List<PlaylistWithCount> = emptyList(),
+    playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
+    onLoadPlaylistTracks: (suspend (Long) -> List<TrackEntity>)? = null,
     metadataHeaderSlot: (@Composable () -> Unit)? = null,
     bottomBarSlot: @Composable () -> Unit
 ) {
@@ -1266,7 +1292,12 @@ internal fun SmartRuleEditorContent(
                 onRemoveGroup = null,
                 suggestionsProvider = suggestionsProvider,
                 indexedSuggestionsProvider = indexedSuggestionsProvider,
-                autoFocusEmptyField = autoFocusEmptyField
+                autoFocusEmptyField = autoFocusEmptyField,
+                allTracks = allTracks,
+                currentTrackId = currentTrackId,
+                playlists = playlists,
+                playlistCoverMap = playlistCoverMap,
+                onLoadPlaylistTracks = onLoadPlaylistTracks
             )
 
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
@@ -1364,7 +1395,12 @@ internal fun RuleGroupEditorCard(
     onRemoveGroup: (() -> Unit)?,
     suggestionsProvider: ((SmartField) -> List<String>)? = null,
     indexedSuggestionsProvider: ((SmartField) -> List<TextNormalizer.IndexedSuggestion>)? = null,
-    autoFocusEmptyField: Boolean = false
+    autoFocusEmptyField: Boolean = false,
+    allTracks: List<TrackEntity> = emptyList(),
+    currentTrackId: Long? = null,
+    playlists: List<PlaylistWithCount> = emptyList(),
+    playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
+    onLoadPlaylistTracks: (suspend (Long) -> List<TrackEntity>)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
@@ -1425,6 +1461,11 @@ internal fun RuleGroupEditorCard(
                     suggestions = suggestions,
                     indexedSuggestions = indexedSuggestions,
                     autoFocusOnMount = autoFocusEmptyField && idx == firstEmptyConditionIdx,
+                    allTracks = allTracks,
+                    currentTrackId = currentTrackId,
+                    playlists = playlists,
+                    playlistCoverMap = playlistCoverMap,
+                    onLoadPlaylistTracks = onLoadPlaylistTracks,
                     onUpdate = { updated ->
                         val next = group.conditions.toMutableList()
                         next[idx] = updated
@@ -1455,7 +1496,12 @@ internal fun RuleGroupEditorCard(
                     },
                     suggestionsProvider = suggestionsProvider,
                     indexedSuggestionsProvider = indexedSuggestionsProvider,
-                    autoFocusEmptyField = autoFocusEmptyField && firstEmptyConditionIdx < 0 && gIdx == 0
+                    autoFocusEmptyField = autoFocusEmptyField && firstEmptyConditionIdx < 0 && gIdx == 0,
+                    allTracks = allTracks,
+                    currentTrackId = currentTrackId,
+                    playlists = playlists,
+                    playlistCoverMap = playlistCoverMap,
+                    onLoadPlaylistTracks = onLoadPlaylistTracks
                 )
             }
 
@@ -1512,13 +1558,98 @@ internal fun RuleGroupEditorCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class NumericRangeSpec(
+    val min: Float,
+    val max: Float,
+    val step: Int = 1,
+    val unit: String = ""
+)
+
+private fun numericRangeSpecFor(field: SmartField): NumericRangeSpec? = when (field) {
+    SmartField.BPM, SmartField.EFFECTIVE_BPM -> NumericRangeSpec(0f, 220f, 1, "BPM")
+    SmartField.VIBE_ENERGY,
+    SmartField.VIBE_VALENCE,
+    SmartField.VIBE_GROOVE,
+    SmartField.VIBE_ACOUSTICNESS,
+    SmartField.VIBE_NOCTURNAL,
+    SmartField.COMPLETION_PCT -> NumericRangeSpec(0f, 100f, 1, "%")
+    SmartField.YEAR -> NumericRangeSpec(1950f, 2027f, 1, "")
+    SmartField.DURATION_SEC -> NumericRangeSpec(0f, 900f, 5, "s")
+    SmartField.BITRATE -> NumericRangeSpec(32f, 1411f, 16, "kbps")
+    SmartField.PLAY_COUNT, SmartField.SKIP_COUNT -> NumericRangeSpec(0f, 100f, 1, "plays")
+    SmartField.TOTAL_LISTEN_MIN -> NumericRangeSpec(0f, 300f, 1, "min")
+    SmartField.DATE_ADDED_DAYS_AGO,
+    SmartField.DATE_MODIFIED_DAYS_AGO,
+    SmartField.LAST_PLAYED_DAYS_AGO -> NumericRangeSpec(0f, 365f, 1, "days")
+    SmartField.FILE_SIZE_MB -> NumericRangeSpec(0f, 200f, 1, "MB")
+    SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> NumericRangeSpec(1f, 30f, 1, "")
+    SmartField.BIT_DEPTH -> NumericRangeSpec(8f, 32f, 4, "bit")
+    SmartField.CHANNELS -> NumericRangeSpec(1f, 8f, 1, "ch")
+    SmartField.SAMPLE_RATE -> NumericRangeSpec(8000f, 192000f, 4000, "Hz")
+    else -> null
+}
+
+private fun snapNumericValue(raw: Float, spec: NumericRangeSpec): Int {
+    val clamped = raw.coerceIn(spec.min, spec.max)
+    val base = spec.min.roundToInt()
+    val step = spec.step.coerceAtLeast(1)
+    val steps = ((clamped - spec.min) / step).roundToInt()
+    return (base + steps * step).coerceIn(spec.min.roundToInt(), spec.max.roundToInt())
+}
+
+private fun defaultFieldConditionState(sf: SmartField): Triple<SmartOperator, String, String> = when (sf) {
+    SmartField.HARMONIC_SEED -> Triple(SmartOperator.EQUALS, "", "")
+    SmartField.PRIMARY_VIBE,
+    SmartField.CAMELOT_KEY,
+    SmartField.MUSICAL_KEY -> Triple(SmartOperator.IS_ANY_OF, "", "")
+    SmartField.BPM, SmartField.EFFECTIVE_BPM -> Triple(SmartOperator.BETWEEN, "0", "220")
+    SmartField.VIBE_ENERGY,
+    SmartField.VIBE_VALENCE,
+    SmartField.VIBE_GROOVE,
+    SmartField.VIBE_ACOUSTICNESS,
+    SmartField.VIBE_NOCTURNAL,
+    SmartField.COMPLETION_PCT -> Triple(SmartOperator.BETWEEN, "0", "100")
+    SmartField.YEAR -> Triple(SmartOperator.BETWEEN, "1970", "2026")
+    SmartField.DURATION_SEC -> Triple(SmartOperator.BETWEEN, "0", "600")
+    else -> when (sf.kind) {
+        SmartFieldKind.TEXT -> Triple(SmartOperator.CONTAINS, "", "")
+        SmartFieldKind.NUMBER -> Triple(SmartOperator.GREATER_THAN, "", "")
+        SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL -> Triple(SmartOperator.IS_TRUE, "", "")
+    }
+}
+
+private fun keySelectionValue(
+    anchorCamelotCode: String,
+    includeNeighbors: Boolean,
+    isCamelotField: Boolean
+): String {
+    val anchor = MusicalKeyInfo.parse(anchorCamelotCode) ?: return anchorCamelotCode
+    if (!includeNeighbors) {
+        return if (isCamelotField) anchor.camelotCode else anchor.standardLabel
+    }
+    val allCodes = (1..12).flatMap { n -> listOf("${n}A", "${n}B") }
+    val compatible = allCodes.mapNotNull { MusicalKeyInfo.parse(it) }
+        .filter { info -> MusicalKeyInfo.harmonicCompatibility(anchor, info) >= 25.0 }
+        .sortedByDescending { info -> MusicalKeyInfo.harmonicCompatibility(anchor, info) }
+    val ordered = (listOf(anchor) + compatible.filter { it.camelotCode != anchor.camelotCode })
+        .distinctBy { it.camelotCode }
+    return ordered.joinToString(", ") { info ->
+        if (isCamelotField) info.camelotCode else info.standardLabel
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterialApi::class)
 @Composable
 internal fun ConditionRowEditor(
     condition: SmartCondition,
     suggestions: List<String> = emptyList(),
     indexedSuggestions: List<TextNormalizer.IndexedSuggestion> = emptyList(),
     autoFocusOnMount: Boolean = false,
+    allTracks: List<TrackEntity> = emptyList(),
+    currentTrackId: Long? = null,
+    playlists: List<PlaylistWithCount> = emptyList(),
+    playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
+    onLoadPlaylistTracks: (suspend (Long) -> List<TrackEntity>)? = null,
     onUpdate: (SmartCondition) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1534,33 +1665,58 @@ internal fun ConditionRowEditor(
     var dismissedSuggestionForValue by remember { mutableStateOf<String?>(null) }
     var valueFieldWidthPx by remember { mutableIntStateOf(0) }
     var didAutoFocus by remember(condition.id) { mutableStateOf(false) }
+    var showSeedPicker by rememberSaveable(condition.id) { mutableStateOf(false) }
+    var includeHarmonicNeighbors by rememberSaveable(condition.id) { mutableStateOf(true) }
+    var useManualNumericInput by rememberSaveable(condition.id, condition.field.name) { mutableStateOf(false) }
+
+    val rangeSpec = remember(condition.field) { numericRangeSpecFor(condition.field) }
 
     val allowedOps = remember(condition.field) {
-        when (condition.field.kind) {
-            SmartFieldKind.TEXT -> listOf(
+        when {
+            condition.field == SmartField.HARMONIC_SEED -> listOf(
+                SmartOperator.EQUALS,
+                SmartOperator.IS_ANY_OF,
+                SmartOperator.IS_EMPTY,
+                SmartOperator.IS_NOT_EMPTY
+            )
+            condition.field.kind == SmartFieldKind.TEXT -> listOf(
                 SmartOperator.CONTAINS, SmartOperator.NOT_CONTAINS,
                 SmartOperator.EQUALS, SmartOperator.NOT_EQUALS,
                 SmartOperator.STARTS_WITH, SmartOperator.ENDS_WITH,
                 SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF,
                 SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY
             )
-            SmartFieldKind.NUMBER -> listOf(
+            condition.field.kind == SmartFieldKind.NUMBER -> listOf(
+                SmartOperator.BETWEEN,
                 SmartOperator.GREATER_THAN, SmartOperator.GREATER_EQUAL,
                 SmartOperator.LESS_THAN, SmartOperator.LESS_EQUAL,
                 SmartOperator.EQUALS, SmartOperator.NOT_EQUALS,
-                SmartOperator.BETWEEN, SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY
+                SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY
             )
-            SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL -> listOf(
+            else -> listOf(
                 SmartOperator.IS_TRUE, SmartOperator.IS_FALSE
             )
         }
+    }
+
+    fun operatorDisplayLabel(op: SmartOperator): String = when {
+        condition.field == SmartField.HARMONIC_SEED && op == SmartOperator.EQUALS -> "matches close"
+        condition.field == SmartField.HARMONIC_SEED && op == SmartOperator.IS_ANY_OF -> "matches broad"
+        else -> op.label
     }
 
     val needsValue = condition.field.kind in setOf(SmartFieldKind.TEXT, SmartFieldKind.NUMBER) &&
         condition.operator !in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY)
 
     LaunchedEffect(autoFocusOnMount, condition.id) {
-        if (autoFocusOnMount && !didAutoFocus && needsValue && condition.value.isBlank() && condition.field != SmartField.RATING) {
+        val usesCustomSelector = condition.field in setOf(
+            SmartField.RATING,
+            SmartField.HARMONIC_SEED,
+            SmartField.PRIMARY_VIBE,
+            SmartField.CAMELOT_KEY,
+            SmartField.MUSICAL_KEY
+        ) || (rangeSpec != null && !useManualNumericInput)
+        if (autoFocusOnMount && !didAutoFocus && needsValue && condition.value.isBlank() && !usesCustomSelector) {
             didAutoFocus = true
             yield()
             runCatching { valueFocusRequester.requestFocus() }
@@ -1580,6 +1736,38 @@ internal fun ConditionRowEditor(
         dismissedSuggestionForValue != condition.value
     val valueFieldWidthDp = with(density) { valueFieldWidthPx.toDp() }
 
+    if (showSeedPicker) {
+        val playableSeeds = remember(allTracks) {
+            allTracks.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+        }
+        val selectedSeedId = condition.value.trim().toLongOrNull()
+        Dialog(
+            onDismissRequest = { showSeedPicker = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            ConfigureFullScreenEdgeToEdgeDialogWindow(isDarkTheme = ext.isDark)
+            CadenceLibraryPickerScreen(
+                title = "Choose Harmonic Seed Track",
+                subtitle = "Match Camelot key, tempo & 5D vibe against a track",
+                allTracks = playableSeeds,
+                playlists = playlists,
+                playlistCoverMap = playlistCoverMap,
+                onLoadPlaylistTracks = onLoadPlaylistTracks,
+                multiSelect = false,
+                initialSelectedTrackIds = listOfNotNull(selectedSeedId),
+                screenTestTag = "harmony_seed_picker_screen",
+                onSelectSingle = { chosen ->
+                    onUpdate(condition.copy(value = chosen.id.toString()))
+                    showSeedPicker = false
+                },
+                onDismiss = { showSeedPicker = false }
+            )
+        }
+    }
+
     SwipeableRowContainer(
         enabled = gesturePrefs.swipeTrackRowActions,
         hapticEnabled = gesturePrefs.hapticFeedback,
@@ -1598,230 +1786,687 @@ internal fun ConditionRowEditor(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = hPad, vertical = CadenceSpacing.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(modifier = Modifier.weight(1f)) {
-                OutlinedButton(
-                    onClick = { fieldMenu = true },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SingleLineButtonLabel(condition.field.label, style = MaterialTheme.typography.caption, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-                DropdownMenu(expanded = fieldMenu, onDismissRequest = { fieldMenu = false }) {
-                    SmartField.entries.forEach { sf ->
-                        DropdownMenuItem(
-                            onClick = {
-                                val defaultOp = when (sf.kind) {
-                                    SmartFieldKind.TEXT -> SmartOperator.CONTAINS
-                                    SmartFieldKind.NUMBER -> SmartOperator.GREATER_THAN
-                                    SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL -> SmartOperator.IS_TRUE
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { fieldMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SingleLineButtonLabel(condition.field.label, style = MaterialTheme.typography.caption, modifier = Modifier.weight(1f))
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = fieldMenu, onDismissRequest = { fieldMenu = false }) {
+                            SmartField.entries.forEach { sf ->
+                                DropdownMenuItem(
+                                    onClick = {
+                                        val (defaultOp, defVal, defSecond) = defaultFieldConditionState(sf)
+                                        onUpdate(condition.copy(field = sf, operator = defaultOp, value = defVal, secondValue = defSecond))
+                                        fieldMenu = false
+                                    }
+                                ) {
+                                    Text(sf.label)
                                 }
-                                onUpdate(condition.copy(field = sf, operator = defaultOp, value = "", secondValue = ""))
-                                fieldMenu = false
                             }
-                        ) {
-                            Text(sf.label)
                         }
                     }
-                }
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                OutlinedButton(
-                    onClick = { opMenu = true },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    SingleLineButtonLabel(condition.operator.label, style = MaterialTheme.typography.caption, modifier = Modifier.weight(1f))
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-                DropdownMenu(expanded = opMenu, onDismissRequest = { opMenu = false }) {
-                    allowedOps.forEach { op ->
-                        DropdownMenuItem(
-                            onClick = {
-                                onUpdate(condition.copy(operator = op))
-                                opMenu = false
-                            }
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { opMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(op.label)
+                            SingleLineButtonLabel(operatorDisplayLabel(condition.operator), style = MaterialTheme.typography.caption, modifier = Modifier.weight(1f))
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = opMenu, onDismissRequest = { opMenu = false }) {
+                            allowedOps.forEach { op ->
+                                DropdownMenuItem(
+                                    onClick = {
+                                        var nextVal = condition.value
+                                        var nextSecond = condition.secondValue
+                                        if (op == SmartOperator.BETWEEN && rangeSpec != null) {
+                                            if (nextVal.toFloatOrNull() == null) nextVal = rangeSpec.min.roundToInt().toString()
+                                            if (nextSecond.toFloatOrNull() == null) nextSecond = rangeSpec.max.roundToInt().toString()
+                                        }
+                                        onUpdate(condition.copy(operator = op, value = nextVal, secondValue = nextSecond))
+                                        opMenu = false
+                                    }
+                                ) {
+                                    Text(operatorDisplayLabel(op))
+                                }
+                            }
                         }
                     }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete Rule", modifier = Modifier.size(18.dp))
+                    }
                 }
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete Rule", modifier = Modifier.size(18.dp))
-            }
-        }
 
-        if (condition.field.kind == SmartFieldKind.BOOL || condition.field.kind == SmartFieldKind.PRESENCE_BOOL) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                CadenceFilterChip(
-                    selected = condition.operator == SmartOperator.IS_TRUE,
-                    onClick = { onUpdate(condition.copy(operator = SmartOperator.IS_TRUE)) },
-                    label = "Yes"
-                )
-                CadenceFilterChip(
-                    selected = condition.operator == SmartOperator.IS_FALSE,
-                    onClick = { onUpdate(condition.copy(operator = SmartOperator.IS_FALSE)) },
-                    label = "No"
-                )
-            }
-        } else if (needsValue) {
-            when (condition.field) {
-                SmartField.RATING -> {
-                    val curStar = condition.value.toIntOrNull() ?: 0
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                        Text("Stars:", style = MaterialTheme.typography.caption, color = ext.subtleText)
-                        Spacer(Modifier.width(6.dp))
-                        for (s in 1..5) {
-                            IconButton(onClick = { onUpdate(condition.copy(value = s.toString())) }, modifier = Modifier.size(34.dp)) {
-                                Icon(
-                                    imageVector = if (s <= curStar) Icons.Default.Star else AppIcons.StarBorder,
-                                    contentDescription = "$s stars",
-                                    tint = if (s <= curStar) MaterialTheme.colors.primary else ext.subtleText,
-                                    modifier = Modifier.size(20.dp)
+                if (condition.field.kind == SmartFieldKind.BOOL || condition.field.kind == SmartFieldKind.PRESENCE_BOOL) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        CadenceFilterChip(
+                            selected = condition.operator == SmartOperator.IS_TRUE,
+                            onClick = { onUpdate(condition.copy(operator = SmartOperator.IS_TRUE)) },
+                            label = "Yes"
+                        )
+                        CadenceFilterChip(
+                            selected = condition.operator == SmartOperator.IS_FALSE,
+                            onClick = { onUpdate(condition.copy(operator = SmartOperator.IS_FALSE)) },
+                            label = "No"
+                        )
+                    }
+                } else if (needsValue) {
+                    when {
+                        condition.field == SmartField.HARMONIC_SEED -> {
+                            val seedId = condition.value.trim().toLongOrNull()
+                            val seedTrack = remember(seedId, allTracks) {
+                                if (seedId != null) allTracks.firstOrNull { it.id == seedId } else null
+                            }
+                            val seedProfile = remember(seedTrack) {
+                                seedTrack?.let { VibeAnalyzer.analyze(it) }
+                            }
+                            val nowPlayingTrack = remember(currentTrackId, allTracks) {
+                                if (currentTrackId != null) {
+                                    allTracks.firstOrNull { it.id == currentTrackId && !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+                                } else null
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colors.surface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (seedTrack != null) MaterialTheme.colors.primary.copy(alpha = 0.5f) else ext.subtleBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        .clickable { showSeedPicker = true }
+                                        .testTag("smart_seed_track_card_${condition.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (seedTrack != null) {
+                                            TrackArtwork(
+                                                artworkUri = seedTrack.artworkUri,
+                                                contentUri = seedTrack.contentUri,
+                                                contentDescription = seedTrack.title,
+                                                cornerRadius = 8.dp,
+                                                modifier = Modifier.size(44.dp)
+                                            )
+                                        } else {
+                                            Surface(
+                                                color = ext.tonalSurface,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.size(44.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = AppIcons.MusicNote,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colors.primary,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (seedTrack != null) cleanUiTag(seedTrack.title) else "Select Seed Track",
+                                                style = MaterialTheme.typography.subtitle2,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val subText = if (seedTrack != null && seedProfile != null) {
+                                                buildString {
+                                                    append(cleanUiTag(seedTrack.artist))
+                                                    if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
+                                                    seedProfile.keyInfo?.let { append(" • ${it.camelotCode}") }
+                                                }
+                                            } else {
+                                                "Tap to match key, tempo & vibe from a song"
+                                            }
+                                            Text(
+                                                text = subText,
+                                                style = MaterialTheme.typography.caption.tabular(),
+                                                color = ext.subtleText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        OutlinedButton(
+                                            onClick = { showSeedPicker = true },
+                                            shape = MaterialTheme.shapes.small,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            SingleLineButtonLabel(if (seedTrack == null) "CHOOSE" else "CHANGE")
+                                        }
+                                    }
+                                }
+                                if (nowPlayingTrack != null || seedTrack != null) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (nowPlayingTrack != null) {
+                                            CadenceFilterChip(
+                                                selected = seedTrack?.id == nowPlayingTrack.id,
+                                                onClick = { onUpdate(condition.copy(value = nowPlayingTrack.id.toString())) },
+                                                label = "Use Playing",
+                                                leadingIcon = AppIcons.MusicNote,
+                                                modifier = Modifier.testTag("smart_seed_use_playing_${condition.id}")
+                                            )
+                                        }
+                                        if (seedTrack != null) {
+                                            CadenceFilterChip(
+                                                selected = false,
+                                                onClick = { onUpdate(condition.copy(value = "")) },
+                                                label = "Clear",
+                                                leadingIcon = Icons.Default.Close,
+                                                modifier = Modifier.testTag("smart_seed_clear_${condition.id}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        condition.field == SmartField.PRIMARY_VIBE -> {
+                            val selectedTokens = remember(condition.value) {
+                                condition.value.split(",", ";").map { it.trim() }.filter { it.isNotBlank() }
+                            }
+                            val allowMulti = condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                            ) {
+                                item(key = "vibe_all") {
+                                    CadenceFilterChip(
+                                        selected = selectedTokens.isEmpty(),
+                                        onClick = { onUpdate(condition.copy(value = "")) },
+                                        label = "All Vibes",
+                                        modifier = Modifier.testTag("smart_vibe_all_${condition.id}")
+                                    )
+                                }
+                                items(VibeCategory.entries, key = { it.name }) { cat ->
+                                    val isSelected = selectedTokens.any { tok ->
+                                        tok.equals(cat.shortLabel, ignoreCase = true) ||
+                                            tok.equals(cat.label, ignoreCase = true) ||
+                                            tok.equals(cat.name, ignoreCase = true)
+                                    }
+                                    CadenceFilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            val nextVal = if (allowMulti) {
+                                                val updated = if (isSelected) {
+                                                    selectedTokens.filterNot { tok ->
+                                                        tok.equals(cat.shortLabel, ignoreCase = true) ||
+                                                            tok.equals(cat.label, ignoreCase = true) ||
+                                                            tok.equals(cat.name, ignoreCase = true)
+                                                    }
+                                                } else {
+                                                    selectedTokens + cat.shortLabel
+                                                }
+                                                updated.distinct().joinToString(", ")
+                                            } else {
+                                                if (isSelected) "" else cat.shortLabel
+                                            }
+                                            onUpdate(condition.copy(value = nextVal))
+                                        },
+                                        label = cat.shortLabel,
+                                        modifier = Modifier.testTag("smart_vibe_${cat.name.lowercase()}_${condition.id}")
+                                    )
+                                }
+                            }
+                        }
+
+                        condition.field == SmartField.CAMELOT_KEY || condition.field == SmartField.MUSICAL_KEY -> {
+                            val isCamelotField = condition.field == SmartField.CAMELOT_KEY
+                            val isMultiKeyOp = condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)
+                            val parsedAnchorCodes = remember(condition.value) {
+                                condition.value.split(",", ";")
+                                    .mapNotNull { MusicalKeyInfo.parse(it.trim())?.camelotCode }
+                                    .distinct()
+                            }
+                            val anchorCode = parsedAnchorCodes.firstOrNull()
+                            val orderedKeys = remember(allTracks) {
+                                val counts = mutableMapOf<String, Int>()
+                                allTracks.forEach { t ->
+                                    if (!WhiteNoiseEngine.isWhiteNoiseTrack(t)) {
+                                        MusicalKeyInfo.parse(t.musicalKey)?.camelotCode?.let { code ->
+                                            counts[code] = (counts[code] ?: 0) + 1
+                                        }
+                                    }
+                                }
+                                val all24 = (1..12).flatMap { n -> listOf("${n}A", "${n}B") }
+                                all24.sortedWith(
+                                    compareByDescending<String> { counts[it] ?: 0 }
+                                        .thenBy { it.dropLast(1).toIntOrNull() ?: 99 }
+                                        .thenBy { it.last() }
+                                ).mapNotNull { MusicalKeyInfo.parse(it) }
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                            ) {
+                                if (isMultiKeyOp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (anchorCode != null) {
+                                                val activeCodes = parsedAnchorCodes.joinToString(", ")
+                                                "Selected: $activeCodes"
+                                            } else {
+                                                "Tap a key on the Camelot wheel"
+                                            },
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        CadenceFilterChip(
+                                            selected = includeHarmonicNeighbors,
+                                            onClick = {
+                                                val nextCompat = !includeHarmonicNeighbors
+                                                includeHarmonicNeighbors = nextCompat
+                                                if (anchorCode != null) {
+                                                    onUpdate(
+                                                        condition.copy(
+                                                            value = keySelectionValue(anchorCode, nextCompat, isCamelotField)
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            label = "±Harmonic",
+                                            leadingIcon = AppIcons.Key,
+                                            modifier = Modifier.testTag("smart_key_harmonic_toggle_${condition.id}")
+                                        )
+                                    }
+                                }
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    item(key = "key_any") {
+                                        CadenceFilterChip(
+                                            selected = anchorCode == null,
+                                            onClick = { onUpdate(condition.copy(value = "")) },
+                                            label = "Any Key",
+                                            modifier = Modifier.testTag("smart_key_any_${condition.id}")
+                                        )
+                                    }
+                                    items(orderedKeys, key = { it.camelotCode }) { info ->
+                                        val isAnchor = anchorCode.equals(info.camelotCode, ignoreCase = true)
+                                        val isIncludedCompat = !isAnchor && isMultiKeyOp &&
+                                            parsedAnchorCodes.any { it.equals(info.camelotCode, ignoreCase = true) }
+                                        val chipLabel = if (isCamelotField) {
+                                            "${info.camelotCode} • ${info.standardLabel}"
+                                        } else {
+                                            "${info.standardLabel} • ${info.camelotCode}"
+                                        }
+                                        CadenceFilterChip(
+                                            selected = isAnchor || isIncludedCompat,
+                                            onClick = {
+                                                val nextVal = if (isAnchor) {
+                                                    ""
+                                                } else {
+                                                    keySelectionValue(
+                                                        anchorCamelotCode = info.camelotCode,
+                                                        includeNeighbors = isMultiKeyOp && includeHarmonicNeighbors,
+                                                        isCamelotField = isCamelotField
+                                                    )
+                                                }
+                                                onUpdate(condition.copy(value = nextVal))
+                                            },
+                                            label = chipLabel,
+                                            modifier = Modifier.testTag("smart_key_${info.camelotCode}_${condition.id}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        condition.field == SmartField.RATING && condition.operator != SmartOperator.BETWEEN -> {
+                            val curStar = condition.value.toIntOrNull() ?: 0
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                Text("Stars:", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                Spacer(Modifier.width(6.dp))
+                                for (s in 1..5) {
+                                    IconButton(onClick = { onUpdate(condition.copy(value = s.toString())) }, modifier = Modifier.size(34.dp)) {
+                                        Icon(
+                                            imageVector = if (s <= curStar) Icons.Default.Star else AppIcons.StarBorder,
+                                            contentDescription = "$s stars",
+                                            tint = if (s <= curStar) MaterialTheme.colors.primary else ext.subtleText,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        condition.field == SmartField.RATING && condition.operator == SmartOperator.BETWEEN -> {
+                            val minStar = (condition.value.toFloatOrNull() ?: 1f).coerceIn(1f, 5f)
+                            val maxStar = (condition.secondValue.toFloatOrNull() ?: 5f).coerceIn(minStar, 5f)
+                            var starRange by remember(condition.id, minStar, maxStar) { mutableStateOf(minStar..maxStar) }
+                            Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Rating Range", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                                    Surface(
+                                        color = ext.primaryContainer,
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${starRange.start.roundToInt()}★ – ${starRange.endInclusive.roundToInt()}★",
+                                            style = MaterialTheme.typography.caption.tabular(),
+                                            color = ext.onPrimaryContainer,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                RangeSlider(
+                                    value = starRange,
+                                    onValueChange = { next ->
+                                        val lo = next.start.roundToInt().coerceIn(1, 5).toFloat()
+                                        val hi = next.endInclusive.roundToInt().coerceIn(lo.toInt(), 5).toFloat()
+                                        starRange = lo..hi
+                                    },
+                                    onValueChangeFinished = {
+                                        onUpdate(
+                                            condition.copy(
+                                                value = starRange.start.roundToInt().toString(),
+                                                secondValue = starRange.endInclusive.roundToInt().toString()
+                                            )
+                                        )
+                                    },
+                                    valueRange = 1f..5f,
+                                    steps = 3,
+                                    modifier = Modifier.fillMaxWidth().testTag("smart_range_slider_${condition.id}")
                                 )
                             }
                         }
-                        if (condition.operator == SmartOperator.BETWEEN) {
-                            Spacer(Modifier.width(8.dp))
-                            OutlinedTextField(
-                                value = condition.secondValue,
-                                onValueChange = { onUpdate(condition.copy(secondValue = it.filter { c -> c.isDigit() })) },
-                                label = { Text("Max") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.width(72.dp)
-                            )
+
+                        rangeSpec != null && !useManualNumericInput -> {
+                            val unitSuffix = if (rangeSpec.unit.isNotBlank()) " ${rangeSpec.unit}" else ""
+                            if (condition.operator == SmartOperator.BETWEEN) {
+                                val parsedMin = (condition.value.toFloatOrNull() ?: rangeSpec.min).coerceIn(rangeSpec.min, rangeSpec.max)
+                                val parsedMax = (condition.secondValue.toFloatOrNull() ?: rangeSpec.max).coerceIn(parsedMin, rangeSpec.max)
+                                var sliderRange by remember(condition.id, condition.field, condition.operator, parsedMin, parsedMax) {
+                                    mutableStateOf(parsedMin..parsedMax)
+                                }
+                                val displayLo = snapNumericValue(sliderRange.start, rangeSpec)
+                                val displayHi = snapNumericValue(sliderRange.endInclusive, rangeSpec).coerceAtLeast(displayLo)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                        .cadenceSliderDoubleTapReset(
+                                            enabled = gesturePrefs.doubleTapSliderReset,
+                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                        ) {
+                                            sliderRange = rangeSpec.min..rangeSpec.max
+                                            onUpdate(
+                                                condition.copy(
+                                                    value = rangeSpec.min.roundToInt().toString(),
+                                                    secondValue = rangeSpec.max.roundToInt().toString()
+                                                )
+                                            )
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Drag range handles",
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                color = ext.primaryContainer,
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier.clickable { useManualNumericInput = true }
+                                            ) {
+                                                Text(
+                                                    text = "$displayLo – $displayHi$unitSuffix",
+                                                    style = MaterialTheme.typography.caption.tabular(),
+                                                    color = ext.onPrimaryContainer,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    RangeSlider(
+                                        value = sliderRange,
+                                        onValueChange = { next ->
+                                            val lo = snapNumericValue(next.start, rangeSpec).toFloat()
+                                            val hi = snapNumericValue(next.endInclusive, rangeSpec).toFloat().coerceAtLeast(lo)
+                                            sliderRange = lo..hi
+                                        },
+                                        onValueChangeFinished = {
+                                            val lo = snapNumericValue(sliderRange.start, rangeSpec)
+                                            val hi = snapNumericValue(sliderRange.endInclusive, rangeSpec).coerceAtLeast(lo)
+                                            onUpdate(condition.copy(value = lo.toString(), secondValue = hi.toString()))
+                                        },
+                                        valueRange = rangeSpec.min..rangeSpec.max,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("smart_range_slider_${condition.id}")
+                                    )
+                                }
+                            } else {
+                                val fallbackVal = (rangeSpec.min + rangeSpec.max) / 2f
+                                val parsedVal = (condition.value.toFloatOrNull() ?: fallbackVal).coerceIn(rangeSpec.min, rangeSpec.max)
+                                var singleSlider by remember(condition.id, condition.field, condition.operator, parsedVal) {
+                                    mutableFloatStateOf(parsedVal)
+                                }
+                                val displayVal = snapNumericValue(singleSlider, rangeSpec)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Drag to set ${condition.field.label}",
+                                            style = MaterialTheme.typography.caption,
+                                            color = ext.subtleText
+                                        )
+                                        Surface(
+                                            color = ext.primaryContainer,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.clickable { useManualNumericInput = true }
+                                        ) {
+                                            Text(
+                                                text = "$displayVal$unitSuffix",
+                                                style = MaterialTheme.typography.caption.tabular(),
+                                                color = ext.onPrimaryContainer,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Slider(
+                                        value = singleSlider,
+                                        onValueChange = { singleSlider = it },
+                                        onValueChangeFinished = {
+                                            val snapped = snapNumericValue(singleSlider, rangeSpec)
+                                            singleSlider = snapped.toFloat()
+                                            onUpdate(condition.copy(value = snapped.toString()))
+                                        },
+                                        valueRange = rangeSpec.min..rangeSpec.max,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("smart_slider_${condition.id}")
+                                    )
+                                }
+                            }
                         }
-                    }
-                }
-                else -> {
-                    val kb = when {
-                        condition.field.kind != SmartFieldKind.NUMBER -> KeyboardType.Text
-                        condition.field in setOf(
-                            SmartField.DURATION_SEC,
-                            SmartField.FILE_SIZE_MB,
-                            SmartField.COMPLETION_PCT,
-                            SmartField.TOTAL_LISTEN_MIN,
-                            SmartField.DATE_ADDED_DAYS_AGO,
-                            SmartField.DATE_MODIFIED_DAYS_AGO,
-                            SmartField.LAST_PLAYED_DAYS_AGO
-                        ) -> KeyboardType.Decimal
-                        else -> KeyboardType.Number
-                    }
-                    val hintText = if (condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)) {
-                        when (condition.field) {
-                            SmartField.FORMAT, SmartField.CODEC -> "e.g. FLAC, WAV, ALAC"
-                            SmartField.GENRE -> "e.g. Rock, Jazz, Electronic"
-                            SmartField.MUSICAL_KEY -> "e.g. Am, C, F#m"
-                            SmartField.CAMELOT_KEY -> "e.g. 8A, 8B, 9A"
-                            SmartField.PRIMARY_VIBE -> "e.g. Late Night, High Energy"
-                            SmartField.LANGUAGE -> "e.g. English, Japanese"
-                            else -> "Comma-separated values (a, b, c)"
-                        }
-                    } else {
-                        when (condition.field) {
-                            SmartField.FILE_SIZE_MB -> "e.g. 20 (MB)"
-                            SmartField.SAMPLE_RATE -> "e.g. 96000 (Hz)"
-                            SmartField.BIT_DEPTH -> "e.g. 24 (bit)"
-                            SmartField.CHANNELS -> "e.g. 2 (stereo)"
-                            SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> "e.g. 1"
-                            SmartField.YEAR -> "e.g. 2020"
-                            SmartField.BPM, SmartField.EFFECTIVE_BPM -> "e.g. 120 (BPM)"
-                            SmartField.VIBE_ENERGY,
-                            SmartField.VIBE_VALENCE,
-                            SmartField.VIBE_GROOVE,
-                            SmartField.VIBE_ACOUSTICNESS,
-                            SmartField.VIBE_NOCTURNAL -> "e.g. 70 (0-100%)"
-                            SmartField.BITRATE -> "e.g. 320 (kbps)"
-                            SmartField.DURATION_SEC -> "e.g. 180 (sec)"
-                            SmartField.TOTAL_LISTEN_MIN -> "e.g. 30 (min)"
-                            SmartField.DATE_ADDED_DAYS_AGO,
-                            SmartField.DATE_MODIFIED_DAYS_AGO,
-                            SmartField.LAST_PLAYED_DAYS_AGO -> "e.g. 30 (days)"
-                            SmartField.MUSICAL_KEY -> "e.g. C#m, 8A"
-                            SmartField.CAMELOT_KEY -> "e.g. 8A, 11B"
-                            SmartField.PRIMARY_VIBE -> "e.g. Late Night, Feel Good"
-                            SmartField.LANGUAGE -> "e.g. English"
-                            SmartField.ISRC -> "e.g. USRC1..."
-                            SmartField.CUSTOM_TAGS -> "e.g. Workout, Late Night"
-                            SmartField.FILE_NAME -> "e.g. remix.flac"
-                            SmartField.FOLDER_NAME -> "e.g. Hi-Res"
-                            SmartField.CODEC -> "e.g. flac, aac, opus"
-                            else -> null
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .onGloballyPositioned { coords ->
-                                    if (coords.size.width > 0 && coords.size.width != valueFieldWidthPx) {
-                                        valueFieldWidthPx = coords.size.width
+
+                        else -> {
+                            val kb = when {
+                                condition.field.kind != SmartFieldKind.NUMBER -> KeyboardType.Text
+                                condition.field in setOf(
+                                    SmartField.DURATION_SEC,
+                                    SmartField.FILE_SIZE_MB,
+                                    SmartField.COMPLETION_PCT,
+                                    SmartField.TOTAL_LISTEN_MIN,
+                                    SmartField.DATE_ADDED_DAYS_AGO,
+                                    SmartField.DATE_MODIFIED_DAYS_AGO,
+                                    SmartField.LAST_PLAYED_DAYS_AGO
+                                ) -> KeyboardType.Decimal
+                                else -> KeyboardType.Number
+                            }
+                            val hintText = if (condition.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)) {
+                                when (condition.field) {
+                                    SmartField.FORMAT, SmartField.CODEC -> "e.g. FLAC, WAV, ALAC"
+                                    SmartField.GENRE -> "e.g. Rock, Jazz, Electronic"
+                                    SmartField.LANGUAGE -> "e.g. English, Japanese"
+                                    else -> "Comma-separated values (a, b, c)"
+                                }
+                            } else {
+                                when (condition.field) {
+                                    SmartField.FILE_SIZE_MB -> "e.g. 20 (MB)"
+                                    SmartField.SAMPLE_RATE -> "e.g. 96000 (Hz)"
+                                    SmartField.BIT_DEPTH -> "e.g. 24 (bit)"
+                                    SmartField.CHANNELS -> "e.g. 2 (stereo)"
+                                    SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> "e.g. 1"
+                                    SmartField.YEAR -> "e.g. 2020"
+                                    SmartField.BPM, SmartField.EFFECTIVE_BPM -> "e.g. 120 (BPM)"
+                                    SmartField.VIBE_ENERGY,
+                                    SmartField.VIBE_VALENCE,
+                                    SmartField.VIBE_GROOVE,
+                                    SmartField.VIBE_ACOUSTICNESS,
+                                    SmartField.VIBE_NOCTURNAL -> "e.g. 70 (0-100%)"
+                                    SmartField.BITRATE -> "e.g. 320 (kbps)"
+                                    SmartField.DURATION_SEC -> "e.g. 180 (sec)"
+                                    SmartField.TOTAL_LISTEN_MIN -> "e.g. 30 (min)"
+                                    SmartField.DATE_ADDED_DAYS_AGO,
+                                    SmartField.DATE_MODIFIED_DAYS_AGO,
+                                    SmartField.LAST_PLAYED_DAYS_AGO -> "e.g. 30 (days)"
+                                    SmartField.LANGUAGE -> "e.g. English"
+                                    SmartField.ISRC -> "e.g. USRC1..."
+                                    SmartField.CUSTOM_TAGS -> "e.g. Workout, Late Night"
+                                    SmartField.FILE_NAME -> "e.g. remix.flac"
+                                    SmartField.FOLDER_NAME -> "e.g. Hi-Res"
+                                    SmartField.CODEC -> "e.g. flac, aac, opus"
+                                    else -> null
+                                }
+                            }
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .onGloballyPositioned { coords ->
+                                                if (coords.size.width > 0 && coords.size.width != valueFieldWidthPx) {
+                                                    valueFieldWidthPx = coords.size.width
+                                                }
+                                            }
+                                    ) {
+                                        OutlinedTextField(
+                                            value = condition.value,
+                                            onValueChange = {
+                                                dismissedSuggestionForValue = null
+                                                onUpdate(condition.copy(value = it))
+                                            },
+                                            label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
+                                            placeholder = hintText?.let { { Text(it) } },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = kb),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(valueFocusRequester)
+                                                .onFocusChanged { fs ->
+                                                    valueFocused = fs.isFocused
+                                                    if (!fs.isFocused) dismissedSuggestionForValue = null
+                                                }
+                                                .testTag("smart_condition_value_${condition.id}")
+                                        )
+                                        CadenceAutocompleteDropdown(
+                                            expanded = showSuggestionsMenu,
+                                            matches = rankedSuggestions,
+                                            anchorWidthDp = valueFieldWidthDp,
+                                            onSelect = { suggestion ->
+                                                val nextValue = applyAutocompleteSelection(
+                                                    currentValue = condition.value,
+                                                    selectedValue = suggestion,
+                                                    multiTokenComma = isMultiCommaOp
+                                                )
+                                                dismissedSuggestionForValue = nextValue
+                                                onUpdate(condition.copy(value = nextValue))
+                                            },
+                                            onDismiss = { dismissedSuggestionForValue = condition.value },
+                                            testTagPrefix = "smart_autocomplete_${condition.id}"
+                                        )
+                                    }
+                                    if (condition.operator == SmartOperator.BETWEEN) {
+                                        OutlinedTextField(
+                                            value = condition.secondValue,
+                                            onValueChange = { onUpdate(condition.copy(secondValue = it)) },
+                                            label = { Text("Max") },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = kb),
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                 }
-                        ) {
-                            OutlinedTextField(
-                                value = condition.value,
-                                onValueChange = {
-                                    dismissedSuggestionForValue = null
-                                    onUpdate(condition.copy(value = it))
-                                },
-                                label = { Text(if (condition.operator == SmartOperator.BETWEEN) "Min" else "Value") },
-                                placeholder = hintText?.let { { Text(it) } },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = kb),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(valueFocusRequester)
-                                    .onFocusChanged { fs ->
-                                        valueFocused = fs.isFocused
-                                        if (!fs.isFocused) dismissedSuggestionForValue = null
+                                if (rangeSpec != null) {
+                                    TextButton(
+                                        onClick = { useManualNumericInput = false },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        SingleLineButtonLabel("USE SLIDER", color = MaterialTheme.colors.primary)
                                     }
-                                    .testTag("smart_condition_value_${condition.id}")
-                            )
-                            CadenceAutocompleteDropdown(
-                                expanded = showSuggestionsMenu,
-                                matches = rankedSuggestions,
-                                anchorWidthDp = valueFieldWidthDp,
-                                onSelect = { suggestion ->
-                                    val nextValue = applyAutocompleteSelection(
-                                        currentValue = condition.value,
-                                        selectedValue = suggestion,
-                                        multiTokenComma = isMultiCommaOp
-                                    )
-                                    dismissedSuggestionForValue = nextValue
-                                    onUpdate(condition.copy(value = nextValue))
-                                },
-                                onDismiss = { dismissedSuggestionForValue = condition.value },
-                                testTagPrefix = "smart_autocomplete_${condition.id}"
-                            )
-                        }
-                        if (condition.operator == SmartOperator.BETWEEN) {
-                            OutlinedTextField(
-                                value = condition.secondValue,
-                                onValueChange = { onUpdate(condition.copy(secondValue = it)) },
-                                label = { Text("Max") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = kb),
-                                modifier = Modifier.weight(1f)
-                            )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(
-                checked = condition.exclude,
-                onCheckedChange = { onUpdate(condition.copy(exclude = it)) }
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("Exclude match (NOT)", style = MaterialTheme.typography.caption, color = ext.subtleText)
-        }
-        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = condition.exclude,
+                        onCheckedChange = { onUpdate(condition.copy(exclude = it)) }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Exclude match (NOT)", style = MaterialTheme.typography.caption, color = ext.subtleText)
+                }
+            }
         }
     }
 }
@@ -1833,6 +2478,7 @@ internal fun summarizeRuleGroup(group: SmartRuleGroup): String {
         val valPart = when {
             c.field.kind in setOf(SmartFieldKind.BOOL, SmartFieldKind.PRESENCE_BOOL) -> ""
             c.operator in setOf(SmartOperator.IS_EMPTY, SmartOperator.IS_NOT_EMPTY) -> ""
+            c.field == SmartField.HARMONIC_SEED -> if (c.value.isBlank()) " Any" else " #${c.value}"
             c.operator == SmartOperator.BETWEEN -> " ${c.value}–${c.secondValue}"
             else -> " \"${c.value}\""
         }

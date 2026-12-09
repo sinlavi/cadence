@@ -34,6 +34,7 @@ import com.example.player.KaraokeModelManager
 import com.example.player.NeuralVocalSeparator
 import com.example.player.PlaybackDiagnostics
 import com.example.player.PlayerConnection
+import com.example.player.RealtimeSpectrumAudioProcessor
 import com.example.player.SleepTimerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,9 @@ import java.util.concurrent.TimeUnit
 class AppContainer(private val application: Application) {
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val isInFullPagePlayer = MutableStateFlow(false)
+    val realtimeSpectrumAudioProcessor by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        RealtimeSpectrumAudioProcessor { isInFullPagePlayer.value }
+    }
     val database: CadenceDatabase by lazy(LazyThreadSafetyMode.PUBLICATION) {
         CadenceDatabase.getInstance(application)
     }

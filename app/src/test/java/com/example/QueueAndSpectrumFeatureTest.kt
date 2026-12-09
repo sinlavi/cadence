@@ -3,11 +3,23 @@ package com.example
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import com.example.core.model.HomeShortcutItem
+import com.example.core.model.HomeShortcutKind
+import com.example.core.model.HomeShortcutSorter
+import com.example.core.model.SmartCombinator
+import com.example.core.model.SmartCondition
+import com.example.core.model.SmartField
+import com.example.core.model.SmartOperator
+import com.example.core.model.SmartPlaylistDefinition
+import com.example.core.model.SmartRuleGroup
 import com.example.data.db.TrackEntity
+import com.example.data.preferences.AppSettingsSnapshot
+import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.player.AudioVibeAnalyzer
 import com.example.player.MusicalKeyInfo
 import com.example.player.QueueFlowOrganizer
 import com.example.player.QuickVibePreset
+import com.example.player.SpectrumFftAnalyzer
 import com.example.player.VibeAnalyzer
 import com.example.player.VibeCategory
 import com.example.player.VibeFlowOrdering
@@ -307,6 +319,108 @@ class QueueAndSpectrumFeatureTest {
         )
         assertTrue(trans.isSmooth)
         assertTrue(trans.label.contains("8A"))
+    }
+
+    @Test
+    fun spectrumFftAnalyzer_separatesLowAndHighFrequencies_andResetsToZero() {
+        val sampleRate = 44100
+        val analyzer = SpectrumFftAnalyzer()
+        analyzer.configureSampleRate(sampleRate)
+
+        val bassBuffer = FloatArray(SpectrumFftAnalyzer.FFT_SIZE * 2) { i ->
+            (sin(2.0 * PI * 110.0 * i / sampleRate) * 0.8).toFloat()
+        }
+        val bassBands = analyzer.pushSamples(bassBuffer)!!
+        val lowBandPeak = bassBands.take(10).maxOrNull() ?: 0f
+        val highBandAvg = bassBands.takeLast(10).average().toFloat()
+        assertTrue("Expected low frequency bands ($lowBandPeak) to dominate high bands ($highBandAvg) for 110Hz sine", lowBandPeak > highBandAvg + 0.2f)
+
+        analyzer.reset()
+        assertTrue("Reset spectrum bands must all be zero", analyzer.currentBands().all { it == 0f })
+
+        val trebleBuffer = FloatArray(SpectrumFftAnalyzer.FFT_SIZE * 2) { i ->
+            (sin(2.0 * PI * 6000.0 * i / sampleRate) * 0.8).toFloat()
+        }
+        val trebleBands = analyzer.pushSamples(trebleBuffer)!!
+        val trebleLowAvg = trebleBands.take(8).average().toFloat()
+        val trebleHighPeak = trebleBands.takeLast(12).maxOrNull() ?: 0f
+        assertTrue("Expected high bands ($trebleHighPeak) > low bands ($trebleLowAvg) for 6kHz sine", trebleHighPeak > trebleLowAvg + 0.2f)
+    }
+
+    @Test
+    fun harmonyHomeShortcut_isIncludedInDefaults_andNonRemovable() {
+        val defaults = HomeShortcutSorter.builtInDefaults()
+        val harmony = defaults.firstOrNull { it.kind == HomeShortcutKind.TOOL && it.targetKey == "harmony" }
+        assertTrue("Harmony shortcut must exist in builtInDefaults", harmony != null)
+        assertTrue("Harmony shortcut must be protected", HomeShortcutSorter.isProtectedShortcut(harmony!!))
+
+        val corruptedPersisted = listOf(
+            harmony.copy(isRemoved = true, useCount = 3),
+            HomeShortcutItem(
+                id = HomeShortcutSorter.shortcutId(HomeShortcutKind.TOOL, "eq"),
+                kind = HomeShortcutKind.TOOL,
+                title = "Equalizer",
+                targetKey = "eq",
+                isRemoved = true
+            )
+        )
+        val merged = HomeShortcutSorter.mergeWithDefaults(corruptedPersisted)
+        val mergedHarmony = merged.first { it.id == harmony.id }
+        assertFalse("Protected Harmony shortcut must force isRemoved = false after merge", mergedHarmony.isRemoved)
+
+        val active = HomeShortcutSorter.sortActiveShortcuts(merged)
+        assertTrue("Active shortcuts must always contain Harmony", active.any { it.id == harmony.id })
+        assertFalse("Regular removed EQ shortcut must stay hidden", active.any { it.targetKey == "eq" })
+        assertTrue("hasRemovedDefaults must ignore protected items and still detect normal removed defaults", HomeShortcutSorter.hasRemovedDefaults(merged))
+    }
+
+    @Test
+    fun smartSearchHarmonicSeed_matchesCompatibleKeyBpmAndVibe() {
+        val seed = testTrack(101L, title = "Seed Groove", artist = "A", genre = "House", bpm = 122, musicalKey = "8A")
+        val partner = testTrack(102L, title = "Next Door", artist = "B", genre = "Deep House", bpm = 124, musicalKey = "9A")
+        val mismatch = testTrack(103L, title = "Heavy Metal Clash", artist = "C", genre = "Death Metal", bpm = 176, musicalKey = "2A")
+        val library = listOf(seed, partner, mismatch)
+
+        val def = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "seed_root",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(
+                        id = "seed_cond",
+                        field = SmartField.HARMONIC_SEED,
+                        operator = SmartOperator.EQUALS,
+                        value = "101"
+                    )
+                )
+            )
+        )
+        assertTrue(SmartPlaylistEvaluator.requiresInMemoryEvaluation(def))
+        val matched = SmartPlaylistEvaluator.evaluateInMemory(library, def)
+        val ids = matched.map { it.id }.toSet()
+        assertTrue(101L in ids)
+        assertTrue(102L in ids)
+        assertFalse(103L in ids)
+    }
+
+    @Test
+    fun appSettingsSnapshot_roundTripsVibeRadioConfig() {
+        val json = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
+        val original = AppSettingsSnapshot(
+            vibeRadioConfig = VibeRadioConfig(
+                blendMode = VibeRadioBlendMode.STRICT_VIBE,
+                lockHarmonicKey = true,
+                lockTempo = true,
+                tempoTolerancePct = 6,
+                maxTracks = 45
+            )
+        )
+        val encoded = json.encodeToString(AppSettingsSnapshot.serializer(), original)
+        val decoded = json.decodeFromString(AppSettingsSnapshot.serializer(), encoded)
+        assertEquals(original.vibeRadioConfig, decoded.vibeRadioConfig)
     }
 }
 

@@ -963,7 +963,7 @@ fun ShortcutsSettingsScreen(
                 }
             } else {
                 items(displayedActive, key = { "act_${it.id}" }) { item ->
-                    val canRemove = item.kind != HomeShortcutKind.LAST_TRACK && item.kind != HomeShortcutKind.LAST_PAGE
+                    val canRemove = !HomeShortcutSorter.isProtectedShortcut(item)
                     val albumMatch = if (item.kind == HomeShortcutKind.ALBUM) {
                         albumsByKey[item.targetKey] ?: albumsByKey[item.targetKey.substringBefore("||").lowercase()]
                     } else null
@@ -1168,6 +1168,7 @@ private fun ShortcutLeadingVisual(
                 HomeShortcutKind.GENRE -> AppIcons.Category
                 HomeShortcutKind.YEAR -> AppIcons.CalendarToday
                 HomeShortcutKind.TOOL -> when (item.targetKey) {
+                    "harmony", "vibe_builder" -> AppIcons.Tune
                     "trimmer" -> AppIcons.ContentCut
                     "merger" -> AppIcons.MergeType
                     "eq" -> AppIcons.Equalizer
@@ -1383,6 +1384,7 @@ internal fun ShortcutPickerDialog(
             )
         }
         byTab[ShortcutPickerTab.TOOLS] = buildList {
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Harmony", "harmony", "Vibe mood, Camelot key & BPM builder"))
             if (vocalRemoverSupported) {
                 add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Vocal Remover", "vocal_remover", "Real-time AI & spectral vocal removal"))
             }

@@ -147,6 +147,8 @@ import com.example.data.update.GitHubUpdateState
 import com.example.player.LockScreenPlayerActivity
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
+import com.example.player.VibeRadioBlendMode
+import com.example.player.VibeRadioConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceBrandLogo
 import com.example.ui.components.CadenceButtonDefaults
@@ -1917,10 +1919,10 @@ private enum class SettingsCategory(
     val icon: ImageVector
 ) {
     APPEARANCE("Appearance & Material You", "Theme Studio, tonal style, font, FAB buttons & LiteSpeed", "font typography theme color material you dark light amoled tab bar icons rating litespeed fab floating action button play shuffle search playlist", AppIcons.Palette),
-    PLAYBACK("Playback, Gestures & Audio", "Speed, pitch, sleep timer, crossfade, gestures & balance", "crossfade speed pitch sleep timer replaygain preamp skip swipe screen on live lyrics notification lock screen seek shake balance mono", Icons.Default.PlayArrow),
+    PLAYBACK("Playback, Radio & Gestures", "Speed, pitch, sleep timer, Vibe Radio, crossfade & balance", "crossfade speed pitch sleep timer radio vibe similarity harmonic lock tempo lock blend mode replaygain preamp skip swipe screen on live lyrics notification lock screen seek shake balance mono", Icons.Default.PlayArrow),
     FLOATING_LYRICS("Floating Lyrics Overlay", "System-wide synchronized lyrics popup over all apps", "floating overlay window popup system lyrics lock touch opacity size", AppIcons.PictureInPictureAlt),
     AUDIO_EQ("Equalizer & Audio DSP", "Hardware Equalizer, Bass Boost, ReplayGain & Balance", "equalizer eq bass boost virtualizer loudness mono stereo balance", AppIcons.Equalizer),
-    AUDIO_TOOLS("Tools", "Smart Search, Audio Trimmer, Merger, Deduplicator, Tag Fixer & Lyrics", "tools audio trimmer merger cut join deduplicator duplicate tag fixer batch lyrics duration repair smart search", AppIcons.Build),
+    AUDIO_TOOLS("Tools", "Harmony, Smart Search, Trimmer, Merger, Deduplicator, Tag Fixer & Lyrics", "tools harmony audio trimmer merger cut join deduplicator duplicate tag fixer batch lyrics duration repair smart search", AppIcons.Build),
     LIBRARY("Library & Scanner", "Audio permissions, exclusions, tags, track numbers & formats", "scanner folder permission exclusion track numbers nomedia hidden formats duration tags urls lrc", AppIcons.FolderOpen),
     LYRICS_PROVIDERS("Lyrics & Online Providers", "LRCLIB, iTunes US, provider priority & API keys", "lyrics lrc lrclib itunes deezer musicbrainz discogs acoustid musixmatch api", AppIcons.Key),
     BACKUP_STORAGE("Backup, Restore & Export", "Full ZIP backup, restore & library CSV export", "backup restore zip csv export import", AppIcons.Backup),
@@ -1933,6 +1935,7 @@ private enum class SettingsSubPage(val title: String) {
     LIBRARY_TABS_ORDER("Library Top Tabs Order"),
     FAB_ACTIONS("Floating Action Buttons"),
     NOTIFICATION_CONTROLS("Notification & Lockscreen"),
+    VIBE_RADIO("Vibe & Similarity Radio"),
     INDEXED_FORMATS("Indexed Audio Formats"),
     PROVIDER_KEYS_ORDER("Provider Priority & Keys"),
     DECODER_INSPECTOR("Audio Decoder & Error Logs")
@@ -2715,6 +2718,167 @@ fun SettingsScreen(
                         }
                     }
 
+                    SettingsSubPage.VIBE_RADIO -> item {
+                        val radioCfg = settings.vibeRadioConfig
+                        Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    "Customize how Vibe & Similarity Radio selects and orders tracks whenever Radio starts playback or queues songs.",
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                FullWidthSectionHeader(
+                                    "Blend Mode",
+                                    Modifier.padding(start = hPad, end = hPad, top = CadenceSpacing.md, bottom = CadenceSpacing.xs)
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad)
+                                ) {
+                                    VibeRadioBlendMode.entries.forEach { mode ->
+                                        CadenceFilterChip(
+                                            selected = radioCfg.blendMode == mode,
+                                            onClick = {
+                                                update { it.copy(vibeRadioConfig = radioCfg.copy(blendMode = mode)) }
+                                            },
+                                            label = mode.label,
+                                            modifier = Modifier.testTag("settings_radio_mode_${mode.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = radioCfg.blendMode.subtitle,
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                SettingSwitchRow(
+                                    title = "Harmonic Key Lock",
+                                    subtitle = "Restrict Radio tracks to Camelot-compatible musical keys",
+                                    checked = radioCfg.lockHarmonicKey,
+                                    horizontalPadding = hPad,
+                                    icon = AppIcons.Key
+                                ) { checked ->
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(lockHarmonicKey = checked)) }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                SettingSwitchRow(
+                                    title = "Tempo Lock (BPM)",
+                                    subtitle = "Keep candidate songs within BPM tolerance of the seed track",
+                                    checked = radioCfg.lockTempo,
+                                    horizontalPadding = hPad,
+                                    icon = AppIcons.Speed
+                                ) { checked ->
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(lockTempo = checked)) }
+                                }
+                                if (radioCfg.lockTempo) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
+                                    ) {
+                                        listOf(6, 12, 20).forEach { tol ->
+                                            CadenceFilterChip(
+                                                selected = radioCfg.tempoTolerancePct == tol,
+                                                onClick = {
+                                                    update { it.copy(vibeRadioConfig = radioCfg.copy(tempoTolerancePct = tol)) }
+                                                },
+                                                label = "±$tol%"
+                                            )
+                                        }
+                                        CadenceFilterChip(
+                                            selected = radioCfg.allowHalfDoubleBpm,
+                                            onClick = {
+                                                update {
+                                                    it.copy(vibeRadioConfig = radioCfg.copy(allowHalfDoubleBpm = !radioCfg.allowHalfDoubleBpm))
+                                                }
+                                            },
+                                            label = "Half/Double BPM"
+                                        )
+                                    }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                SettingSwitchRow(
+                                    title = "Genre Affinity",
+                                    subtitle = "Favor tracks from the same or closely related genres",
+                                    checked = radioCfg.preferGenreAffinity,
+                                    horizontalPadding = hPad,
+                                    icon = AppIcons.Tune
+                                ) { checked ->
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(preferGenreAffinity = checked)) }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                SettingSwitchRow(
+                                    title = "Era Affinity",
+                                    subtitle = "Favor tracks released around the same decade",
+                                    checked = radioCfg.preferEraAffinity,
+                                    horizontalPadding = hPad,
+                                    icon = AppIcons.Timer
+                                ) { checked ->
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(preferEraAffinity = checked)) }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                SettingSwitchRow(
+                                    title = "Avoid Back-to-Back Artists",
+                                    subtitle = "Order queue with DJ flow spacing between identical artists",
+                                    checked = radioCfg.avoidSameArtistBackToBack,
+                                    horizontalPadding = hPad,
+                                    icon = AppIcons.QueueMusic
+                                ) { checked ->
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(avoidSameArtistBackToBack = checked)) }
+                                }
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = "Station Size",
+                                        style = MaterialTheme.typography.subtitle2,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
+                                        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                    ) {
+                                        listOf(15, 25, 30, 45, 60).forEach { count ->
+                                            CadenceFilterChip(
+                                                selected = radioCfg.maxTracks == count,
+                                                onClick = {
+                                                    update { it.copy(vibeRadioConfig = radioCfg.copy(maxTracks = count)) }
+                                                },
+                                                label = "$count tracks"
+                                            )
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        update { it.copy(vibeRadioConfig = VibeRadioConfig()) }
+                                    },
+                                    shape = RoundedCornerShape(CadenceRadius.sm),
+                                    border = BorderStroke(0.8.dp, ext.subtleBorder),
+                                    contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md)
+                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                        .testTag("reset_vibe_radio_defaults_button")
+                                ) {
+                                    SingleLineButtonLabel("RESET RADIO DEFAULTS")
+                                }
+                            }
+                        }
+                    }
+
                             null -> Unit
                         }
                     }
@@ -3032,6 +3196,15 @@ fun SettingsScreen(
                                         selectedValue = settings.longTrackAutoResumeMin,
                                         onSelect = { m -> update { it.copy(longTrackAutoResumeMin = m) } },
                                         icon = AppIcons.Timer
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                    SettingsActionRow(
+                                        title = "Vibe & Similarity Radio",
+                                        subtitle = "Configure blend mode, harmonic key & tempo locks, artist spacing & station length",
+                                        trailingText = "${settings.vibeRadioConfig.blendMode.label} • ${settings.vibeRadioConfig.maxTracks}",
+                                        icon = AppIcons.Radio,
+                                        onClick = { activeSubPage = SettingsSubPage.VIBE_RADIO },
+                                        modifier = Modifier.testTag("settings_open_vibe_radio")
                                     )
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                     SettingsActionRow(

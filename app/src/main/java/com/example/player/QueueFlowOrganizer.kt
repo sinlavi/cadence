@@ -2,6 +2,7 @@ package com.example.player
 
 import com.example.data.db.TrackEntity
 import java.util.IdentityHashMap
+import kotlinx.serialization.Serializable
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -753,12 +754,14 @@ data class ScoredVibeTrack(
     val reason: String
 )
 
+@Serializable
 enum class VibeRadioBlendMode(val label: String, val subtitle: String) {
     STRICT_VIBE("Exact Vibe Lock", "Tight 5D vibe, harmonic key & tempo match"),
     BALANCED_RADIO("Vibe + Similarity Radio", "Blends genre, artist & era radio with Vibe"),
     DISCOVERY_DRIFT("Discovery Drift", "Expands to new artists while keeping smooth flow")
 }
 
+@Serializable
 data class VibeRadioConfig(
     val blendMode: VibeRadioBlendMode = VibeRadioBlendMode.BALANCED_RADIO,
     val lockHarmonicKey: Boolean = false,

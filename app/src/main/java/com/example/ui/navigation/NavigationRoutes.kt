@@ -43,7 +43,6 @@ sealed interface CadenceRoute {
     @Serializable data class YearDetail(val year: Int) : CadenceRoute
     @Serializable data class SmartViewDetail(val categoryName: String) : CadenceRoute
     @Serializable data class VibeDetail(val presetId: String) : CadenceRoute
-    @Serializable data class ToolVibeRadio(val seedTrackId: Long = -1L) : CadenceRoute
     @Serializable data object Insights : CadenceRoute
     @Serializable data class ListeningReview(val isYearly: Boolean = false, val periodKey: String = "") : CadenceRoute
     @Serializable data object OnboardingSetup : CadenceRoute

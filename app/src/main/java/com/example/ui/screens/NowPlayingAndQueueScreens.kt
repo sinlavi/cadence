@@ -201,6 +201,7 @@ import com.example.ui.components.CodecInfoDialog
 import com.example.ui.components.CollectionBatchActionBar
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FullWidthAudioVisualizer
 import com.example.ui.components.KaraokeCountdownCue
 import com.example.ui.components.KaraokeSweepText
 import com.example.ui.components.LocalBatchActionTools
@@ -1224,7 +1225,10 @@ fun NowPlayingScreen(
         }
 
         @Composable
-        fun MetadataAndControlsSection(compactVertical: Boolean) {
+        fun MetadataAndControlsSection(
+            compactVertical: Boolean,
+            horizontalContentPadding: Dp = 0.dp
+        ) {
             val clipboardManager = LocalClipboardManager.current
             val metaGesturePrefs = LocalGesturePrefs.current
             Column(
@@ -1233,7 +1237,9 @@ fun NowPlayingScreen(
             ) {
                 // Strictly LEFT-ALIGNED title, artist, album + right-side quick actions
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalContentPadding),
                     verticalAlignment = Alignment.Top
                 ) {
                     Column(
@@ -1456,7 +1462,9 @@ fun NowPlayingScreen(
 
                 // Left-aligned technical codec & active EQ indicator + clean lyrics toggle pill
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalContentPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -1563,27 +1571,47 @@ fun NowPlayingScreen(
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
 
                 // Isolated high-frequency progress slider
-                NowPlayingSeekSection(
-                    viewModel = viewModel,
-                    accent = accentColor,
-                    isWhiteNoiseLoop = isWhiteNoiseLoop,
-                    isPlaying = playback.isPlaying,
-                    hasBookmarks = trackBookmarks.isNotEmpty(),
-                    bookmarks = trackBookmarks,
-                    onOpenBookmarks = { showBookmarksDialog = true },
-                    onQuickAddBookmark = { posMs ->
-                        viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
-                    }
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalContentPadding)
+                ) {
+                    NowPlayingSeekSection(
+                        viewModel = viewModel,
+                        accent = accentColor,
+                        isWhiteNoiseLoop = isWhiteNoiseLoop,
+                        isPlaying = playback.isPlaying,
+                        hasBookmarks = trackBookmarks.isNotEmpty(),
+                        bookmarks = trackBookmarks,
+                        onOpenBookmarks = { showBookmarksDialog = true },
+                        onQuickAddBookmark = { posMs ->
+                            viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
+                        }
+                    )
+                }
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
 
-                // Transport buttons
-                Row(
+                // Full-width real-time spectrum visualizer centered vertically on Play/Pause FAB center
+                Box(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    contentAlignment = Alignment.Center
                 ) {
+                    FullWidthAudioVisualizer(
+                        spectrumBandsFlow = viewModel.spectrumBands,
+                        isPlaying = playback.isPlaying,
+                        accentColor = accentColor,
+                        reducedMotion = ext.isLiteSpeed || settings.themeConfig.reducedMotion,
+                        height = if (compactVertical) 96.dp else 120.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalContentPadding),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                     val controlMotionTier = com.example.ui.theme.AdaptivePerformanceMonitor.resolveMotionTier(
                         isLiteSpeed = ext.isLiteSpeed,
                         reducedMotion = settings.themeConfig.reducedMotion
@@ -1755,6 +1783,7 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(22.dp)
                         )
                     }
+                    }
                 }
 
                 // Clean Material 2 secondary actions row
@@ -1764,7 +1793,9 @@ fun NowPlayingScreen(
                 val effectiveSeekForwardSec = settings.seekIntervalSec
                 val disabledSecondaryColor = ext.subtleText.copy(alpha = 0.35f)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = horizontalContentPadding),
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1859,7 +1890,11 @@ fun NowPlayingScreen(
                 }
 
                 if (!isWhiteNoiseLoop && (showAbLoopBar || playback.abLoopStartMs != null)) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalContentPadding, vertical = 6.dp)
+                    ) {
                         Divider(color = ext.dividerColor)
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -2151,11 +2186,12 @@ fun NowPlayingScreen(
                                         SquareCoverBlock(artSize, fullWidthForLyrics = true)
                                     }
                                     Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = CadenceSpacing.lg)
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        MetadataAndControlsSection(compactVertical = isTightHeight)
+                                        MetadataAndControlsSection(
+                                            compactVertical = isTightHeight,
+                                            horizontalContentPadding = CadenceSpacing.lg
+                                        )
                                     }
                                 }
                             ) { measurables, constraints ->

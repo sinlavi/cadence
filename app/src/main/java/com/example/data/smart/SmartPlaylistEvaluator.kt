@@ -58,6 +58,7 @@ object SmartPlaylistEvaluator {
     }
 
     private val COMPUTED_VIBE_FIELDS = setOf(
+        SmartField.HARMONIC_SEED,
         SmartField.PRIMARY_VIBE,
         SmartField.CAMELOT_KEY,
         SmartField.EFFECTIVE_BPM,
@@ -147,13 +148,16 @@ object SmartPlaylistEvaluator {
     ): List<TrackEntity> {
         if (tracks.isEmpty()) return emptyList()
         val compiledRoot = compileInMemoryGroup(definition.rootGroup)
+        val inMemoryNeeded = requiresInMemoryEvaluation(definition)
         val vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>? =
-            if (requiresInMemoryEvaluation(definition)) IdentityHashMap(minOf(tracks.size, 512)) else null
+            if (inMemoryNeeded) IdentityHashMap(minOf(tracks.size, 512)) else null
+        val trackById: Map<Long, TrackEntity>? =
+            if (inMemoryNeeded) tracks.associateBy { it.id } else null
         val nowSec = nowMs / 1000L
         val filtered = ArrayList<TrackEntity>(minOf(tracks.size, 256))
         for (i in 0 until tracks.size) {
             val track = tracks[i]
-            if (track.isAvailable && matchesCompiledGroup(track, compiledRoot, nowMs, nowSec, vibeCache)) {
+            if (track.isAvailable && matchesCompiledGroup(track, compiledRoot, nowMs, nowSec, vibeCache, trackById)) {
                 filtered.add(track)
             }
         }
@@ -175,7 +179,8 @@ object SmartPlaylistEvaluator {
         group: CompiledRuleGroup,
         nowMs: Long,
         nowSec: Long,
-        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?,
+        trackById: Map<Long, TrackEntity>?
     ): Boolean {
         val condCount = group.conditions.size
         val childCount = group.childGroups.size
@@ -183,23 +188,23 @@ object SmartPlaylistEvaluator {
         if (group.combinator == SmartCombinator.ALL) {
             for (i in 0 until condCount) {
                 val cc = group.conditions[i]
-                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache)
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache, trackById)
                 val effective = if (cc.cond.exclude) !matched else matched
                 if (!effective) return false
             }
             for (i in 0 until childCount) {
-                if (!matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache)) return false
+                if (!matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache, trackById)) return false
             }
             return true
         } else {
             for (i in 0 until condCount) {
                 val cc = group.conditions[i]
-                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache)
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache, trackById)
                 val effective = if (cc.cond.exclude) !matched else matched
                 if (effective) return true
             }
             for (i in 0 until childCount) {
-                if (matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache)) return true
+                if (matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache, trackById)) return true
             }
             return false
         }
@@ -252,7 +257,8 @@ object SmartPlaylistEvaluator {
         cc: CompiledCondition,
         nowMs: Long,
         nowSec: Long,
-        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?,
+        trackById: Map<Long, TrackEntity>?
     ): Boolean {
         val cond = cc.cond
         return when (cond.field.kind) {
@@ -288,6 +294,30 @@ object SmartPlaylistEvaluator {
                 }
             }
             SmartFieldKind.TEXT -> {
+                if (cond.field == SmartField.HARMONIC_SEED) {
+                    if (cond.operator == SmartOperator.IS_EMPTY) return cc.needle.isBlank()
+                    if (cond.operator == SmartOperator.IS_NOT_EMPTY) return cc.needle.isNotBlank()
+                    if (cc.needle.isBlank()) return true
+                    val seedId = cc.needle.toLongOrNull() ?: return true
+                    val seedTrack = trackById?.get(seedId) ?: return false
+                    if (track.id == seedTrack.id) return true
+                    val seedProfile = resolveVibeProfile(seedTrack, vibeCache)
+                    val candProfile = resolveVibeProfile(track, vibeCache)
+                    val keyCompat = MusicalKeyInfo.harmonicCompatibility(seedProfile.keyInfo, candProfile.keyInfo)
+                    val bpmCompat = VibeAnalyzer.tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
+                    val vibeDist = VibeAnalyzer.vibeVectorDistance(seedProfile, candProfile)
+                    return if (cond.operator == SmartOperator.IS_ANY_OF) {
+                        val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 12.0
+                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 8.0
+                        val vibeOk = seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.34
+                        keyOk && bpmOk && vibeOk
+                    } else {
+                        val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 16.0
+                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 12.0
+                        val vibeOk = seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.28
+                        keyOk && bpmOk && vibeOk
+                    }
+                }
                 if (cond.field == SmartField.PRIMARY_VIBE) {
                     val profile = resolveVibeProfile(track, vibeCache)
                     val needle = cc.needle
@@ -933,6 +963,7 @@ object SmartPlaylistEvaluator {
             SmartField.DATE_ADDED_DAYS_AGO -> "(($nowSec - dateAddedSec) / 86400.0)"
             SmartField.DATE_MODIFIED_DAYS_AGO -> "(($nowSec - dateModifiedSec) / 86400.0)"
             SmartField.LAST_PLAYED_DAYS_AGO -> "(CASE WHEN lastPlayedAt = 0 THEN 999999.0 ELSE (($nowMs - lastPlayedAt) / 86400000.0) END)"
+            SmartField.HARMONIC_SEED -> "id"
             SmartField.PRIMARY_VIBE -> "grouping"
             SmartField.CAMELOT_KEY -> "musicalKey"
             SmartField.EFFECTIVE_BPM -> "bpm"

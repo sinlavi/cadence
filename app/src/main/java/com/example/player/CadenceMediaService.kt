@@ -557,7 +557,8 @@ class CadenceMediaService : MediaLibraryService() {
                     .setAudioProcessors(
                         arrayOf(
                             karaokeAudioProcessor,
-                            balanceMonoAudioProcessor
+                            balanceMonoAudioProcessor,
+                            container.realtimeSpectrumAudioProcessor
                         )
                     )
                     .build()
@@ -573,6 +574,7 @@ class CadenceMediaService : MediaLibraryService() {
 
                     override fun flush() {
                         karaokeAudioProcessor.onSinkFlush()
+                        container.realtimeSpectrumAudioProcessor.clearSpectrum()
                         super.flush()
                     }
 
@@ -752,6 +754,7 @@ class CadenceMediaService : MediaLibraryService() {
                     persistCurrentPosition()
                     widgetTickerJob?.cancel()
                     positionCheckpointJob?.cancel()
+                    container.realtimeSpectrumAudioProcessor.clearSpectrum()
                 }
                 pushWidgetSnapshot()
             }
@@ -1730,6 +1733,7 @@ class CadenceMediaService : MediaLibraryService() {
         clearAiBufferingState()
         container.sleepTimerController?.cancel()
         container.audioEffectsController.release()
+        container.realtimeSpectrumAudioProcessor.clearSpectrum()
         karaokeAudioProcessor.setOnUnreadyFrameEncountered(null)
         karaokeAudioProcessor.setLiveStemSession(null)
         if (noisyReceiverRegistered) {

@@ -372,7 +372,8 @@ fun HomeScreen(
     onAlbumMore: (AlbumSummary) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
-    onOpenVibePreset: (QuickVibePreset) -> Unit = {}
+    onOpenVibePreset: (QuickVibePreset) -> Unit = {},
+    onOpenHarmony: () -> Unit = {}
 ) {
     val shelves by viewModel.homeShelves.collectAsStateWithLifecycle()
     val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
@@ -577,6 +578,7 @@ fun HomeScreen(
                 "smart_lists" -> onOpenLibraryTab(LibraryTabKey.COLLECTIONS)
             }
             HomeShortcutKind.TOOL -> when (item.targetKey) {
+                "harmony", "vibe_builder" -> onOpenHarmony()
                 "trimmer" -> onOpenTrimmer()
                 "merger" -> onOpenMerger()
                 "white_noise" -> onOpenWhiteNoise()
@@ -937,8 +939,7 @@ fun HomeScreen(
                                 albumSummary = albumEntry,
                                 playlistCoverMap = playlistCoverMap,
                                 mixCoverMap = mixCoverMap,
-                                canRemove = shortcut.kind != HomeShortcutKind.LAST_TRACK &&
-                                    shortcut.kind != HomeShortcutKind.LAST_PAGE,
+                                canRemove = !HomeShortcutSorter.isProtectedShortcut(shortcut),
                                 hasRemovedDefaults = hasRemoved,
                                 onClick = { executeShortcut(shortcut) },
                                 onTogglePin = { viewModel.togglePinHomeShortcut(shortcut) },
