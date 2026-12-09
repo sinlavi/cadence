@@ -36,13 +36,14 @@ fun FullWidthAudioVisualizer(
     accentColor: Color,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
-    height: Dp = 112.dp
+    height: Dp = 112.dp,
+    liteMode: Boolean = false
 ) {
     val bandCount = SpectrumFftAnalyzer.BAND_COUNT
     val displayedBands = remember(bandCount) { FloatArray(bandCount) }
     var frameTick by remember { mutableLongStateOf(0L) }
 
-    LaunchedEffect(isPlaying, reducedMotion, spectrumBandsFlow) {
+    LaunchedEffect(isPlaying, reducedMotion, liteMode, spectrumBandsFlow) {
         if (reducedMotion) {
             displayedBands.fill(0f)
             frameTick++
@@ -50,10 +51,17 @@ fun FullWidthAudioVisualizer(
         }
 
         var lastNanos = 0L
+        var accumulatedDt = 0f
         while (true) {
             val frameNanos = withFrameNanos { it }
-            val dtSec = if (lastNanos == 0L) 0.016f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+            val rawDt = if (lastNanos == 0L) 0.016f else ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
             lastNanos = frameNanos
+            accumulatedDt += rawDt
+            if (liteMode && isPlaying && accumulatedDt < 0.026f) {
+                continue
+            }
+            val dtSec = accumulatedDt.coerceIn(0.004f, 0.08f)
+            accumulatedDt = 0f
 
             val target = if (isPlaying) spectrumBandsFlow.value else null
             val attackRate = (1f - kotlin.math.exp(-28f * dtSec)).coerceIn(0.18f, 0.94f)

@@ -2760,9 +2760,6 @@ fun CadenceApp(
                                             onOpenWhiteNoise = {
                                                 navController.navigate(CadenceRoute.ToolWhiteNoise)
                                             },
-                                            onOpenVibeRadio = {
-                                                viewModel.playSimilarRadioByTrackId(playback.currentTrack?.id ?: -1L)
-                                            },
                                             onOpenVibePlaylistBuilder = {
                                                 navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                             },
@@ -3281,9 +3278,6 @@ fun CadenceApp(
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
                                                 onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
-                                                onOpenVibeRadio = {
-                                                    viewModel.playSimilarRadioByTrackId(playback.currentTrack?.id ?: -1L)
-                                                },
                                                 onOpenVibePlaylistBuilder = {
                                                     navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                                 },

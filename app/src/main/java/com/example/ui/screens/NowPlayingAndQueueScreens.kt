@@ -1599,7 +1599,8 @@ fun NowPlayingScreen(
                         spectrumBandsFlow = viewModel.spectrumBands,
                         isPlaying = playback.isPlaying,
                         accentColor = accentColor,
-                        reducedMotion = ext.isLiteSpeed || settings.themeConfig.reducedMotion,
+                        reducedMotion = settings.themeConfig.reducedMotion,
+                        liteMode = ext.isLiteSpeed,
                         height = if (compactVertical) 80.dp else 94.dp,
                         modifier = Modifier.fillMaxWidth()
                     )

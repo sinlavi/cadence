@@ -82,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.mutableStateOf
@@ -1877,81 +1878,74 @@ internal fun ConditionRowEditor(
                                     .fillMaxWidth()
                                     .padding(top = 6.dp)
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colors.surface,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(
-                                        0.8.dp,
-                                        if (seedTrack != null) MaterialTheme.colors.primary.copy(alpha = 0.5f) else ext.subtleBorder
-                                    ),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .cadencePressScale(enabled = gesturePrefs.cardQuickGestures)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { showSeedPicker = true }
-                                        .testTag("smart_seed_track_card_${condition.id}")
+                                        .padding(vertical = 6.dp)
+                                        .testTag("smart_seed_track_card_${condition.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (seedTrack != null) {
-                                            TrackArtwork(
-                                                artworkUri = seedTrack.artworkUri,
-                                                contentUri = seedTrack.contentUri,
-                                                contentDescription = seedTrack.title,
-                                                cornerRadius = 8.dp,
-                                                modifier = Modifier.size(44.dp)
-                                            )
-                                        } else {
-                                            Surface(
-                                                color = ext.tonalSurface,
-                                                shape = RoundedCornerShape(8.dp),
-                                                modifier = Modifier.size(44.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Icon(
-                                                        imageVector = AppIcons.MusicNote,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colors.primary,
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = if (seedTrack != null) cleanUiTag(seedTrack.title) else "Select Seed Track",
-                                                style = MaterialTheme.typography.subtitle2,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            val subText = if (seedTrack != null && seedProfile != null) {
-                                                buildString {
-                                                    append(cleanUiTag(seedTrack.artist))
-                                                    if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
-                                                    seedProfile.keyInfo?.let { append(" • ${it.camelotCode}") }
-                                                }
-                                            } else {
-                                                "Tap to match key, tempo & vibe from a song"
-                                            }
-                                            Text(
-                                                text = subText,
-                                                style = MaterialTheme.typography.caption.tabular(),
-                                                color = ext.subtleText,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        OutlinedButton(
-                                            onClick = { showSeedPicker = true },
-                                            shape = MaterialTheme.shapes.small,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    if (seedTrack != null) {
+                                        TrackArtwork(
+                                            artworkUri = seedTrack.artworkUri,
+                                            contentUri = seedTrack.contentUri,
+                                            contentDescription = seedTrack.title,
+                                            cornerRadius = 8.dp,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(ext.tonalSurface)
                                         ) {
-                                            SingleLineButtonLabel(if (seedTrack == null) "CHOOSE" else "CHANGE")
+                                            Icon(
+                                                imageVector = AppIcons.MusicNote,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colors.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
                                         }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (seedTrack != null) cleanUiTag(seedTrack.title) else "Select Seed Track",
+                                            style = MaterialTheme.typography.subtitle2,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val subText = if (seedTrack != null && seedProfile != null) {
+                                            buildString {
+                                                append(cleanUiTag(seedTrack.artist))
+                                                if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
+                                                seedProfile.keyInfo?.let { append(" • ${it.camelotCode}") }
+                                            }
+                                        } else {
+                                            "Tap to match key, tempo & vibe from a song"
+                                        }
+                                        Text(
+                                            text = subText,
+                                            style = MaterialTheme.typography.caption.tabular(),
+                                            color = ext.subtleText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    TextButton(
+                                        onClick = { showSeedPicker = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        SingleLineButtonLabel(
+                                            text = if (seedTrack == null) "CHOOSE" else "CHANGE",
+                                            color = MaterialTheme.colors.primary
+                                        )
                                     }
                                 }
                                 if (nowPlayingTrack != null || seedTrack != null) {
