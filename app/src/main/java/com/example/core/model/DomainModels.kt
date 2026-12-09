@@ -798,16 +798,16 @@ object HomeShortcutSorter {
             targetKey = "last_track"
         ),
         HomeShortcutItem(
-            id = shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
-            kind = HomeShortcutKind.LAST_PAGE,
-            title = "Last Page",
-            targetKey = "last_page"
-        ),
-        HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.TOOL, "harmony"),
             kind = HomeShortcutKind.TOOL,
             title = "Harmony",
             targetKey = "harmony"
+        ),
+        HomeShortcutItem(
+            id = shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
+            kind = HomeShortcutKind.LAST_PAGE,
+            title = "Last Page",
+            targetKey = "last_page"
         ),
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.ACTION, "shuffle_albums"),
@@ -945,8 +945,9 @@ object HomeShortcutSorter {
         }
         val userAddedBoost = if (item.isUserAdded && item.useCount == 0) 25.0 else 0.0
         val contextBoost = when {
-            item.kind == HomeShortcutKind.LAST_TRACK || item.kind == HomeShortcutKind.LAST_PAGE -> 12.0
-            item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder") -> 11.5
+            item.kind == HomeShortcutKind.LAST_TRACK -> 12.0
+            item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder") -> 12.0
+            item.kind == HomeShortcutKind.LAST_PAGE -> 11.5
             else -> 0.0
         }
         return freqScore + recencyScore + userAddedBoost + contextBoost

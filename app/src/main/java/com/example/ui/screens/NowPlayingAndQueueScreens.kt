@@ -157,7 +157,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -1264,7 +1264,7 @@ fun NowPlayingScreen(
                                 )
                             } else Modifier
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         val parsedArtists = remember(track.artist, settings.splitArtistNamesEnabled) {
                             if (settings.splitArtistNamesEnabled) {
                                 TextNormalizer.splitArtistNames(track.artist).ifEmpty { listOf(track.artist) }
@@ -1372,7 +1372,7 @@ fun NowPlayingScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(5.dp))
+                        Spacer(Modifier.height(3.dp))
                         val cleanAlbum = cleanUiTag(track.album)
                         Text(
                             text = if (track.year > 0) "$cleanAlbum (${track.year})" else cleanAlbum,
@@ -1458,7 +1458,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (compactVertical) 4.dp else 6.dp))
 
                 // Left-aligned technical codec & active EQ indicator + clean lyrics toggle pill
                 Row(
@@ -1568,7 +1568,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))
+                Spacer(Modifier.height(if (compactVertical) 2.dp else 4.dp))
 
                 // Isolated high-frequency progress slider
                 Box(
@@ -1590,8 +1590,6 @@ fun NowPlayingScreen(
                     )
                 }
 
-                Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
-
                 // Full-width real-time spectrum visualizer centered vertically on Play/Pause FAB center
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -1602,7 +1600,7 @@ fun NowPlayingScreen(
                         isPlaying = playback.isPlaying,
                         accentColor = accentColor,
                         reducedMotion = ext.isLiteSpeed || settings.themeConfig.reducedMotion,
-                        height = if (compactVertical) 96.dp else 120.dp,
+                        height = if (compactVertical) 80.dp else 94.dp,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(
@@ -1787,7 +1785,6 @@ fun NowPlayingScreen(
                 }
 
                 // Clean Material 2 secondary actions row
-                Spacer(Modifier.height(if (compactVertical) 6.dp else 10.dp))
                 val abActive = playback.abLoopStartMs != null && playback.abLoopEndMs != null
                 val effectiveSeekBackSec = settings.seekIntervalSec
                 val effectiveSeekForwardSec = settings.seekIntervalSec
@@ -1947,7 +1944,7 @@ fun NowPlayingScreen(
                     }
                 }
 
-                Spacer(Modifier.height(if (compactVertical) 8.dp else 14.dp))
+                Spacer(Modifier.height(if (compactVertical) 4.dp else 6.dp))
             }
         }
 
@@ -2166,63 +2163,61 @@ fun NowPlayingScreen(
                             }
                         }
                     } else {
-                        val maxArtW = maxWidth - (CadenceSpacing.lg * 2)
-                        val maxArtH = maxHeight * if (isTightHeight) 0.40f else 0.45f
-                        val artSize = min(maxArtW, maxArtH).coerceAtLeast(150.dp)
-                        val minCoverVerticalPadding = ((maxHeight - 420.dp) * 0.075f).coerceIn(10.dp, 36.dp)
+                        val maxArtW = (maxWidth - (CadenceSpacing.lg * 2)).coerceAtLeast(150.dp)
                         val availableHeight = maxHeight
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            Layout(
-                                modifier = Modifier.fillMaxWidth(),
-                                content = {
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        SquareCoverBlock(artSize, fullWidthForLyrics = true)
-                                    }
-                                    Box(
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        MetadataAndControlsSection(
-                                            compactVertical = isTightHeight,
-                                            horizontalContentPadding = CadenceSpacing.lg
-                                        )
-                                    }
-                                }
-                            ) { measurables, constraints ->
+                            SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
                                 val width = constraints.maxWidth
                                 val viewportHeightPx = availableHeight.roundToPx()
-                                val minSlotHeightPx = (artSize + minCoverVerticalPadding * 2).roundToPx()
                                 val itemConstraints = constraints.copy(
                                     minWidth = width,
                                     maxWidth = width,
                                     minHeight = 0,
                                     maxHeight = Constraints.Infinity
                                 )
-                                val controlsPlaceable = measurables[1].measure(itemConstraints)
-                                val remainingHeightPx = (viewportHeightPx - controlsPlaceable.height)
-                                    .coerceAtLeast(minSlotHeightPx)
-                                val coverPlaceable = measurables[0].measure(
-                                    itemConstraints.copy(
-                                        minHeight = remainingHeightPx,
-                                        maxHeight = remainingHeightPx
+                                val controlsPlaceables = subcompose("controls") {
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        MetadataAndControlsSection(
+                                            compactVertical = isTightHeight,
+                                            horizontalContentPadding = CadenceSpacing.lg
+                                        )
+                                    }
+                                }.map { it.measure(itemConstraints) }
+                                val controlsHeightPx = controlsPlaceables.maxOfOrNull { it.height } ?: 0
+
+                                val remainingHeightPx = (viewportHeightPx - controlsHeightPx).coerceAtLeast(0)
+                                val remainingHeightDp = remainingHeightPx.toDp()
+                                val verticalPad = (remainingHeightDp * 0.055f).coerceIn(8.dp, 24.dp)
+                                val minArtSize = 150.dp
+                                val dynamicArtSize = min(maxArtW, remainingHeightDp - verticalPad * 2)
+                                    .coerceAtLeast(minArtSize)
+                                val minSlotHeightPx = (dynamicArtSize + verticalPad * 2).roundToPx()
+                                val coverSlotHeightPx = remainingHeightPx.coerceAtLeast(minSlotHeightPx)
+
+                                val coverPlaceables = subcompose("cover") {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        SquareCoverBlock(dynamicArtSize, fullWidthForLyrics = true)
+                                    }
+                                }.map {
+                                    it.measure(
+                                        itemConstraints.copy(
+                                            minHeight = coverSlotHeightPx,
+                                            maxHeight = coverSlotHeightPx
+                                        )
                                     )
-                                )
+                                }
 
-                                val coverSectionHeight = maxOf(
-                                    coverPlaceable.height,
-                                    viewportHeightPx - controlsPlaceable.height
-                                )
-                                val totalHeight = coverSectionHeight + controlsPlaceable.height
-
+                                val totalHeight = coverSlotHeightPx + controlsHeightPx
                                 layout(width, totalHeight) {
-                                    coverPlaceable.placeRelative(0, 0)
-                                    controlsPlaceable.placeRelative(0, coverSectionHeight)
+                                    coverPlaceables.forEach { it.placeRelative(0, 0) }
+                                    controlsPlaceables.forEach { it.placeRelative(0, coverSlotHeightPx) }
                                 }
                             }
                         }

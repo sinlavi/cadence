@@ -372,6 +372,11 @@ class QueueAndSpectrumFeatureTest {
         assertTrue("Active shortcuts must always contain Harmony", active.any { it.id == harmony.id })
         assertFalse("Regular removed EQ shortcut must stay hidden", active.any { it.targetKey == "eq" })
         assertTrue("hasRemovedDefaults must ignore protected items and still detect normal removed defaults", HomeShortcutSorter.hasRemovedDefaults(merged))
+
+        val freshSorted = HomeShortcutSorter.sortActiveShortcuts(defaults)
+        val harmonyPos = freshSorted.indexOfFirst { it.id == harmony.id }
+        val recentPos = freshSorted.indexOfFirst { it.kind == HomeShortcutKind.LAST_PAGE }
+        assertTrue("Harmony ($harmonyPos) must come before Recent ($recentPos)", harmonyPos in 0 until recentPos)
     }
 
     @Test
