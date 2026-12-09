@@ -3303,12 +3303,6 @@ fun CadenceApp(
                                                 currentTrackId = playback.currentTrack?.id,
                                                 onBack = { navController.popBackStack() },
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
-                                                onOpenVibeRadio = { seedId ->
-                                                    viewModel.playSimilarRadioByTrackId(seedId)
-                                                },
-                                                onOpenVibeBuilder = {
-                                                    navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
-                                                },
                                                 onAddToPlaylist = { ids -> playlistTargetIds = ids },
                                                 onBatchTagEdit = { ids ->
                                                     navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))

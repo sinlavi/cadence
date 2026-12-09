@@ -250,7 +250,9 @@ enum class HomeLayoutMode(val label: String, val description: String) {
     SHOWCASE("Artwork Showcase", "Bold hero card, prominent Made For You collages & wide covers"),
     MINIMAL("Minimal Focus", "Clean distraction-free spotlight, shortcuts & continue listening"),
     COMPACT_FEED("Compact Feed", "Streamlined high-density track lists & instant discovery feed"),
-    CURATED_STACK("Curated Stack", "Playlists, mixes & artist shelves stacked upfront")
+    CURATED_STACK("Curated Stack", "Playlists, mixes & artist shelves stacked upfront");
+
+    fun showsVibeTrackLists(): Boolean = this !in setOf(MINIMAL, DASHBOARD)
 }
 
 @Serializable
@@ -790,11 +792,24 @@ object HomeShortcutSorter {
             item.kind == HomeShortcutKind.LAST_PAGE ||
             (item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder"))
 
+    private fun protectedRank(item: HomeShortcutItem): Int = when {
+        item.kind == HomeShortcutKind.LAST_PAGE -> 0
+        item.kind == HomeShortcutKind.LAST_TRACK -> 1
+        item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder") -> 2
+        else -> 3
+    }
+
     fun builtInDefaults(): List<HomeShortcutItem> = listOf(
+        HomeShortcutItem(
+            id = shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
+            kind = HomeShortcutKind.LAST_PAGE,
+            title = "Recent Page",
+            targetKey = "last_page"
+        ),
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
             kind = HomeShortcutKind.LAST_TRACK,
-            title = "Last Track",
+            title = "Current Track",
             targetKey = "last_track"
         ),
         HomeShortcutItem(
@@ -802,12 +817,6 @@ object HomeShortcutSorter {
             kind = HomeShortcutKind.TOOL,
             title = "Harmony",
             targetKey = "harmony"
-        ),
-        HomeShortcutItem(
-            id = shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
-            kind = HomeShortcutKind.LAST_PAGE,
-            title = "Last Page",
-            targetKey = "last_page"
         ),
         HomeShortcutItem(
             id = shortcutId(HomeShortcutKind.ACTION, "shuffle_albums"),
@@ -929,6 +938,7 @@ object HomeShortcutSorter {
             .filter { !it.isRemoved || isProtectedShortcut(it) }
             .sortedWith(
                 compareByDescending<HomeShortcutItem> { it.isPinned }
+                    .thenBy { protectedRank(it) }
                     .thenByDescending { scoreShortcut(it, nowMs) }
                     .thenBy { defaultOrder[it.id] ?: Int.MAX_VALUE }
                     .thenBy { it.title.lowercase() }
@@ -945,9 +955,9 @@ object HomeShortcutSorter {
         }
         val userAddedBoost = if (item.isUserAdded && item.useCount == 0) 25.0 else 0.0
         val contextBoost = when {
-            item.kind == HomeShortcutKind.LAST_TRACK -> 12.0
+            item.kind == HomeShortcutKind.LAST_PAGE -> 13.0
+            item.kind == HomeShortcutKind.LAST_TRACK -> 12.5
             item.kind == HomeShortcutKind.TOOL && (item.targetKey == "harmony" || item.targetKey == "vibe_builder") -> 12.0
-            item.kind == HomeShortcutKind.LAST_PAGE -> 11.5
             else -> 0.0
         }
         return freqScore + recencyScore + userAddedBoost + contextBoost

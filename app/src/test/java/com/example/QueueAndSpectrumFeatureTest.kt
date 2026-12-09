@@ -3,6 +3,7 @@ package com.example
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
+import com.example.core.model.HomeLayoutMode
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
 import com.example.core.model.HomeShortcutSorter
@@ -374,9 +375,12 @@ class QueueAndSpectrumFeatureTest {
         assertTrue("hasRemovedDefaults must ignore protected items and still detect normal removed defaults", HomeShortcutSorter.hasRemovedDefaults(merged))
 
         val freshSorted = HomeShortcutSorter.sortActiveShortcuts(defaults)
-        val harmonyPos = freshSorted.indexOfFirst { it.id == harmony.id }
         val recentPos = freshSorted.indexOfFirst { it.kind == HomeShortcutKind.LAST_PAGE }
-        assertTrue("Harmony ($harmonyPos) must come before Recent ($recentPos)", harmonyPos in 0 until recentPos)
+        val trackPos = freshSorted.indexOfFirst { it.kind == HomeShortcutKind.LAST_TRACK }
+        val harmonyPos = freshSorted.indexOfFirst { it.id == harmony.id }
+        assertEquals("Recent Page must be index 0", 0, recentPos)
+        assertEquals("Current Track must be index 1", 1, trackPos)
+        assertEquals("Harmony must be index 2", 2, harmonyPos)
     }
 
     @Test
@@ -426,6 +430,110 @@ class QueueAndSpectrumFeatureTest {
         val encoded = json.encodeToString(AppSettingsSnapshot.serializer(), original)
         val decoded = json.decodeFromString(AppSettingsSnapshot.serializer(), encoded)
         assertEquals(original.vibeRadioConfig, decoded.vibeRadioConfig)
+    }
+
+    @Test
+    fun recentHeardSeeds_autoSeedsHarmonicMixAndVibePresets() {
+        val recentPrimary = testTrack(10L, title = "Recent Night", artist = "A1", genre = "Deep House", bpm = 122, musicalKey = "8A")
+            .copy(lastPlayedAt = 5000L)
+        val recentSecondary = testTrack(11L, title = "Recent Two", artist = "A2", genre = "House", bpm = 124, musicalKey = "9A")
+            .copy(lastPlayedAt = 4000L)
+        val compat = testTrack(12L, title = "Harmonic Match", artist = "A3", genre = "Deep House", bpm = 121, musicalKey = "8B")
+        val clash = testTrack(13L, title = "Clashing Noise", artist = "A4", genre = "Death Metal", bpm = 178, musicalKey = "2A")
+        val library = listOf(clash, compat, recentSecondary, recentPrimary)
+
+        val seeds = QueueFlowOrganizer.resolveRecentHeardSeeds(
+            tracks = library,
+            currentTrack = null,
+            recentTrackIds = listOf(10L, 11L)
+        )
+        assertEquals(listOf(10L, 11L), seeds.map { it.id })
+
+        val harmonicScores = QueueFlowOrganizer.scoreQuickVibeCandidates(
+            preset = QuickVibePreset.HARMONIC_MATCH,
+            tracks = library,
+            seedTrack = seeds.firstOrNull(),
+            recentSeeds = seeds
+        )
+        assertEquals(10L, harmonicScores.first().track.id)
+        val compatScore = harmonicScores.first { it.track.id == 12L }.score
+        val clashScore = harmonicScores.first { it.track.id == 13L }.score
+        assertTrue("Expected compatible score ($compatScore) > clash score ($clashScore)", compatScore > clashScore)
+
+        val sortedByHistory = QueueFlowOrganizer.sortByRecentHeardSeeds(listOf(clash, compat), seeds)
+        assertEquals(12L, sortedByHistory.first().id)
+
+        val newPresets = listOf(
+            QuickVibePreset.MOODY_SOUL,
+            QuickVibePreset.CLUB_GROOVE,
+            QuickVibePreset.ACOUSTIC_UNPLUGGED,
+            QuickVibePreset.MORNING_WARMUP,
+            QuickVibePreset.THROWBACK_CLASSICS
+        )
+        newPresets.forEach { preset ->
+            val built = QueueFlowOrganizer.buildQuickVibeQueue(
+                preset = preset,
+                tracks = library,
+                recentSeeds = seeds,
+                limit = 4,
+                random = Random(3)
+            )
+            assertEquals(4, built.size)
+        }
+    }
+
+    @Test
+    fun applyHarmonicSeedToConditions_populatesAndResetsAllHarmonicFilters() {
+        val seed = testTrack(50L, title = "Seed Anthem", artist = "Luna", genre = "Techno", bpm = 128, musicalKey = "8A")
+        val initial = listOf(
+            SmartCondition(id = "c_seed", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = "50"),
+            SmartCondition(id = "c_artist", field = SmartField.ARTIST, operator = SmartOperator.CONTAINS, value = "Luna"),
+            SmartCondition(id = "c_vibe", field = SmartField.PRIMARY_VIBE, operator = SmartOperator.EQUALS, value = ""),
+            SmartCondition(id = "c_key", field = SmartField.CAMELOT_KEY, operator = SmartOperator.EQUALS, value = ""),
+            SmartCondition(id = "c_bpm", field = SmartField.EFFECTIVE_BPM, operator = SmartOperator.BETWEEN, value = ""),
+            SmartCondition(id = "c_energy", field = SmartField.VIBE_ENERGY, operator = SmartOperator.BETWEEN, value = ""),
+            SmartCondition(id = "c_valence", field = SmartField.VIBE_VALENCE, operator = SmartOperator.BETWEEN, value = ""),
+            SmartCondition(id = "c_groove", field = SmartField.VIBE_GROOVE, operator = SmartOperator.BETWEEN, value = ""),
+            SmartCondition(id = "c_acoustic", field = SmartField.VIBE_ACOUSTICNESS, operator = SmartOperator.BETWEEN, value = ""),
+            SmartCondition(id = "c_nocturnal", field = SmartField.VIBE_NOCTURNAL, operator = SmartOperator.BETWEEN, value = "")
+        )
+
+        val populated = QueueFlowOrganizer.applyHarmonicSeedToConditions(initial, seed)
+        val byId = populated.associateBy { it.id }
+
+        assertEquals("Luna", byId["c_artist"]?.value)
+        assertTrue(byId["c_vibe"]?.value?.isNotBlank() == true)
+        assertEquals(SmartOperator.EQUALS, byId["c_key"]?.operator)
+        assertEquals("8A", byId["c_key"]?.value)
+        assertEquals("115", byId["c_bpm"]?.value)
+        assertEquals("141", byId["c_bpm"]?.secondValue)
+        listOf("c_energy", "c_valence", "c_groove", "c_acoustic", "c_nocturnal").forEach { id ->
+            val lo = byId[id]?.value?.toIntOrNull()
+            val hi = byId[id]?.secondValue?.toIntOrNull()
+            assertTrue("Expected numeric BETWEEN bounds for $id ($lo..$hi)", lo != null && hi != null && lo in 0..100 && hi in lo..100)
+        }
+
+        val cleared = QueueFlowOrganizer.applyHarmonicSeedToConditions(populated, null)
+        val clearedById = cleared.associateBy { it.id }
+        assertEquals("Luna", clearedById["c_artist"]?.value)
+        assertEquals("", clearedById["c_vibe"]?.value)
+        assertEquals("", clearedById["c_key"]?.value)
+        assertEquals("0", clearedById["c_bpm"]?.value)
+        assertEquals("220", clearedById["c_bpm"]?.secondValue)
+        listOf("c_energy", "c_valence", "c_groove", "c_acoustic", "c_nocturnal").forEach { id ->
+            assertEquals("0", clearedById[id]?.value)
+            assertEquals("100", clearedById[id]?.secondValue)
+        }
+    }
+
+    @Test
+    fun homeLayoutMode_showsVibeTrackLists_dependsOnLayout() {
+        assertTrue(HomeLayoutMode.EDITORIAL.showsVibeTrackLists())
+        assertTrue(HomeLayoutMode.SHOWCASE.showsVibeTrackLists())
+        assertTrue(HomeLayoutMode.COMPACT_FEED.showsVibeTrackLists())
+        assertTrue(HomeLayoutMode.CURATED_STACK.showsVibeTrackLists())
+        assertFalse(HomeLayoutMode.MINIMAL.showsVibeTrackLists())
+        assertFalse(HomeLayoutMode.DASHBOARD.showsVibeTrackLists())
     }
 }
 

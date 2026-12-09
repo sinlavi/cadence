@@ -122,6 +122,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -381,6 +382,13 @@ fun LyricsScreen(
     val lines = if (syncState.trackId == trackId) syncState.lines else emptyList()
     val isCurrentPlayingTrack = playback.currentTrack?.id == trackId
     val activeLineIdx = if (syncState.trackId == trackId) syncState.activeLineIndex else -1
+    var focusedLineIdx by remember(trackId) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(activeLineIdx) {
+        if (activeLineIdx >= 0) {
+            focusedLineIdx = null
+        }
+    }
 
     BackHandler(enabled = shareSelectionMode || (!startInEditor && editorMode != 0)) {
         when {
@@ -1333,6 +1341,12 @@ fun LyricsScreen(
                                 dismissTag = "lyrics_unsynced_hint_dismiss_btn"
                             )
                         }
+                        val abStart = if (isCurrentPlayingTrack) playback.abLoopStartMs else null
+                        val abEnd = if (isCurrentPlayingTrack) playback.abLoopEndMs else null
+                        val abStartLineIdx = remember(lines, abStart) {
+                            if (abStart == null) -1
+                            else lines.indexOfFirst { it.timeMs != null && abs(it.timeMs - abStart) <= 250L }
+                        }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -1362,6 +1376,7 @@ fun LyricsScreen(
                             val reduceMotion = ext.isLiteSpeed || ext.config.reducedMotion
                             itemsIndexed(lines, key = { idx, l -> "${l.id}_$idx" }, contentType = { _, _ -> "lyric_line" }) { idx, line ->
                                 val isActive = idx == activeLineIdx
+                                val isFocused = if (focusedLineIdx != null) idx == focusedLineIdx else isActive
                                 val isPassed = activeLineIdx >= 0 && idx < activeLineIdx
                                 val isSharePicked = idx in selectedShareIndices
                                 val isSearchMatch = trimmedLyricQ.isNotBlank() && line.text.contains(trimmedLyricQ, ignoreCase = true)
@@ -1369,21 +1384,21 @@ fun LyricsScreen(
                                 val animatedCardColor = when {
                                     isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.24f)
                                     isSearchMatch -> highlightColor.copy(alpha = 0.24f)
-                                    isActive -> highlightColor.copy(alpha = 0.16f)
+                                    isFocused -> highlightColor.copy(alpha = 0.16f)
                                     else -> Color.Transparent
                                 }
                                 val animatedBorderColor = when {
                                     isSharePicked -> MaterialTheme.colors.primary.copy(alpha = 0.50f)
-                                    isActive -> highlightColor.copy(alpha = 0.34f)
+                                    isFocused -> highlightColor.copy(alpha = 0.34f)
                                     else -> Color.Transparent
                                 }
                                 val animatedTextColor = when {
                                     isSharePicked -> primaryTextColor
-                                    isActive -> highlightColor
+                                    isFocused -> highlightColor
                                     else -> primaryTextColor
                                 }
                                 val lineAlpha = when {
-                                    isSharePicked || isSearchMatch || isActive -> 1f
+                                    isSharePicked || isSearchMatch || isFocused -> 1f
                                     !syncState.isSynced -> 0.88f
                                     distance == 1 -> 0.78f
                                     isPassed -> 0.44f
@@ -1397,26 +1412,44 @@ fun LyricsScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer { alpha = lineAlpha }
+                                        .onFocusChanged { focusState ->
+                                            if (focusState.isFocused && line.timeMs != null) {
+                                                focusedLineIdx = idx
+                                            }
+                                        }
                                         .combinedClickable(
                                             onClick = {
                                                 if (shareSelectionMode) {
                                                     toggleShareLine(idx)
                                                 } else if (line.timeMs != null) {
+                                                    focusedLineIdx = idx
                                                     engine.seekToLine(line, track)
                                                 }
                                             },
                                             onLongClick = { toggleShareLine(idx) }
                                         )
+                                        .testTag("lyrics_line_row_$idx")
                                 ) {
                                     val lineTextAlign = if (centerAligned) TextAlign.Center else TextAlign.Start
                                     val lineColAlign = if (centerAligned) Alignment.CenterHorizontally else Alignment.Start
-                                    val abStart = playback.abLoopStartMs
-                                    val abEnd = playback.abLoopEndMs
-                                    val isThisLineLooped = isCurrentPlayingTrack &&
-                                        line.timeMs != null &&
-                                        abStart != null &&
-                                        abEnd != null &&
-                                        abs(abStart - line.timeMs) <= 250L
+                                    val lineTimeMs = line.timeMs
+                                    val isPointA = lineTimeMs != null && abStart != null && (
+                                        idx == abStartLineIdx ||
+                                            (abStartLineIdx < 0 && abs(lineTimeMs - abStart) <= 250L)
+                                        )
+                                    val isAfterA = lineTimeMs != null && abStart != null && !isPointA && (
+                                        (abStartLineIdx >= 0 && idx > abStartLineIdx) ||
+                                            (abStartLineIdx < 0 && lineTimeMs > abStart + 250L)
+                                        )
+                                    val lineEndMs = if (lineTimeMs != null) {
+                                        val nextTimedStart = lines.drop(idx + 1).firstOrNull { it.timeMs != null }?.timeMs
+                                        val rawEnd = nextTimedStart ?: (lineTimeMs + 4500L)
+                                        val bounded = if (syncState.durationMs > lineTimeMs) rawEnd.coerceAtMost(syncState.durationMs) else rawEnd
+                                        bounded.coerceAtLeast(lineTimeMs + 500L)
+                                    } else 0L
+                                    val isPointB = isAfterA && abEnd != null && abs(abEnd - lineEndMs) <= 250L
+                                    val showBButton = isAfterA
+                                    val isAbPointHighlighted = isPointA || isPointB
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1424,7 +1457,7 @@ fun LyricsScreen(
                                         horizontalAlignment = lineColAlign
                                     ) {
                                         AnimatedVisibility(
-                                            visible = line.timeMs != null && (isActive || isThisLineLooped) && !shareSelectionMode,
+                                            visible = lineTimeMs != null && isFocused && !shareSelectionMode,
                                             enter = if (reduceMotion) androidx.compose.animation.EnterTransition.None else fadeIn(tween(110)),
                                             exit = if (reduceMotion) androidx.compose.animation.ExitTransition.None else fadeOut(tween(90))
                                         ) {
@@ -1433,7 +1466,7 @@ fun LyricsScreen(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 modifier = Modifier.padding(bottom = 2.dp)
                                             ) {
-                                                line.timeMs?.let { ts ->
+                                                lineTimeMs?.let { ts ->
                                                     Text(
                                                         text = LrcParser.formatTimestamp(ts),
                                                         fontFamily = JetBrainsMonoFamily,
@@ -1441,43 +1474,58 @@ fun LyricsScreen(
                                                         color = highlightColor
                                                     )
                                                 }
-                                                if (isCurrentPlayingTrack && line.timeMs != null) {
+                                                if (lineTimeMs != null && (isCurrentPlayingTrack || track != null)) {
+                                                    val btnLabel = if (showBButton) "B" else "A"
+                                                    val btnDesc = when {
+                                                        isPointA -> "Clear A-B loop point A"
+                                                        isPointB -> "Stop A-B loop"
+                                                        showBButton -> "Set B loop end"
+                                                        else -> "Set A loop start"
+                                                    }
                                                     Surface(
                                                         shape = RoundedCornerShape(10.dp),
-                                                        color = if (isThisLineLooped) highlightColor.copy(alpha = 0.22f) else ext.tonalSurface.copy(alpha = 0.65f),
-                                                        border = if (isThisLineLooped) BorderStroke(0.8.dp, highlightColor) else null,
+                                                        color = if (isAbPointHighlighted) highlightColor.copy(alpha = 0.22f) else ext.tonalSurface.copy(alpha = 0.65f),
+                                                        border = if (isAbPointHighlighted) BorderStroke(0.8.dp, highlightColor) else null,
                                                         modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
                                                             .clip(RoundedCornerShape(10.dp))
-                                                            .clickable {
-                                                                if (isThisLineLooped) {
-                                                                    viewModel.container.playerConnection.clearAbLoop()
-                                                                    viewModel.showMessage("Stopped line loop.")
-                                                                } else {
-                                                                    val startMs = line.timeMs
-                                                                    val nextLineStart = lines.getOrNull(idx + 1)?.timeMs
-                                                                    val trackDur = syncState.durationMs.coerceAtLeast(startMs + 2500L)
-                                                                    val endMs = (nextLineStart ?: (startMs + 4500L)).coerceAtMost(trackDur)
-                                                                    viewModel.container.playerConnection.setAbLoopRange(startMs, endMs)
-                                                                    viewModel.showMessage("Looping line • tap again to stop.")
+                                                            .clickable(onClickLabel = btnDesc) {
+                                                                val pc = viewModel.container.playerConnection
+                                                                if (!isCurrentPlayingTrack && track != null) {
+                                                                    pc.playTracks(listOf(track!!), 0)
+                                                                }
+                                                                when {
+                                                                    isPointA || isPointB -> {
+                                                                        pc.clearAbLoop()
+                                                                        viewModel.showMessage("Cleared A-B loop.")
+                                                                    }
+                                                                    showBButton && abStart != null -> {
+                                                                        pc.setAbLoopRange(abStart, lineEndMs)
+                                                                        viewModel.showMessage("A-B loop active.")
+                                                                    }
+                                                                    else -> {
+                                                                        pc.setAbLoopStartAt(lineTimeMs)
+                                                                        viewModel.showMessage("Point A set • focus a later line and tap B.")
+                                                                    }
                                                                 }
                                                             }
-                                                            .testTag("lyrics_line_loop_btn_$idx")
+                                                            .testTag("lyrics_line_ab_loop_btn_$idx")
                                                     ) {
                                                         Row(
                                                             verticalAlignment = Alignment.CenterVertically,
                                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                         ) {
                                                             Icon(
                                                                 AppIcons.Repeat,
-                                                                contentDescription = if (isThisLineLooped) "Stop looping line" else "Loop this line",
-                                                                tint = if (isThisLineLooped) highlightColor else subtleTextColor,
+                                                                contentDescription = btnDesc,
+                                                                tint = if (isAbPointHighlighted) highlightColor else subtleTextColor,
                                                                 modifier = Modifier.size(12.dp)
                                                             )
                                                             Text(
-                                                                text = if (isThisLineLooped) "LOOPING" else "LOOP",
+                                                                text = btnLabel,
                                                                 style = MaterialTheme.typography.overline,
-                                                                color = if (isThisLineLooped) highlightColor else subtleTextColor
+                                                                color = if (isAbPointHighlighted) highlightColor else subtleTextColor
                                                             )
                                                         }
                                                     }

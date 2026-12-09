@@ -353,6 +353,9 @@ fun SmartSearchScreen(
     val def by viewModel.smartSearchDef.collectAsStateWithLifecycle()
     val results by viewModel.smartSearchResults.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val playbackHistory by viewModel.playbackHistory.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
 
@@ -363,7 +366,6 @@ fun SmartSearchScreen(
         mutableStateOf(if (harmonyMode) "Harmonic Vibe Mix" else "Smart Search Results")
     }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
-    var djFlowEnabled by rememberSaveable(harmonyMode) { mutableStateOf(harmonyMode) }
 
     val isHarmonicContext = remember(harmonyMode, def.rootGroup) {
         harmonyMode || def.rootGroup.conditions.any {
@@ -376,12 +378,43 @@ fun SmartSearchScreen(
             )
         }
     }
+    val djFlowEnabled = isHarmonicContext
 
-    val displayedResults = remember(results, djFlowEnabled) {
-        if (djFlowEnabled && results.size > 2) {
-            QueueFlowOrganizer.organizeMagicDjFlow(results, currentIndex = 0)
+    val hasExplicitHarmonicSeed = remember(def.rootGroup) {
+        def.rootGroup.conditions.any {
+            it.field == SmartField.HARMONIC_SEED && it.value.isNotBlank()
+        }
+    }
+
+    val recentHeardSeeds = remember(allTracks, playback.currentTrack, playbackHistory, settings.lastPlayedTrackId) {
+        val recentIds = buildList {
+            playbackHistory.asSequence()
+                .filter { !it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            playbackHistory.asSequence()
+                .filter { it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            if (settings.lastPlayedTrackId > 0L) add(settings.lastPlayedTrackId)
+        }
+        QueueFlowOrganizer.resolveRecentHeardSeeds(
+            tracks = allTracks,
+            currentTrack = playback.currentTrack,
+            recentTrackIds = recentIds
+        )
+    }
+
+    val displayedResults = remember(results, djFlowEnabled, hasExplicitHarmonicSeed, recentHeardSeeds) {
+        val base = if (djFlowEnabled && !hasExplicitHarmonicSeed && recentHeardSeeds.isNotEmpty()) {
+            QueueFlowOrganizer.sortByRecentHeardSeeds(results, recentHeardSeeds)
         } else {
             results
+        }
+        if (djFlowEnabled && base.size > 2) {
+            QueueFlowOrganizer.organizeMagicDjFlow(base, currentIndex = 0)
+        } else {
+            base
         }
     }
 
@@ -668,16 +701,9 @@ fun SmartSearchScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.End,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    CadenceFilterChip(
-                                        selected = djFlowEnabled,
-                                        onClick = { djFlowEnabled = !djFlowEnabled },
-                                        label = "Harmonic DJ Flow",
-                                        leadingIcon = AppIcons.Tune,
-                                        modifier = Modifier.testTag("harmony_dj_flow_toggle")
-                                    )
                                     Text(
                                         text = "${displayedResults.size} matched",
                                         style = MaterialTheme.typography.caption.tabular(),

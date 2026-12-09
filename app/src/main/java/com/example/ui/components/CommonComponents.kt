@@ -8511,7 +8511,7 @@ fun ChromeBookmarkShortcutChip(
     var menuOpen by remember { mutableStateOf(false) }
     val displayTitle = cleanUiTag(item.title)
     val subtitleText = when (item.kind) {
-        HomeShortcutKind.LAST_TRACK -> if (lastTrack != null) cleanUiTag(lastTrack.artist) else "Resume track"
+        HomeShortcutKind.LAST_TRACK -> if (lastTrack != null) cleanUiTag(lastTrack.artist) else "Current track"
         HomeShortcutKind.LAST_PAGE -> "Recent page"
         HomeShortcutKind.ARTIST -> "Artist"
         HomeShortcutKind.ALBUM -> "Album"
@@ -8737,24 +8737,24 @@ fun ScreenFooterShortcutsSection(
         settings.lastVisitedPageLabel,
         stripUrls
     ) {
-        val lastTrackLabel = lastTrack?.title?.let { TextNormalizer.stripUrlsForDisplay(it, stripUrls) }?.takeIf { it.isNotBlank() } ?: "Last Track"
+        val lastTrackLabel = lastTrack?.title?.let { TextNormalizer.stripUrlsForDisplay(it, stripUrls) }?.takeIf { it.isNotBlank() } ?: "Current Track"
         val lastPageLabel = settings.lastVisitedPageLabel.takeIf {
             settings.lastVisitedPageKey.isNotBlank() && it.isNotBlank()
-        } ?: "Last Page"
+        } ?: "Recent Page"
         val dynamic = listOf(
-            HomeShortcutItem(
-                id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
-                kind = HomeShortcutKind.LAST_TRACK,
-                title = lastTrackLabel,
-                targetKey = "last_track",
-                extraMeta = lastTrack?.id?.toString().orEmpty()
-            ),
             HomeShortcutItem(
                 id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
                 kind = HomeShortcutKind.LAST_PAGE,
                 title = lastPageLabel,
                 targetKey = "last_page",
                 extraMeta = settings.lastVisitedPageKey
+            ),
+            HomeShortcutItem(
+                id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
+                kind = HomeShortcutKind.LAST_TRACK,
+                title = lastTrackLabel,
+                targetKey = "last_track",
+                extraMeta = lastTrack?.id?.toString().orEmpty()
             )
         )
         val merged = HomeShortcutSorter.mergeWithDefaults(settings.homeShortcuts, dynamic).map { item ->

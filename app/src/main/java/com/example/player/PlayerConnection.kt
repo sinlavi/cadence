@@ -606,6 +606,13 @@ class PlayerConnection(
     }
 
     fun seekTo(positionMs: Long) {
+        if (demoQueueTracks.isNotEmpty() || _uiState.value.currentTrack?.isDemoTrack() == true) {
+            val maxDur = _progressState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+            val clamped = positionMs.coerceIn(0L, maxDur)
+            lastManualSeekAtMs = System.currentTimeMillis()
+            _progressState.value = _progressState.value.copy(positionMs = clamped)
+            return
+        }
         withConnectedController { mc ->
             if (mc.playbackState == Player.STATE_IDLE && mc.mediaItemCount > 0) {
                 mc.prepare()
@@ -675,17 +682,29 @@ class PlayerConnection(
 
     fun setAbLoopRange(startMs: Long, endMs: Long) {
         if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
-        val mc = controller ?: return
         val safeStart = startMs.coerceAtLeast(0L)
         val safeEnd = endMs.coerceAtLeast(safeStart + 500L)
-        lastManualSeekAtMs = System.currentTimeMillis()
-        mc.seekTo(safeStart)
-        if (!mc.isPlaying) {
-            if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
-            mc.play()
+        val mc = controller
+        if (mc != null) {
+            lastManualSeekAtMs = System.currentTimeMillis()
+            mc.seekTo(safeStart)
+            if (!mc.isPlaying) {
+                if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+                mc.play()
+            }
         }
         _uiState.value = _uiState.value.copy(abLoopStartMs = safeStart, abLoopEndMs = safeEnd)
         _progressState.value = _progressState.value.copy(positionMs = safeStart)
+    }
+
+    fun setAbLoopStartAt(startMs: Long) {
+        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
+        val safeStart = startMs.coerceAtLeast(0L)
+        val cur = _uiState.value
+        _uiState.value = cur.copy(
+            abLoopStartMs = safeStart,
+            abLoopEndMs = cur.abLoopEndMs?.takeIf { it > safeStart + 500L }
+        )
     }
 
     fun updateAbLoopRange(startMs: Long, endMs: Long) {

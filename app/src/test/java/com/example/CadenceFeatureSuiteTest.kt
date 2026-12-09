@@ -144,9 +144,9 @@ class CadenceFeatureSuiteTest {
         val sorted = HomeShortcutSorter.sortActiveShortcuts(items)
         assertEquals(4, sorted.size)
         assertEquals("Discovery", sorted[0].title) // pinned always first
-        assertEquals("Unplayed", sorted[1].title)  // highest useCount next
-        assertEquals(HomeShortcutKind.LAST_TRACK, sorted[2].kind) // context boost + defaultOrder 0
-        assertEquals(HomeShortcutKind.LAST_PAGE, sorted[3].kind)  // context boost + defaultOrder 1
+        assertEquals(HomeShortcutKind.LAST_PAGE, sorted[1].kind) // protected #1: Recent Page
+        assertEquals(HomeShortcutKind.LAST_TRACK, sorted[2].kind) // protected #2: Current Track
+        assertEquals("Unplayed", sorted[3].title)  // highest useCount after protected shortcuts
     }
 
     @Test

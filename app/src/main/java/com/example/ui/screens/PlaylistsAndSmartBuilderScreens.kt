@@ -2,14 +2,17 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -122,6 +125,7 @@ import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
 import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.player.MusicalKeyInfo
+import com.example.player.QueueFlowOrganizer
 import com.example.player.VibeAnalyzer
 import com.example.player.VibeCategory
 import com.example.player.WhiteNoiseEngine
@@ -1450,7 +1454,45 @@ internal fun RuleGroupEditorCard(
             }
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
-            group.conditions.forEachIndexed { idx, cond ->
+            val indexedConditions = group.conditions.withIndex().toList()
+            val nonHarmonyIndexed = indexedConditions.filter { it.value.field !in QueueFlowOrganizer.HARMONIC_FILTER_FIELDS }
+            val harmonyIndexed = indexedConditions.filter { it.value.field in QueueFlowOrganizer.HARMONIC_FILTER_FIELDS }
+            val seedValue = group.conditions.firstOrNull { it.field == SmartField.HARMONIC_SEED }?.value?.trim().orEmpty()
+            var harmonyAccordionExpanded by rememberSaveable(group.id) { mutableStateOf(seedValue.isBlank()) }
+            LaunchedEffect(seedValue) {
+                harmonyAccordionExpanded = seedValue.isBlank()
+            }
+
+            fun updateConditionAt(origIdx: Int, updated: SmartCondition) {
+                val old = group.conditions.getOrNull(origIdx)
+                val next = group.conditions.toMutableList()
+                val activeSeedTrack = (if (updated.field == SmartField.HARMONIC_SEED) {
+                    updated.value.trim().toLongOrNull()
+                } else {
+                    next.firstOrNull { it.field == SmartField.HARMONIC_SEED }?.value?.trim()?.toLongOrNull()
+                })?.let { seedId -> allTracks.firstOrNull { it.id == seedId } }
+
+                val finalUpdated = if (
+                    old != null &&
+                    old.field != updated.field &&
+                    updated.field in QueueFlowOrganizer.HARMONIC_FILTER_FIELDS &&
+                    activeSeedTrack != null
+                ) {
+                    QueueFlowOrganizer.applyHarmonicSeedToCondition(updated, VibeAnalyzer.analyze(activeSeedTrack))
+                } else {
+                    updated
+                }
+                next[origIdx] = finalUpdated
+
+                val finalConditions = if (updated.field == SmartField.HARMONIC_SEED) {
+                    QueueFlowOrganizer.applyHarmonicSeedToConditions(next, activeSeedTrack)
+                } else {
+                    next
+                }
+                onChange(group.copy(conditions = finalConditions))
+            }
+
+            nonHarmonyIndexed.forEach { (origIdx, cond) ->
                 val suggestions = remember(cond.field, suggestionsProvider) {
                     suggestionsProvider?.invoke(cond.field).orEmpty()
                 }
@@ -1461,24 +1503,111 @@ internal fun RuleGroupEditorCard(
                     condition = cond,
                     suggestions = suggestions,
                     indexedSuggestions = indexedSuggestions,
-                    autoFocusOnMount = autoFocusEmptyField && idx == firstEmptyConditionIdx,
+                    autoFocusOnMount = autoFocusEmptyField && origIdx == firstEmptyConditionIdx,
                     allTracks = allTracks,
                     currentTrackId = currentTrackId,
                     playlists = playlists,
                     playlistCoverMap = playlistCoverMap,
                     onLoadPlaylistTracks = onLoadPlaylistTracks,
-                    onUpdate = { updated ->
-                        val next = group.conditions.toMutableList()
-                        next[idx] = updated
-                        onChange(group.copy(conditions = next))
-                    },
+                    onUpdate = { updated -> updateConditionAt(origIdx, updated) },
                     onDelete = {
                         val next = group.conditions.toMutableList()
-                        next.removeAt(idx)
+                        next.removeAt(origIdx)
                         onChange(group.copy(conditions = next))
                     }
                 )
                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
+            }
+
+            if (harmonyIndexed.isNotEmpty()) {
+                Surface(
+                    color = ext.tonalSurface.copy(alpha = 0.55f),
+                    elevation = 0.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("harmony_filters_accordion")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable { harmonyAccordionExpanded = !harmonyAccordionExpanded }
+                                .padding(horizontal = hPad, vertical = CadenceSpacing.sm)
+                                .testTag("harmony_filters_accordion_header")
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Harmony & Vibe Filters (${harmonyIndexed.size})",
+                                    style = MaterialTheme.typography.subtitle2,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (seedValue.isNotBlank()) {
+                                        if (harmonyAccordionExpanded) "Auto-filled from seed • tap to collapse"
+                                        else "Auto-filled from seed • tap to customize"
+                                    } else {
+                                        "Mood, Camelot key, BPM & vibe sliders"
+                                    },
+                                    style = MaterialTheme.typography.caption,
+                                    color = ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(CadenceSpacing.sm))
+                            Icon(
+                                imageVector = if (harmonyAccordionExpanded) AppIcons.ExpandLess else AppIcons.ExpandMore,
+                                contentDescription = if (harmonyAccordionExpanded) "Collapse harmony filters" else "Expand harmony filters",
+                                tint = MaterialTheme.colors.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                        AnimatedVisibility(
+                            visible = harmonyAccordionExpanded,
+                            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
+                            exit = fadeOut(tween(120)) + shrinkVertically(tween(180))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(bg)
+                                    .testTag("harmony_filters_accordion_content")
+                            ) {
+                                harmonyIndexed.forEach { (origIdx, cond) ->
+                                    val suggestions = remember(cond.field, suggestionsProvider) {
+                                        suggestionsProvider?.invoke(cond.field).orEmpty()
+                                    }
+                                    val indexedSuggestions = remember(cond.field, indexedSuggestionsProvider) {
+                                        indexedSuggestionsProvider?.invoke(cond.field).orEmpty()
+                                    }
+                                    ConditionRowEditor(
+                                        condition = cond,
+                                        suggestions = suggestions,
+                                        indexedSuggestions = indexedSuggestions,
+                                        autoFocusOnMount = autoFocusEmptyField && origIdx == firstEmptyConditionIdx,
+                                        allTracks = allTracks,
+                                        currentTrackId = currentTrackId,
+                                        playlists = playlists,
+                                        playlistCoverMap = playlistCoverMap,
+                                        onLoadPlaylistTracks = onLoadPlaylistTracks,
+                                        onUpdate = { updated -> updateConditionAt(origIdx, updated) },
+                                        onDelete = {
+                                            val next = group.conditions.toMutableList()
+                                            next.removeAt(origIdx)
+                                            onChange(group.copy(conditions = next))
+                                        }
+                                    )
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             group.childGroups.forEachIndexed { gIdx, child ->

@@ -73,8 +73,6 @@ import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import com.example.player.QuickVibePreset
-import com.example.player.TrackVibeProfile
-import com.example.player.WhiteNoiseEngine
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -125,8 +123,6 @@ import com.example.data.db.FolderSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.TrackEntity
-import com.example.data.db.isDemoTrack
-import com.example.ui.viewmodel.VibeBatchScanState
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -180,14 +176,13 @@ private val HOME_LOSSLESS_FORMATS = setOf("FLAC", "ALAC", "WAV", "AIFF", "APE")
 
 private fun androidx.compose.foundation.lazy.LazyListScope.homeQuickVibesItem(
     hPad: Dp,
-    currentTrackVibe: TrackVibeProfile?,
-    missingVibeTagCount: Int,
-    vibeBatchScan: VibeBatchScanState,
-    onSelectPreset: (QuickVibePreset) -> Unit,
-    onScanVibeTags: () -> Unit
+    onSelectPreset: (QuickVibePreset) -> Unit
 ) {
     item(key = "home_quick_vibes") {
         val ext = LocalCadenceTheme.current
+        val quickVibePresets = remember {
+            QuickVibePreset.entries.filter { it != QuickVibePreset.HARMONIC_MATCH }
+        }
         CadenceSectionHeader(
             title = "Quick Vibes & Roulette",
             hPad = hPad,
@@ -201,29 +196,21 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeQuickVibesItem(
                 .fillMaxWidth()
                 .testTag("home_quick_vibes_row")
         ) {
-            items(QuickVibePreset.entries, key = { it.id }, contentType = { "quick_vibe" }) { preset ->
+            items(quickVibePresets, key = { it.id }, contentType = { "quick_vibe" }) { preset ->
                 val vibeIcon = when (preset) {
                     QuickVibePreset.HARMONIC_MATCH -> AppIcons.Tune
                     QuickVibePreset.LATE_NIGHT -> AppIcons.NightsStay
                     QuickVibePreset.HIGH_ENERGY -> AppIcons.Bolt
                     QuickVibePreset.FEEL_GOOD -> AppIcons.Celebration
+                    QuickVibePreset.MOODY_SOUL -> AppIcons.Waves
+                    QuickVibePreset.CLUB_GROOVE -> AppIcons.GraphicEq
                     QuickVibePreset.DEEP_FOCUS -> AppIcons.Spa
+                    QuickVibePreset.ACOUSTIC_UNPLUGGED -> AppIcons.MusicNote
+                    QuickVibePreset.MORNING_WARMUP -> AppIcons.BrightnessMedium
+                    QuickVibePreset.THROWBACK_CLASSICS -> AppIcons.History
                     QuickVibePreset.HI_RES_AUDIOPHILE -> AppIcons.HighQuality
                     QuickVibePreset.HIDDEN_GEMS -> AppIcons.AutoAwesome
                     QuickVibePreset.ROULETTE -> AppIcons.Shuffle
-                }
-                val dynamicSubtitle = if (preset == QuickVibePreset.HARMONIC_MATCH && currentTrackVibe != null) {
-                    buildString {
-                        append("Matches ")
-                        val parts = buildList {
-                            currentTrackVibe.keyInfo?.let { add(it.standardLabel) }
-                            if (currentTrackVibe.effectiveBpm > 0) add("${currentTrackVibe.effectiveBpm} BPM")
-                            if (isEmpty()) add(currentTrackVibe.primaryVibe.shortLabel)
-                        }
-                        append(parts.joinToString(" • "))
-                    }
-                } else {
-                    preset.subtitle
                 }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -258,68 +245,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeQuickVibesItem(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = dynamicSubtitle,
+                                text = preset.subtitle,
                                 style = MaterialTheme.typography.caption,
                                 color = ext.subtleText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                        }
-                    }
-                }
-            }
-            if (missingVibeTagCount > 0 || vibeBatchScan.isScanning) {
-                item(key = "quick_vibe_scan_tags", contentType = { "quick_vibe" }) {
-                    val title = if (vibeBatchScan.isScanning) {
-                        "Scanning BPM & Key"
-                    } else {
-                        "Analyze BPM & Keys"
-                    }
-                    val subtitle = if (vibeBatchScan.isScanning) {
-                        "${vibeBatchScan.scannedCount}/${vibeBatchScan.totalCount} tracks"
-                    } else {
-                        "$missingVibeTagCount tracks untagged"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colors.surface,
-                        border = BorderStroke(0.6.dp, ext.subtleBorder),
-                        elevation = 0.dp,
-                        modifier = Modifier
-                            .widthIn(min = 138.dp, max = 216.dp)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !vibeBatchScan.isScanning) { onScanVibeTags() }
-                            .testTag("quick_vibe_scan_action")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.GraphicEq,
-                                contentDescription = null,
-                                tint = MaterialTheme.colors.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.subtitle2,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
                 }
@@ -406,16 +337,7 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
-    val currentTrackVibe by viewModel.currentTrackVibe.collectAsStateWithLifecycle()
-    val vibeBatchScan by viewModel.vibeBatchScanState.collectAsStateWithLifecycle()
-    val missingVibeTagCount = remember(allTracks) {
-        allTracks.count {
-            it.id > 0L &&
-                !it.isDemoTrack() &&
-                !WhiteNoiseEngine.isWhiteNoiseTrack(it) &&
-                (it.bpm <= 0 || it.musicalKey.isBlank())
-        }
-    }
+    val homeVibeTrackShelves by viewModel.homeVibeTrackShelves.collectAsStateWithLifecycle()
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -486,21 +408,12 @@ fun HomeScreen(
     ) {
         val lastTrackLabel = lastTrack?.title?.let {
             TextNormalizer.stripUrlsForDisplay(it, textPrefs.stripUrlsFromTags)
-        }?.takeIf { it.isNotBlank() } ?: "Last Track"
+        }?.takeIf { it.isNotBlank() } ?: "Current Track"
         val lastPageLabel = settings.lastVisitedPageLabel.takeIf {
             settings.lastVisitedPageKey.isNotBlank() && it.isNotBlank()
-        } ?: "Last Page"
+        } ?: "Recent Page"
 
         val dynamic = buildList {
-            add(
-                HomeShortcutItem(
-                    id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
-                    kind = HomeShortcutKind.LAST_TRACK,
-                    title = lastTrackLabel,
-                    targetKey = "last_track",
-                    extraMeta = lastTrack?.id?.toString().orEmpty()
-                )
-            )
             add(
                 HomeShortcutItem(
                     id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_PAGE, "last_page"),
@@ -508,6 +421,15 @@ fun HomeScreen(
                     title = lastPageLabel,
                     targetKey = "last_page",
                     extraMeta = settings.lastVisitedPageKey
+                )
+            )
+            add(
+                HomeShortcutItem(
+                    id = HomeShortcutSorter.shortcutId(HomeShortcutKind.LAST_TRACK, "last_track"),
+                    kind = HomeShortcutKind.LAST_TRACK,
+                    title = lastTrackLabel,
+                    targetKey = "last_track",
+                    extraMeta = lastTrack?.id?.toString().orEmpty()
                 )
             )
             topHomeArtists.take(3).forEach { art ->
@@ -1339,11 +1261,7 @@ fun HomeScreen(
                             if (totalTrackCount >= 3) {
                                 homeQuickVibesItem(
                                     hPad = hPad,
-                                    currentTrackVibe = currentTrackVibe,
-                                    missingVibeTagCount = missingVibeTagCount,
-                                    vibeBatchScan = vibeBatchScan,
-                                    onSelectPreset = onOpenVibePreset,
-                                    onScanVibeTags = { viewModel.analyzeLibraryVibesMissingTags() }
+                                    onSelectPreset = onOpenVibePreset
                                 )
                             }
                         }
@@ -1561,12 +1479,33 @@ fun HomeScreen(
                 if (totalTrackCount >= 3 && HomeSectionKey.CONTINUE_LISTENING !in sectionsToRender) {
                     homeQuickVibesItem(
                         hPad = hPad,
-                        currentTrackVibe = currentTrackVibe,
-                        missingVibeTagCount = missingVibeTagCount,
-                        vibeBatchScan = vibeBatchScan,
-                        onSelectPreset = onOpenVibePreset,
-                        onScanVibeTags = { viewModel.analyzeLibraryVibesMissingTags() }
+                        onSelectPreset = onOpenVibePreset
                     )
+                }
+
+                if (layoutMode.showsVibeTrackLists() && totalTrackCount >= 3 && homeVibeTrackShelves.isNotEmpty()) {
+                    QuickVibePreset.entries
+                        .filter { it != QuickVibePreset.HARMONIC_MATCH }
+                        .forEach { preset ->
+                            val vibeTracks = homeVibeTrackShelves[preset].orEmpty()
+                            if (vibeTracks.isNotEmpty()) {
+                                item(key = "home_vibe_shelf_${preset.id}") {
+                                    HorizontalTrackShelf(
+                                        title = preset.label,
+                                        tracks = vibeTracks,
+                                        currentTrackId = playback.currentTrack?.id,
+                                        onTrackClick = { idx ->
+                                            viewModel.container.playerConnection.playTracks(vibeTracks, idx)
+                                        },
+                                        onArtistClick = onOpenArtist,
+                                        onTrackMore = onTrackMore,
+                                        actionText = "Open Mix",
+                                        onHeaderAction = { onOpenVibePreset(preset) },
+                                        sectionTestTag = "home_vibe_shelf_${preset.id}"
+                                    )
+                                }
+                            }
+                        }
                 }
 
                 // Full-Width Library Insights Row (Clickable -> InsightsScreen)
@@ -2049,15 +1988,28 @@ private fun HorizontalTrackShelf(
     currentTrackId: Long? = null,
     onTrackClick: (Int) -> Unit,
     onArtistClick: (String) -> Unit,
-    onTrackMore: (TrackEntity) -> Unit
+    onTrackMore: (TrackEntity) -> Unit,
+    actionText: String = "Play all",
+    onHeaderAction: (() -> Unit)? = null,
+    sectionTestTag: String? = null
 ) {
     val ext = LocalCadenceTheme.current
     val haptic = LocalHapticFeedback.current
     val isCompact = LocalIsCompactWidth.current
     val cardWidth = if (isCompact) 124.dp else 138.dp
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = CadenceSpacing.md)) {
-        CadenceSectionHeader(title = title, hPad = hPad, actionText = "Play all", onAction = { onTrackClick(0) })
+    val colModifier = if (sectionTestTag != null) {
+        Modifier.fillMaxWidth().padding(bottom = CadenceSpacing.md).testTag(sectionTestTag)
+    } else {
+        Modifier.fillMaxWidth().padding(bottom = CadenceSpacing.md)
+    }
+    Column(modifier = colModifier) {
+        CadenceSectionHeader(
+            title = title,
+            hPad = hPad,
+            actionText = actionText,
+            onAction = onHeaderAction ?: { onTrackClick(0) }
+        )
         LazyRow(
             contentPadding = PaddingValues(horizontal = hPad),
             horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm)

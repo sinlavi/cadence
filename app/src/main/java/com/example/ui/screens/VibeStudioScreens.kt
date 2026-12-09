@@ -8,23 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
@@ -32,14 +23,11 @@ import androidx.compose.material.Divider
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.MaterialTheme
-import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Surface
-import androidx.compose.material.Switch
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.minimumInteractiveComponentSize
@@ -52,27 +40,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
 import com.example.player.QueueFlowOrganizer
 import com.example.player.QuickVibePreset
 import com.example.player.ScoredVibeTrack
-import com.example.player.VibeAnalyzer
 import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.ArtworkKind
-import com.example.ui.components.CadenceAdaptiveTopBar
-import com.example.ui.components.CadenceButtonDefaults
-import com.example.ui.components.CadenceFilterChip
-import com.example.ui.components.CadenceLibraryPickerScreen
-import com.example.ui.components.EmptyStateView
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
 import com.example.ui.components.cleanUiTag
@@ -80,12 +58,10 @@ import com.example.ui.components.suggestDefaultPlaylistName
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
-import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.theme.tabular
 import com.example.ui.viewmodel.MainViewModel
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VibeDetailScreen(
     presetId: String,
@@ -93,8 +69,6 @@ fun VibeDetailScreen(
     currentTrackId: Long?,
     onBack: () -> Unit,
     onTrackMore: (TrackEntity) -> Unit,
-    onOpenVibeRadio: (Long) -> Unit,
-    onOpenVibeBuilder: () -> Unit,
     onAddToPlaylist: (List<Long>) -> Unit = {},
     onBatchTagEdit: (List<Long>) -> Unit = {},
     onOpenArtist: ((String) -> Unit)? = null,
@@ -104,6 +78,8 @@ fun VibeDetailScreen(
 
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val playbackHistory by viewModel.playbackHistory.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
 
     val preset = remember(presetId) {
@@ -114,35 +90,40 @@ fun VibeDetailScreen(
         allTracks.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
     }
 
-    var customSeedId by rememberSaveable(preset.id) { mutableStateOf<Long?>(null) }
-    var showSeedPicker by remember { mutableStateOf(false) }
-    var djFlowEnabled by rememberSaveable(preset.id) { mutableStateOf(false) }
     var rouletteNonce by rememberSaveable(preset.id) { mutableIntStateOf(0) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
-    val resolvedSeedTrack = remember(preset, playable, customSeedId, currentTrackId, playback.currentTrack) {
-        if (preset != QuickVibePreset.HARMONIC_MATCH) {
-            null
-        } else {
-            val wantedId = customSeedId ?: currentTrackId ?: playback.currentTrack?.id
-            playable.firstOrNull { it.id == wantedId }
-                ?: playable.maxByOrNull { t ->
-                    val p = VibeAnalyzer.analyze(t)
-                    (if (p.keyInfo != null) 4 else 0) +
-                        (if (p.hasTaggedBpm) 3 else 0) +
-                        (if (t.isFavorite) 2 else 0) +
-                        t.playCount.coerceAtMost(5)
-                }
+    val recentHeardIds = remember(playbackHistory, settings.lastPlayedTrackId) {
+        buildList {
+            playbackHistory.asSequence()
+                .filter { !it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            playbackHistory.asSequence()
+                .filter { it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            if (settings.lastPlayedTrackId > 0L) add(settings.lastPlayedTrackId)
         }
     }
 
-    val scoredItems = remember(preset, playable, resolvedSeedTrack, rouletteNonce, djFlowEnabled) {
+    val recentHeardSeeds = remember(playable, playback.currentTrack, recentHeardIds) {
+        QueueFlowOrganizer.resolveRecentHeardSeeds(
+            tracks = playable,
+            currentTrack = playback.currentTrack,
+            recentTrackIds = recentHeardIds
+        )
+    }
+    val resolvedSeedTrack = recentHeardSeeds.firstOrNull()
+
+    val scoredItems = remember(preset, playable, resolvedSeedTrack, recentHeardSeeds, rouletteNonce) {
         QueueFlowOrganizer.scoreQuickVibeCandidates(
             preset = preset,
             tracks = playable,
             seedTrack = resolvedSeedTrack,
             limit = 80,
-            applyDjFlow = djFlowEnabled
+            applyDjFlow = true,
+            recentSeeds = recentHeardSeeds
         )
     }
     val displayedTracks = remember(scoredItems) { scoredItems.map { it.track } }
@@ -179,20 +160,9 @@ fun VibeDetailScreen(
             avgBpm > 0 && topKeys.isNotEmpty() ->
                 "~$avgBpm BPM • ${topKeys.first()}"
             avgBpm > 0 -> "~$avgBpm AVG BPM"
+            !cleanSeedTitle.isNullOrBlank() -> "SEED: $cleanSeedTitle"
             else -> "VIBE MIX"
         }
-    }
-
-    if (showSeedPicker) {
-        VibeSingleTrackPickerModal(
-            title = "Select Harmonic Seed Track",
-            tracks = playable,
-            onSelect = { track ->
-                customSeedId = track.id
-                showSeedPicker = false
-            },
-            onDismiss = { showSeedPicker = false }
-        )
     }
 
     if (showSaveDialog) {
@@ -217,7 +187,6 @@ fun VibeDetailScreen(
         )
     }
 
-    val radioSeedId = resolvedSeedTrack?.id ?: displayedTracks.firstOrNull()?.id ?: -1L
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -266,47 +235,7 @@ fun VibeDetailScreen(
                     }
                 }
             },
-            trackStatusBadgeProvider = { tr -> statusBadgeByTrackId[tr.id] },
-            heroExtraContent = {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    CadenceFilterChip(
-                        selected = djFlowEnabled,
-                        onClick = { djFlowEnabled = !djFlowEnabled },
-                        label = "Harmonic DJ Flow",
-                        leadingIcon = AppIcons.Tune,
-                        modifier = Modifier.testTag("vibe_detail_dj_flow")
-                    )
-                    if (preset == QuickVibePreset.HARMONIC_MATCH) {
-                        CadenceFilterChip(
-                            selected = resolvedSeedTrack != null,
-                            onClick = { showSeedPicker = true },
-                            label = cleanSeedTitle?.let { "Seed: ${it.take(16)}" } ?: "Choose Seed",
-                            leadingIcon = AppIcons.Key,
-                            modifier = Modifier.testTag("vibe_detail_change_seed_btn")
-                        )
-                    }
-                    if (radioSeedId > 0L) {
-                        CadenceFilterChip(
-                            selected = false,
-                            onClick = { onOpenVibeRadio(radioSeedId) },
-                            label = "Vibe Radio",
-                            leadingIcon = AppIcons.Radio,
-                            modifier = Modifier.testTag("vibe_detail_open_radio")
-                        )
-                    }
-                    CadenceFilterChip(
-                        selected = false,
-                        onClick = onOpenVibeBuilder,
-                        label = "Harmony Search",
-                        leadingIcon = AppIcons.AutoAwesome,
-                        modifier = Modifier.testTag("vibe_detail_open_builder")
-                    )
-                }
-            }
+            trackStatusBadgeProvider = { tr -> statusBadgeByTrackId[tr.id] }
         )
     }
 }
@@ -422,27 +351,6 @@ private fun ScoredVibeTrackRow(
 }
 
 @Composable
-private fun VibeSingleTrackPickerModal(
-    title: String,
-    tracks: List<TrackEntity>,
-    onSelect: (TrackEntity) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        CadenceLibraryPickerScreen(
-            title = title,
-            allTracks = tracks,
-            multiSelect = false,
-            onSelectSingle = onSelect,
-            onDismiss = onDismiss
-        )
-    }
-}
-
-@Composable
 private fun SaveVibePlaylistDialog(
     initialName: String,
     trackCount: Int,
@@ -490,7 +398,12 @@ private fun quickVibeIcon(preset: QuickVibePreset) = when (preset) {
     QuickVibePreset.LATE_NIGHT -> AppIcons.NightsStay
     QuickVibePreset.HIGH_ENERGY -> AppIcons.Bolt
     QuickVibePreset.FEEL_GOOD -> AppIcons.Celebration
+    QuickVibePreset.MOODY_SOUL -> AppIcons.Waves
+    QuickVibePreset.CLUB_GROOVE -> AppIcons.GraphicEq
     QuickVibePreset.DEEP_FOCUS -> AppIcons.Spa
+    QuickVibePreset.ACOUSTIC_UNPLUGGED -> AppIcons.MusicNote
+    QuickVibePreset.MORNING_WARMUP -> AppIcons.BrightnessMedium
+    QuickVibePreset.THROWBACK_CLASSICS -> AppIcons.History
     QuickVibePreset.HI_RES_AUDIOPHILE -> AppIcons.HighQuality
     QuickVibePreset.HIDDEN_GEMS -> AppIcons.AutoAwesome
     QuickVibePreset.ROULETTE -> AppIcons.Shuffle

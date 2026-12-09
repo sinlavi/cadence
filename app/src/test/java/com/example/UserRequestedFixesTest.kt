@@ -1,22 +1,39 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.model.HomeShortcutItem
 import com.example.core.model.HomeShortcutKind
+import com.example.core.model.HomeShortcutSorter
+import com.example.core.model.SmartCombinator
+import com.example.core.model.SmartCondition
+import com.example.core.model.SmartField
+import com.example.core.model.SmartOperator
+import com.example.core.model.SmartRuleGroup
 import com.example.core.model.ThemeConfig
 import com.example.data.db.CadenceDatabase
 import com.example.data.db.LyricsEntity
@@ -27,9 +44,12 @@ import com.example.data.db.TrackEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.scanner.LibraryScanner
 import com.example.ui.components.CadenceLibraryPickerScreen
+import com.example.ui.screens.LyricsScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.QueueScreen
+import com.example.ui.screens.RuleGroupEditorCard
 import com.example.ui.screens.ShortcutPickerDialog
+import com.example.ui.screens.ShortcutsSettingsScreen
 import com.example.ui.theme.CadenceTheme
 import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.runBlocking
@@ -257,7 +277,7 @@ class UserRequestedFixesTest {
     }
 
     @Test
-    fun `shortcut picker places selected tab first, preserves category order, and supports cross-category search fab`() {
+    fun `shortcut picker opens on All tab, places Selected first, preserves category order, and uses Select All main fab`() {
         val playlists = listOf(
             com.example.data.db.PlaylistWithCount(id = 1L, name = "Alpha Beats", description = "", createdAt = 0L, updatedAt = 0L, trackCount = 4, totalDurationMs = 400_000L),
             com.example.data.db.PlaylistWithCount(id = 2L, name = "Zeta Chill", description = "", createdAt = 0L, updatedAt = 0L, trackCount = 6, totalDurationMs = 600_000L)
@@ -288,12 +308,25 @@ class UserRequestedFixesTest {
         }
 
         composeRule.waitForIdle()
-        // Selected tab must sit before Playlists tab
+        // Selected tab sits before All tab, which sits before Playlists tab
         val selectedBounds = composeRule.onNodeWithTag("shortcut_picker_tab_selected").getUnclippedBoundsInRoot()
-        val playlistsBounds = composeRule.onNodeWithTag("shortcut_picker_tab_1").getUnclippedBoundsInRoot()
-        assertTrue(selectedBounds.left < playlistsBounds.left)
+        val allBounds = composeRule.onNodeWithTag("shortcut_picker_tab_1").getUnclippedBoundsInRoot()
+        val playlistsBounds = composeRule.onNodeWithTag("shortcut_picker_tab_2").getUnclippedBoundsInRoot()
+        assertTrue(selectedBounds.left < allBounds.left)
+        assertTrue(allBounds.left < playlistsBounds.left)
 
-        // Checking Zeta Chill must NOT float it above Alpha Beats in the Playlists tab
+        // Search FAB was removed; Select All / Deselect is the main FAB
+        composeRule.onNodeWithTag("shortcut_picker_search_fab").assertDoesNotExist()
+        composeRule.onNodeWithTag("shortcut_picker_select_all_fab").assertIsDisplayed()
+
+        // All tab is active by default on open, showing items across categories
+        composeRule.onNodeWithText("Alpha Beats").assertIsDisplayed()
+        composeRule.onNodeWithTag("shortcut_picker_list").performScrollToNode(hasText("Neon Nights"))
+        composeRule.onNodeWithText("Album • Synthwave", substring = true).assertIsDisplayed()
+
+        // Switching to Playlists tab and checking Zeta Chill must NOT float it above Alpha Beats
+        composeRule.onNodeWithTag("shortcut_picker_tab_2").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Zeta Chill").performClick()
         composeRule.waitForIdle()
         val alphaBounds = composeRule.onNodeWithText("Alpha Beats").getUnclippedBoundsInRoot()
@@ -306,10 +339,9 @@ class UserRequestedFixesTest {
         composeRule.onNodeWithText("Zeta Chill").assertIsDisplayed()
         composeRule.onNodeWithText("Alpha Beats").assertDoesNotExist()
 
-        // Search FAB opens All Categories mode so items from Albums are searchable directly
-        composeRule.onNodeWithTag("shortcut_picker_search_fab").performClick()
+        // Switching to All tab allows searching any category directly
+        composeRule.onNodeWithTag("shortcut_picker_tab_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("shortcut_picker_clear_search_all_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("shortcut_picker_search").performTextInput("Neon Nights")
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Album • Synthwave", substring = true).assertIsDisplayed().performClick()
@@ -419,5 +451,204 @@ class UserRequestedFixesTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("queue_menu_delete_0").assertIsDisplayed().performClick()
         assertEquals(insertedId, deletedTrack?.id)
+    }
+
+    @Test
+    fun `shortcuts manager hides removed defaults shows fab and uses pin unpin icons`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        val unplayedId = HomeShortcutSorter.shortcutId(HomeShortcutKind.ACTION, "unplayed")
+        val eqId = HomeShortcutSorter.shortcutId(HomeShortcutKind.TOOL, "eq")
+
+        runBlocking {
+            val base = HomeShortcutSorter.mergeWithDefaults(vm.settings.value.homeShortcuts)
+            val updated = base.map { item ->
+                when (item.id) {
+                    unplayedId -> item.copy(isRemoved = true)
+                    eqId -> item.copy(isPinned = true)
+                    else -> item
+                }
+            }
+            vm.updateSettings { it.copy(homeShortcuts = updated) }
+        }
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                ShortcutsSettingsScreen(viewModel = vm, onBack = {})
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Removed Defaults").assertDoesNotExist()
+        composeRule.onNodeWithTag("add_home_shortcut_button").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithContentDescription("Unpin").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(composeRule.onAllNodesWithContentDescription("Pin to front").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test
+    fun `rule group editor card puts harmony filters in accordion controlled by seed selection`() {
+        val seedTrack = TrackEntity(
+            id = 91L,
+            contentUri = "${DEMO_URI_PREFIX}91",
+            title = "Midnight Techno",
+            artist = "Volt",
+            album = "Club Cut",
+            genre = "Techno",
+            bpm = 128,
+            musicalKey = "8A",
+            durationMs = 210_000L
+        )
+        var latestGroup: SmartRuleGroup? = null
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                var group by remember {
+                    mutableStateOf(
+                        SmartRuleGroup(
+                            id = "harmony_group",
+                            combinator = SmartCombinator.ALL,
+                            conditions = listOf(
+                                SmartCondition(id = "seed", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = ""),
+                                SmartCondition(id = "artist", field = SmartField.ARTIST, operator = SmartOperator.CONTAINS, value = ""),
+                                SmartCondition(id = "vibe", field = SmartField.PRIMARY_VIBE, operator = SmartOperator.EQUALS, value = ""),
+                                SmartCondition(id = "key", field = SmartField.CAMELOT_KEY, operator = SmartOperator.EQUALS, value = ""),
+                                SmartCondition(id = "bpm", field = SmartField.EFFECTIVE_BPM, operator = SmartOperator.BETWEEN, value = ""),
+                                SmartCondition(id = "energy", field = SmartField.VIBE_ENERGY, operator = SmartOperator.BETWEEN, value = "")
+                            )
+                        )
+                    )
+                }
+                androidx.compose.foundation.layout.Column(
+                    modifier = androidx.compose.ui.Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    androidx.compose.material.Button(
+                        onClick = {
+                            val updatedSeed = group.conditions.map { cond ->
+                                if (cond.field == SmartField.HARMONIC_SEED) cond.copy(value = "91") else cond
+                            }
+                            group = group.copy(
+                                conditions = com.example.player.QueueFlowOrganizer.applyHarmonicSeedToConditions(updatedSeed, seedTrack)
+                            )
+                            latestGroup = group
+                        },
+                        modifier = androidx.compose.ui.Modifier.testTag("test_select_seed_btn")
+                    ) {
+                        androidx.compose.material.Text("Select Seed")
+                    }
+                    RuleGroupEditorCard(
+                        group = group,
+                        depth = 0,
+                        onChange = {
+                            group = it
+                            latestGroup = it
+                        },
+                        onRemoveGroup = null,
+                        allTracks = listOf(seedTrack)
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Empty seed => accordion starts expanded, Artist rule stays outside accordion
+        composeRule.onNodeWithTag("harmony_filters_accordion_content").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Artist").performScrollTo().assertIsDisplayed()
+
+        // Selecting seed closes the accordion and auto-fills harmony fields
+        composeRule.onNodeWithTag("test_select_seed_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("harmony_filters_accordion_content").assertDoesNotExist()
+        assertEquals("8A", latestGroup?.conditions?.first { it.field == SmartField.CAMELOT_KEY }?.value)
+        assertEquals("115", latestGroup?.conditions?.first { it.field == SmartField.EFFECTIVE_BPM }?.value)
+        assertEquals("141", latestGroup?.conditions?.first { it.field == SmartField.EFFECTIVE_BPM }?.secondValue)
+
+        // User can manually expand the accordion again via header click
+        composeRule.onNodeWithTag("harmony_filters_accordion_header").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("harmony_filters_accordion_content").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `lyrics screen replaces line loop with focus gated A-B loop button`() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        val insertedId = runBlocking {
+            val id = app.container.database.trackDao().insertNewTracks(
+                listOf(
+                    TrackEntity(
+                        contentUri = "${DEMO_URI_PREFIX}ab_lyrics",
+                        title = "Timed Verse",
+                        artist = "Lyricist",
+                        durationMs = 25_000L
+                    )
+                )
+            ).first()
+            app.container.database.lyricsDao().upsertLyrics(
+                LyricsEntity(
+                    trackId = id,
+                    fallbackKey = "timed verse|lyricist",
+                    plainLyrics = "Line Zero\nLine One\nLine Two\nLine Three",
+                    syncedLrc = "[00:05.00]Line Zero\n[00:10.00]Line One\n[00:15.00]Line Two\n[00:20.00]Line Three",
+                    isSynced = true
+                )
+            )
+            id
+        }
+
+        val track = runBlocking { app.container.database.trackDao().getTrackById(insertedId)!! }
+        vm.container.playerConnection.playTracks(listOf(track), 0)
+        vm.container.playerConnection.clearAbLoop()
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                LyricsScreen(
+                    trackId = insertedId,
+                    startInEditor = false,
+                    viewModel = vm,
+                    artworkPalette = null,
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodesWithText("Line One").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Old single-line loop buttons no longer exist and unfocused lines hide the A-B button
+        composeRule.onNodeWithTag("lyrics_line_loop_btn_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertDoesNotExist()
+
+        // Tap line 1 to focus it -> only line 1 shows A-B loop button labeled "A"
+        composeRule.onNodeWithTag("lyrics_line_row_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertIsDisplayed().assertTextEquals("A")
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_0").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").assertDoesNotExist()
+
+        // Tap A on line 1 -> sets abLoopStartMs to 10_000L
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(10_000L, vm.playbackState.value.abLoopStartMs)
+        assertNull(vm.playbackState.value.abLoopEndMs)
+
+        // Focus line 2 (after A) -> button switches to "B" and line 1 button hides
+        composeRule.onNodeWithTag("lyrics_line_row_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").assertIsDisplayed().assertTextEquals("B")
+
+        // Focus line 0 (before A) -> button shows "A"
+        composeRule.onNodeWithTag("lyrics_line_row_0").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_0").assertIsDisplayed().assertTextEquals("A")
+
+        // Focus line 2 again and tap B -> locks A-B loop from 10s (line 1) to 20s (start of line 3)
+        composeRule.onNodeWithTag("lyrics_line_row_2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").performClick()
+        composeRule.waitForIdle()
+        assertEquals(10_000L, vm.playbackState.value.abLoopStartMs)
+        assertEquals(20_000L, vm.playbackState.value.abLoopEndMs)
     }
 }

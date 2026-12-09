@@ -344,7 +344,11 @@ class AppSettingsAndViewPrefsTest {
         val sorted = HomeShortcutSorter.sortActiveShortcuts(merged, nowMs = now)
         assertFalse(sorted.any { it.id == unplayedId })
         assertEquals(trimmerId, sorted[0].id)
-        assertEquals(eqId, sorted[1].id)
+        val lastTrackIdx = sorted.indexOfFirst { it.id == lastTrackId }
+        val eqIdx = sorted.indexOfFirst { it.id == eqId }
+        val shuffleIdx = sorted.indexOfFirst { it.targetKey == "shuffle_albums" }
+        assertTrue(lastTrackIdx in 1 until eqIdx)
+        assertTrue(eqIdx in 2 until shuffleIdx)
     }
 
     @Test

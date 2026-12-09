@@ -206,6 +206,9 @@ object AppIcons {
     val PushPin by lazy {
         mIcon("PushPin", "M16,12V4h1V2H7v2h1v8l-2,2v2h5.2v6h1.6v-6H18v-2L16,12z")
     }
+    val PushPinOff by lazy {
+        mIcon("PushPinOff", "M16,12V4h1V2H7v2h1v2.59l9.41,9.41H18v-2L16,12zM2.81,2.81L1.39,4.22L8,10.83V12l-2,2v2h5.2v6h1.6v-6h0.37l6.6,6.6l1.41,-1.41L2.81,2.81z")
+    }
     val QueueMusic by lazy {
         mIcon("QueueMusic", "M15,6H3v2h12V6zM15,10H3v2h12V10zM3,16h8v-2H3V16zM17,6v8.18c-0.31,-0.11 -0.65,-0.18 -1,-0.18 -1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3V8h3V6H17z", autoMirror = true)
     }

@@ -500,14 +500,15 @@ fun SelectAllMainFab(
     isClearMode: Boolean,
     onToggleSelectAllOrClear: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentDescription: String = if (isClearMode) "Deselect All" else "Select All"
 ) {
     val ext = LocalCadenceTheme.current
     val gesturePrefs = LocalGesturePrefs.current
     val haptic = LocalHapticFeedback.current
     val containerColor = if (isClearMode) ext.primaryContainer else MaterialTheme.colors.primary
     val contentColor = if (isClearMode) MaterialTheme.colors.primary else MaterialTheme.colors.onPrimary
-    val label = if (isClearMode) "Clear Selection" else "Select All"
+    val label = contentDescription
 
     Surface(
         shape = CircleShape,

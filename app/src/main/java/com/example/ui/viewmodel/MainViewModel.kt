@@ -833,6 +833,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val homeVibeTrackShelves: StateFlow<Map<QuickVibePreset, List<TrackEntity>>> = combine(
+        allTracks.distinctUntilChanged(::tracksSameMixAndStatsStructure).debounceAfterFirst(220),
+        settings.map { it.homeLayoutMode to it.lastPlayedTrackId }.distinctUntilChanged(),
+        playbackState.map { it.currentTrack }.distinctUntilChanged { a, b -> a?.id == b?.id },
+        playbackHistory.debounceAfterFirst(120)
+    ) { tracks, (layoutMode, lastPlayedId), currentTrack, history ->
+        if (!layoutMode.showsVibeTrackLists()) {
+            return@combine emptyMap()
+        }
+        val playable = tracks.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+        if (playable.size < 3) {
+            return@combine emptyMap()
+        }
+        val recentIds = buildList {
+            history.asSequence()
+                .filter { !it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            history.asSequence()
+                .filter { it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            if (lastPlayedId > 0L) add(lastPlayedId)
+        }
+        val recentSeeds = QueueFlowOrganizer.resolveRecentHeardSeeds(
+            tracks = playable,
+            currentTrack = currentTrack,
+            recentTrackIds = recentIds,
+            maxSeeds = 5
+        )
+        val primarySeed = recentSeeds.firstOrNull()
+        val result = LinkedHashMap<QuickVibePreset, List<TrackEntity>>()
+        QuickVibePreset.entries
+            .filter { it != QuickVibePreset.HARMONIC_MATCH }
+            .forEach { preset ->
+                val list = QueueFlowOrganizer.scoreQuickVibeCandidates(
+                    preset = preset,
+                    tracks = playable,
+                    seedTrack = primarySeed,
+                    limit = 15,
+                    applyDjFlow = true,
+                    recentSeeds = recentSeeds
+                ).map { it.track }
+                if (list.isNotEmpty()) {
+                    result[preset] = list
+                }
+            }
+        result
+    }
+        .conflate()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val insightsSummary: StateFlow<InsightsSummaryUiState> = combine(
         allTracks.distinctUntilChanged(::tracksSameMixAndStatsStructure).debounceAfterFirst(220),
         artists.debounceAfterFirst(120),
@@ -1288,44 +1341,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun initSmartSearchForHarmonyBuilder() {
+        val seedTrack = playbackState.value.currentTrack
+            ?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            ?: settings.value.lastPlayedTrackId.takeIf { it > 0L }?.let { lastId ->
+                allTracks.value.firstOrNull { it.id == lastId && !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            }
+        val baseConditions = listOf(
+            SmartCondition(
+                id = "harmony_seed",
+                field = SmartField.HARMONIC_SEED,
+                operator = SmartOperator.EQUALS,
+                value = ""
+            ),
+            SmartCondition(
+                id = "harmony_vibe",
+                field = SmartField.PRIMARY_VIBE,
+                operator = SmartOperator.IS_ANY_OF,
+                value = ""
+            ),
+            SmartCondition(
+                id = "harmony_key",
+                field = SmartField.CAMELOT_KEY,
+                operator = SmartOperator.IS_ANY_OF,
+                value = ""
+            ),
+            SmartCondition(
+                id = "harmony_bpm",
+                field = SmartField.EFFECTIVE_BPM,
+                operator = SmartOperator.BETWEEN,
+                value = "0",
+                secondValue = "220"
+            ),
+            SmartCondition(
+                id = "harmony_energy",
+                field = SmartField.VIBE_ENERGY,
+                operator = SmartOperator.BETWEEN,
+                value = "0",
+                secondValue = "100"
+            )
+        )
         _smartSearchDef.value = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
                 id = "smart_search_root",
                 combinator = SmartCombinator.ALL,
-                conditions = listOf(
-                    SmartCondition(
-                        id = "harmony_seed",
-                        field = SmartField.HARMONIC_SEED,
-                        operator = SmartOperator.EQUALS,
-                        value = ""
-                    ),
-                    SmartCondition(
-                        id = "harmony_vibe",
-                        field = SmartField.PRIMARY_VIBE,
-                        operator = SmartOperator.IS_ANY_OF,
-                        value = ""
-                    ),
-                    SmartCondition(
-                        id = "harmony_key",
-                        field = SmartField.CAMELOT_KEY,
-                        operator = SmartOperator.IS_ANY_OF,
-                        value = ""
-                    ),
-                    SmartCondition(
-                        id = "harmony_bpm",
-                        field = SmartField.EFFECTIVE_BPM,
-                        operator = SmartOperator.BETWEEN,
-                        value = "0",
-                        secondValue = "220"
-                    ),
-                    SmartCondition(
-                        id = "harmony_energy",
-                        field = SmartField.VIBE_ENERGY,
-                        operator = SmartOperator.BETWEEN,
-                        value = "0",
-                        secondValue = "100"
-                    )
-                )
+                conditions = QueueFlowOrganizer.applyHarmonicSeedToConditions(baseConditions, seedTrack)
             ),
             sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
             maxResults = 150
@@ -2285,6 +2344,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resolveRecentHeardSeeds(
+        tracks: List<TrackEntity> = allTracks.value,
+        maxSeeds: Int = 5
+    ): List<TrackEntity> = resolveRecentHeardSeedsWithHistory(
+        tracks = tracks,
+        history = playbackHistory.value,
+        maxSeeds = maxSeeds
+    )
+
+    private fun resolveRecentHeardSeedsWithHistory(
+        tracks: List<TrackEntity>,
+        history: List<PlaybackHistoryEntity>,
+        maxSeeds: Int = 5
+    ): List<TrackEntity> {
+        val recentIds = buildList {
+            history.asSequence()
+                .filter { !it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            history.asSequence()
+                .filter { it.skipped }
+                .map { it.trackId }
+                .forEach { add(it) }
+            val lastId = settings.value.lastPlayedTrackId
+            if (lastId > 0L) add(lastId)
+        }
+        return QueueFlowOrganizer.resolveRecentHeardSeeds(
+            tracks = tracks,
+            currentTrack = playbackState.value.currentTrack,
+            recentTrackIds = recentIds,
+            maxSeeds = maxSeeds
+        )
+    }
+
     fun playQuickVibePreset(preset: QuickVibePreset) {
         viewModelScope.launch(Dispatchers.Default) {
             val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
@@ -2292,11 +2385,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("No tracks in library yet.")
                 return@launch
             }
-            val seed = playbackState.value.currentTrack?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+            val history = playbackHistory.value.ifEmpty {
+                withContext(Dispatchers.IO) { db.historyAndStatsDao().getRecentHistoryOnce() }
+            }
+            val recentSeeds = resolveRecentHeardSeedsWithHistory(playable, history)
+            val seed = recentSeeds.firstOrNull()
             val curated = QueueFlowOrganizer.buildQuickVibeQueue(
                 preset = preset,
                 tracks = playable,
-                seedTrack = seed
+                seedTrack = seed,
+                recentSeeds = recentSeeds
             )
             if (curated.isEmpty()) {
                 showMessage("Could not build ${preset.label} queue.")
