@@ -267,7 +267,7 @@ fun ToolsHubScreen(
                         Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                         SettingsActionRow(
                             title = "Vibe & Harmony Playlist Builder",
-                            subtitle = "Craft playlists by energy, mood, BPM, Camelot harmonic keys & DJ transition flow",
+                            subtitle = "Open Smart Search pre-loaded with Vibe Mood, Camelot key, BPM & Energy rules",
                             icon = AppIcons.Tune,
                             onClick = onOpenVibePlaylistBuilder,
                             modifier = Modifier.cadencePressScale().testTag("tools_hub_vibe_builder")

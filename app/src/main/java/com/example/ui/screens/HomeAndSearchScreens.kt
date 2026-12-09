@@ -2949,7 +2949,8 @@ internal fun LazyListScope.searchTracksResultItems(
     onToggleFavorite: (TrackEntity) -> Unit,
     onSwipePlayNext: (TrackEntity) -> Unit,
     onSwipeAddToQueue: (TrackEntity) -> Unit,
-    onTrackMore: (TrackEntity) -> Unit
+    onTrackMore: (TrackEntity) -> Unit,
+    trackStatusBadgeProvider: ((TrackEntity) -> String?)? = null
 ) {
     if (tracks.isEmpty()) {
         item(contentType = "empty") {
@@ -3017,6 +3018,7 @@ internal fun LazyListScope.searchTracksResultItems(
             isSelected = isSelected,
             selectionMode = effectiveSelectionMode,
             showMoreButton = showMoreButton,
+            statusBadge = trackStatusBadgeProvider?.invoke(track),
             onClick = {
                 if (onTrackClickOverride != null) {
                     onTrackClickOverride(track, idx)

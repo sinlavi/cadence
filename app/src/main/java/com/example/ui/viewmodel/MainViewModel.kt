@@ -1284,6 +1284,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun initSmartSearchForHarmonyBuilder() {
+        _smartSearchDef.value = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "smart_search_root",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(
+                        id = "harmony_vibe",
+                        field = SmartField.PRIMARY_VIBE,
+                        operator = SmartOperator.IS_ANY_OF,
+                        value = ""
+                    ),
+                    SmartCondition(
+                        id = "harmony_key",
+                        field = SmartField.CAMELOT_KEY,
+                        operator = SmartOperator.IS_ANY_OF,
+                        value = ""
+                    ),
+                    SmartCondition(
+                        id = "harmony_bpm",
+                        field = SmartField.EFFECTIVE_BPM,
+                        operator = SmartOperator.GREATER_EQUAL,
+                        value = "0"
+                    ),
+                    SmartCondition(
+                        id = "harmony_energy",
+                        field = SmartField.VIBE_ENERGY,
+                        operator = SmartOperator.GREATER_EQUAL,
+                        value = "0"
+                    )
+                )
+            ),
+            sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
+            maxResults = 150
+        )
+    }
+
     @Volatile
     private var autocompleteCacheTracksRef: List<TrackEntity>? = null
     @Volatile

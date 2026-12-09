@@ -289,4 +289,57 @@ class SmartPlaylistEvaluatorTest {
         )
         assertEquals(listOf(11L), SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, lateNightTrack), nightDef, nowMs).map { it.id })
     }
+
+    @Test
+    fun harmonyBuilderDefaultTemplate_matchesAllTracksUntilNarrowed() {
+        val nowMs = 1_700_000_000_000L
+        val clubTrack = com.example.data.db.TrackEntity(
+            id = 20L,
+            contentUri = "content://media/20",
+            title = "Neon Club",
+            artist = "DJ Pulse",
+            genre = "House",
+            bpm = 124,
+            musicalKey = "8A",
+            durationMs = 210_000L
+        )
+        val quietTrack = com.example.data.db.TrackEntity(
+            id = 21L,
+            contentUri = "content://media/21",
+            title = "Dawn Prelude",
+            artist = "Solo",
+            genre = "Ambient",
+            bpm = 0,
+            musicalKey = "",
+            durationMs = 180_000L
+        )
+        val defaultHarmonyDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "smart_search_root",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition("harmony_vibe", SmartField.PRIMARY_VIBE, SmartOperator.IS_ANY_OF, ""),
+                    SmartCondition("harmony_key", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, ""),
+                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.GREATER_EQUAL, "0"),
+                    SmartCondition("harmony_energy", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "0")
+                )
+            )
+        )
+        assertTrue(SmartPlaylistEvaluator.requiresInMemoryEvaluation(defaultHarmonyDef))
+        val initialMatches = SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, quietTrack), defaultHarmonyDef, nowMs)
+        assertEquals(setOf(20L, 21L), initialMatches.map { it.id }.toSet())
+
+        val narrowedDef = defaultHarmonyDef.copy(
+            rootGroup = defaultHarmonyDef.rootGroup.copy(
+                conditions = listOf(
+                    SmartCondition("harmony_vibe", SmartField.PRIMARY_VIBE, SmartOperator.IS_ANY_OF, ""),
+                    SmartCondition("harmony_key", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, "8A, 7A, 9A, 8B"),
+                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "120", "130"),
+                    SmartCondition("harmony_energy", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "0")
+                )
+            )
+        )
+        val narrowedMatches = SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, quietTrack), narrowedDef, nowMs)
+        assertEquals(listOf(20L), narrowedMatches.map { it.id })
+    }
 }

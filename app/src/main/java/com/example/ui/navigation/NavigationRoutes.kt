@@ -44,7 +44,6 @@ sealed interface CadenceRoute {
     @Serializable data class SmartViewDetail(val categoryName: String) : CadenceRoute
     @Serializable data class VibeDetail(val presetId: String) : CadenceRoute
     @Serializable data class ToolVibeRadio(val seedTrackId: Long = -1L) : CadenceRoute
-    @Serializable data object ToolVibePlaylistBuilder : CadenceRoute
     @Serializable data object Insights : CadenceRoute
     @Serializable data class ListeningReview(val isYearly: Boolean = false, val periodKey: String = "") : CadenceRoute
     @Serializable data object OnboardingSetup : CadenceRoute
@@ -54,7 +53,8 @@ sealed interface CadenceRoute {
     @Serializable data object TabBarEditor : CadenceRoute
     @Serializable data class SmartSearch(
         val initialFieldName: String = "",
-        val autoFocusValue: Boolean = false
+        val autoFocusValue: Boolean = false,
+        val harmonyMode: Boolean = false
     ) : CadenceRoute
     @Serializable data object MiniPlayerSettings : CadenceRoute
     @Serializable data object GestureSettings : CadenceRoute

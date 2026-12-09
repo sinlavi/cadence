@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -2424,7 +2425,10 @@ fun TrackCollectionDetailScreen(
     heroBadgeText: String? = null,
     descriptionText: String? = null,
     heroIcon: ImageVector? = null,
-    useIconHeroCover: Boolean = false
+    useIconHeroCover: Boolean = false,
+    heroExtraContent: (@Composable () -> Unit)? = null,
+    topBarExtraActions: (@Composable RowScope.() -> Unit)? = null,
+    trackStatusBadgeProvider: ((TrackEntity) -> String?)? = null
 ) {
     val ext = LocalCadenceTheme.current
     val isCompact = LocalIsCompactWidth.current
@@ -2709,6 +2713,7 @@ fun TrackCollectionDetailScreen(
                             Icon(AppIcons.QueueMusic, contentDescription = "Add All to Queue")
                         }
                     }
+                    topBarExtraActions?.invoke(this)
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Collection actions")
@@ -3100,6 +3105,10 @@ fun TrackCollectionDetailScreen(
                                     }
                                 }
                             }
+                            if (heroExtraContent != null) {
+                                Spacer(Modifier.height(CadenceSpacing.sm))
+                                heroExtraContent()
+                            }
                         }
                     }
                 }
@@ -3366,44 +3375,46 @@ fun TrackCollectionDetailScreen(
                                                             modifier = Modifier.padding(start = 4.dp).testTag("playlist_drag_handle_${idx}")
                                                         )
                                                         Box(modifier = Modifier.weight(1f)) {
-                                                            TrackListItem(
-                                                                track = track,
-                                                                isPlayingCurrent = currentTrackId == track.id,
-                                                                onClick = { onPlayAll(originalIdx, false) },
-                                                                onLongClick = {},
-                                                                onMoreClick = { onTrackMore(track) },
-                                                                onToggleFavorite = { onToggleFavorite(track) },
-                                                                onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                                                onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
-                                                            )
-                                                        }
-                                                    }
-                                                } else {
-                                                    TrackListItem(
-                                                        track = track,
-                                                        isPlayingCurrent = currentTrackId == track.id,
-                                                        isSelected = isSelected,
-                                                        selectionMode = selectedIds.isNotEmpty(),
-                                                        leadingNumber = if (onReorderTracks != null && trackSortIdx == 0 && filterQuery.isBlank()) {
-                                                            "${idx + 1}"
-                                                        } else null,
-                                                        onClick = {
-                                                            if (selectedIds.isNotEmpty()) {
-                                                                selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                                            } else {
-                                                                onPlayAll(originalIdx, false)
-                                                            }
-                                                        },
-                                                        onLongClick = {
-                                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                                        },
-                                                        onMoreClick = { onTrackMore(track) },
-                                                        onToggleFavorite = { onToggleFavorite(track) },
-                                                        onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                                        onSwipeAddToQueue = { onQueueTracks(listOf(track)) },
-                                                        modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
-                                                    )
-                                                }
+                                                             TrackListItem(
+                                                                 track = track,
+                                                                 isPlayingCurrent = currentTrackId == track.id,
+                                                                 statusBadge = trackStatusBadgeProvider?.invoke(track),
+                                                                 onClick = { onPlayAll(originalIdx, false) },
+                                                                 onLongClick = {},
+                                                                 onMoreClick = { onTrackMore(track) },
+                                                                 onToggleFavorite = { onToggleFavorite(track) },
+                                                                 onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                                                 onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
+                                                             )
+                                                         }
+                                                     }
+                                                 } else {
+                                                     TrackListItem(
+                                                         track = track,
+                                                         isPlayingCurrent = currentTrackId == track.id,
+                                                         isSelected = isSelected,
+                                                         selectionMode = selectedIds.isNotEmpty(),
+                                                         leadingNumber = if (onReorderTracks != null && trackSortIdx == 0 && filterQuery.isBlank()) {
+                                                             "${idx + 1}"
+                                                         } else null,
+                                                         statusBadge = trackStatusBadgeProvider?.invoke(track),
+                                                         onClick = {
+                                                             if (selectedIds.isNotEmpty()) {
+                                                                 selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                             } else {
+                                                                 onPlayAll(originalIdx, false)
+                                                             }
+                                                         },
+                                                         onLongClick = {
+                                                             selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                         },
+                                                         onMoreClick = { onTrackMore(track) },
+                                                         onToggleFavorite = { onToggleFavorite(track) },
+                                                         onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                                         onSwipeAddToQueue = { onQueueTracks(listOf(track)) },
+                                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                                     )
+                                                 }
                                             }
                                         }
                                         if (viewModel != null && onOpenShortcut != null) {
