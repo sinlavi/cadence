@@ -205,4 +205,211 @@ class VibeAndHarmonyScienceTest {
         val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(library, seedTrack = seed, limit = 4)
         assertTrue(shelves.containsKey(QuickVibePreset.CLUB_GROOVE))
     }
+
+    @Test
+    fun audioVibeAnalyzer_calibrates432HzDetunedAndBassAnchoredRelativeKeys() {
+        val sampleRate = 11_025
+        val totalSamples = sampleRate * 8
+        val tuningRatio432 = 432.0 / 440.0
+
+        // C major detuned to A4=432Hz with strong C2 (65.41Hz) bass root
+        val cMajor432 = FloatArray(totalSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val bass = 0.85 * sin(2.0 * PI * (65.41 * tuningRatio432) * t)
+            val chord = sin(2.0 * PI * (261.63 * tuningRatio432) * t) +
+                0.78 * sin(2.0 * PI * (329.63 * tuningRatio432) * t) +
+                0.72 * sin(2.0 * PI * (392.00 * tuningRatio432) * t)
+            ((bass + chord) * 0.22).toFloat().coerceIn(-1f, 1f)
+        }
+        val cRes = AudioVibeAnalyzer.estimateBpmAndKeyFromMonoPcm(cMajor432, sampleRate)
+        assertEquals("C", cRes.musicalKey)
+
+        // A minor with A1/A2 bass root (110Hz) and C-E-A voices
+        val aMinorBass = FloatArray(totalSamples) { i ->
+            val t = i.toDouble() / sampleRate
+            val bass = 0.90 * sin(2.0 * PI * 110.0 * t)
+            val chord = sin(2.0 * PI * 220.0 * t) +
+                0.76 * sin(2.0 * PI * 261.63 * t) +
+                0.72 * sin(2.0 * PI * 329.63 * t)
+            ((bass + chord) * 0.22).toFloat().coerceIn(-1f, 1f)
+        }
+        val aRes = AudioVibeAnalyzer.estimateBpmAndKeyFromMonoPcm(aMinorBass, sampleRate)
+        assertEquals("Am", aRes.musicalKey)
+    }
+
+    @Test
+    fun harmonyMatching_preventsSameAlbumFloodingAndSurfacesCrossAlbumTwins() {
+        val seed = TrackEntity(
+            id = 300L,
+            contentUri = "content://300",
+            title = "Album Opening",
+            artist = "Anchor Band",
+            album = "Shared LP",
+            genre = "Synthpop",
+            year = 2021,
+            bpm = 120,
+            musicalKey = "8A"
+        )
+        // 5 sibling tracks from the exact same LP (unscanned / slightly different energy or incompatible keys)
+        val albumSiblings = (1..5).map { idx ->
+            TrackEntity(
+                id = 300L + idx,
+                contentUri = "content://${300 + idx}",
+                title = "LP Track $idx",
+                artist = "Anchor Band",
+                album = "Shared LP",
+                genre = "Synthpop",
+                year = 2021,
+                bpm = if (idx <= 2) 120 else 0,
+                musicalKey = if (idx == 1) "8A" else "" // Only idx 1 is scanned/same key; others unscanned
+            )
+        }
+        // 4 true cross-album harmonic twins from completely different artists, genres & years
+        val crossAlbumTwins = listOf(
+            TrackEntity(id = 401L, contentUri = "content://401", title = "Night Twin 1", artist = "Artist X", album = "LP X", genre = "Nu-Disco", year = 2016, bpm = 122, musicalKey = "9A"),
+            TrackEntity(id = 402L, contentUri = "content://402", title = "Night Twin 2", artist = "Artist Y", album = "LP Y", genre = "Electro", year = 2018, bpm = 118, musicalKey = "8B"),
+            TrackEntity(id = 403L, contentUri = "content://403", title = "Night Twin 3", artist = "Artist Z", album = "LP Z", genre = "Synthwave", year = 2023, bpm = 120, musicalKey = "8A"),
+            TrackEntity(id = 404L, contentUri = "content://404", title = "Night Twin 4", artist = "Artist W", album = "LP W", genre = "Indie Dance", year = 2015, bpm = 121, musicalKey = "7A")
+        )
+        val library = listOf(seed) + albumSiblings + crossAlbumTwins
+
+        // 1. SmartPlaylistEvaluator HARMONIC_SEED rejects unscanned same-album tracks when seed has key/BPM
+        val smartDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "r",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition(id = "c", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = "300")
+                )
+            )
+        )
+        val smartIds = SmartPlaylistEvaluator.evaluateInMemory(library, smartDef).map { it.id }.toSet()
+        assertFalse("Unscanned same-album sibling 303 must not leak into strict HARMONIC_SEED", 303L in smartIds)
+        assertTrue(401L in smartIds && 402L in smartIds && 403L in smartIds && 404L in smartIds)
+
+        // 2. HARMONIC_MATCH top 5 prioritizes cross-album twins over same-album flooding
+        val harmonicMix = QueueFlowOrganizer.scoreQuickVibeCandidates(
+            preset = QuickVibePreset.HARMONIC_MATCH,
+            tracks = library,
+            seedTrack = seed,
+            limit = 5
+        )
+        val top5Ids = harmonicMix.map { it.track.id }.toSet()
+        val sameAlbumOthersInTop5 = harmonicMix.drop(1).count { it.track.album == "Shared LP" }
+        assertTrue("Expected cross-album matches to dominate top 5 (sameAlbumOthers=$sameAlbumOthersInTop5)", sameAlbumOthersInTop5 <= 1)
+        assertTrue(403L in top5Ids && 401L in top5Ids)
+
+        // 3. rankForHarmonicSeed keeps cross-album twins ahead of unscanned album siblings
+        val rankedIds = QueueFlowOrganizer.rankForHarmonicSeed(library, seed, applyDjFlow = false).map { it.id }
+        val posTwin = rankedIds.indexOf(403L)
+        val posUnscannedSibling = rankedIds.indexOf(303L)
+        assertTrue("Expected cross-album scanned twin ($posTwin) ahead of unscanned album sibling ($posUnscannedSibling)", posTwin < posUnscannedSibling)
+    }
+
+    @Test
+    fun homeVibeShelves_omitSparseOrUnqualifiedShelvesWhenMinTracksNotMet() {
+        val electronicTracks = (1L..6L).map { id ->
+            track(
+                id = id,
+                title = "Club Pulse $id",
+                artist = "DJ $id",
+                genre = "House",
+                year = 2024,
+                bpm = 124,
+                musicalKey = "8A"
+            ).copy(format = "MP3", bitrateKbps = 192, playCount = 12)
+        }
+        val singleThrowbackAcoustic = track(
+            id = 50L,
+            title = "Old Acoustic Memory",
+            artist = "Folk Singer",
+            genre = "Acoustic",
+            year = 1998,
+            bpm = 82,
+            musicalKey = "5A"
+        ).copy(format = "FLAC", bitDepth = 24, sampleRateHz = 96_000, playCount = 1)
+
+        val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(
+            tracks = electronicTracks + singleThrowbackAcoustic,
+            limit = 15,
+            minTracks = 4
+        )
+        assertTrue(QuickVibePreset.CLUB_GROOVE in shelves)
+        assertFalse(QuickVibePreset.HI_RES_AUDIOPHILE in shelves)
+        assertFalse(QuickVibePreset.THROWBACK_CLASSICS in shelves)
+        assertFalse(QuickVibePreset.ACOUSTIC_UNPLUGGED in shelves)
+    }
+
+    @Test
+    fun harmonySearch_builderMatchesMoodTwinsAcrossDifferentKeysAndTempos() {
+        val seed = track(
+            id = 600L,
+            title = "Midnight Rain",
+            artist = "Artist 1",
+            genre = "R&B",
+            year = 2021,
+            bpm = 86,
+            musicalKey = "5A" // Cm
+        )
+        val moodTwinDiffKeyHalfTime = track(
+            id = 601L,
+            title = "Velvet Tears",
+            artist = "Artist 2",
+            genre = "Soul",
+            year = 2022,
+            bpm = 172, // double-time feel, Cm -> Dm (7A)
+            musicalKey = "7A"
+        )
+        val moodTwinCloseBpmDiffKey = track(
+            id = 602L,
+            title = "Lonely Dusk",
+            artist = "Artist 3",
+            genre = "Neo Soul",
+            year = 2020,
+            bpm = 96,
+            musicalKey = "1A" // Abm (non-adjacent key but shared nocturnal melancholic mood)
+        )
+        val clash = track(
+            id = 603L,
+            title = "Festival Banger",
+            artist = "Artist 4",
+            genre = "Hardstyle",
+            year = 2023,
+            bpm = 150,
+            musicalKey = "8B"
+        )
+        val library = listOf(seed, moodTwinDiffKeyHalfTime, moodTwinCloseBpmDiffKey, clash)
+
+        val baseRules = listOf(
+            SmartCondition(id = "harmony_seed", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = ""),
+            SmartCondition(id = "harmony_vibe", field = SmartField.PRIMARY_VIBE, operator = SmartOperator.IS_ANY_OF, value = ""),
+            SmartCondition(id = "harmony_key", field = SmartField.CAMELOT_KEY, operator = SmartOperator.IS_ANY_OF, value = ""),
+            SmartCondition(id = "harmony_bpm", field = SmartField.EFFECTIVE_BPM, operator = SmartOperator.BETWEEN, value = "0", secondValue = "220"),
+            SmartCondition(id = "harmony_energy", field = SmartField.VIBE_ENERGY, operator = SmartOperator.BETWEEN, value = "0", secondValue = "100")
+        )
+        val def = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "root",
+                combinator = SmartCombinator.ALL,
+                conditions = QueueFlowOrganizer.applyHarmonicBuilderSeedToConditions(baseRules, seed)
+            )
+        )
+        val matchedIds = SmartPlaylistEvaluator.evaluateInMemory(library, def).map { it.id }.toSet()
+        assertTrue(600L in matchedIds)
+        assertTrue("Expected mood twin 601 in Harmony Search results", 601L in matchedIds)
+        assertTrue("Expected mood twin 602 in Harmony Search results", 602L in matchedIds)
+        assertFalse("Expected high-energy clash 603 excluded", 603L in matchedIds)
+    }
+
+    @Test
+    fun defaultThemeConfig_isMonochromeEditorialFollowingSystemTheme() {
+        val defaults = com.example.core.model.ThemeConfig()
+        assertEquals("monochrome_ink", defaults.presetId)
+        assertEquals(com.example.core.model.ThemeBaseMode.SYSTEM, defaults.baseMode)
+        assertEquals(com.example.core.model.ThemeTonalStyle.MONOCHROME, defaults.tonalStyle)
+
+        val preset = com.example.ui.theme.CuratedThemePresets.first { it.id == "monochrome_ink" }
+        assertEquals(com.example.core.model.ThemeBaseMode.SYSTEM, preset.baseMode)
+        assertEquals(com.example.core.model.ThemeTonalStyle.MONOCHROME, preset.tonalStyle)
+    }
 }

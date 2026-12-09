@@ -3264,6 +3264,7 @@ fun TrackActionsSheet(
     onOpenTagEditor: () -> Unit,
     onOpenLyrics: () -> Unit,
     onPlaySimilarRadio: (() -> Unit)? = null,
+    onOpenHarmonySearch: (() -> Unit)? = null,
     onTrimAudio: (() -> Unit)? = null,
     onMergeAudio: (() -> Unit)? = null,
     onRenameFile: (() -> Unit)? = null,
@@ -3315,6 +3316,9 @@ fun TrackActionsSheet(
         SheetActionRow(AppIcons.QueueMusic, "Add to Queue") { onAddToEnd(); onDismiss() }
         if (onPlaySimilarRadio != null) {
             SheetActionRow(AppIcons.Radio, "Play Similar Radio") { onPlaySimilarRadio(); onDismiss() }
+        }
+        if (onOpenHarmonySearch != null) {
+            SheetActionRow(AppIcons.GraphicEq, "Harmony Search") { onOpenHarmonySearch(); onDismiss() }
         }
         SheetActionRow(AppIcons.PlaylistAdd, "Add to Playlist") { onAddToPlaylist(); onDismiss() }
         if (onRemoveFromPlaylist != null) {

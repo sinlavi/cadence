@@ -18,6 +18,15 @@ data class CuratedThemePreset(
 
 val CuratedThemePresets = listOf(
     CuratedThemePreset(
+        id = "monochrome_ink",
+        name = "Monochrome Editorial",
+        subtitle = "Material You monochrome & crisp ink (auto light/dark)",
+        baseMode = ThemeBaseMode.SYSTEM,
+        primaryHex = 0xFFE2E8F0,
+        secondaryHex = 0xFF94A3B8,
+        tonalStyle = ThemeTonalStyle.MONOCHROME
+    ),
+    CuratedThemePreset(
         id = "slate_night",
         name = "Slate Night",
         subtitle = "Material You slate & sky-blue tones",
@@ -97,15 +106,6 @@ val CuratedThemePresets = listOf(
         primaryHex = 0xFF00E5FF,
         secondaryHex = 0xFFFF4081,
         tonalStyle = ThemeTonalStyle.VIBRANT
-    ),
-    CuratedThemePreset(
-        id = "monochrome_ink",
-        name = "Monochrome Editorial",
-        subtitle = "Material You monochrome & crisp ink",
-        baseMode = ThemeBaseMode.DARK,
-        primaryHex = 0xFFE2E8F0,
-        secondaryHex = 0xFF94A3B8,
-        tonalStyle = ThemeTonalStyle.MONOCHROME
     ),
     CuratedThemePreset(
         id = "studio_indigo",

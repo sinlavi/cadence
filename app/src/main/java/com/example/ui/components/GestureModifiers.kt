@@ -889,6 +889,11 @@ fun SwipeableRowContainer(
                                 break
                             }
 
+                            if (!horizontalLocked && change.isConsumed) {
+                                verticalAborted = true
+                                break
+                            }
+
                             val delta = change.positionChange()
                             totalDx += delta.x
                             totalDy += delta.y

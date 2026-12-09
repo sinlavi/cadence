@@ -222,11 +222,11 @@ object KaraokeAiModels {
 
 @Serializable
 data class ThemeConfig(
-    val presetId: String = "slate_night",
+    val presetId: String = "monochrome_ink",
     val baseMode: ThemeBaseMode = ThemeBaseMode.SYSTEM,
-    val primaryHex: Long = 0xFF4EA4F6,
-    val secondaryHex: Long = 0xFF38B2AC,
-    val tonalStyle: ThemeTonalStyle = ThemeTonalStyle.TONAL_SPOT,
+    val primaryHex: Long = 0xFFE2E8F0,
+    val secondaryHex: Long = 0xFF94A3B8,
+    val tonalStyle: ThemeTonalStyle = ThemeTonalStyle.MONOCHROME,
     val customBackgroundHex: Long? = null,
     val customSurfaceHex: Long? = null,
     val useArtworkColors: Boolean = true,

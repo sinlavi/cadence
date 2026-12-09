@@ -123,7 +123,9 @@ class AppSettingsAndViewPrefsTest {
         assertFalse(defaults.monoAudioEnabled)
         assertEquals(DoubleTapCoverAction.PLAY_PAUSE, defaults.doubleTapCoverAction)
         assertFalse(defaults.shakeToSkipEnabled)
-        assertEquals(ThemeTonalStyle.TONAL_SPOT, defaults.themeConfig.tonalStyle)
+        assertEquals(ThemeTonalStyle.MONOCHROME, defaults.themeConfig.tonalStyle)
+        assertEquals(ThemeBaseMode.SYSTEM, defaults.themeConfig.baseMode)
+        assertEquals("monochrome_ink", defaults.themeConfig.presetId)
         assertTrue(defaults.autoScanOnLaunch)
     }
 

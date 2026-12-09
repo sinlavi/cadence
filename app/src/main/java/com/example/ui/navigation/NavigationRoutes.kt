@@ -53,7 +53,8 @@ sealed interface CadenceRoute {
     @Serializable data class SmartSearch(
         val initialFieldName: String = "",
         val autoFocusValue: Boolean = false,
-        val harmonyMode: Boolean = false
+        val harmonyMode: Boolean = false,
+        val seedTrackId: Long = -1L
     ) : CadenceRoute
     @Serializable data object MiniPlayerSettings : CadenceRoute
     @Serializable data object GestureSettings : CadenceRoute

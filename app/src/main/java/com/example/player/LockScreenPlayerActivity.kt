@@ -254,6 +254,7 @@ class LockScreenPlayerActivity : ComponentActivity() {
                                         },
                                         onAddToPlaylist = { trId -> playlistTargetIds = listOf(trId) },
                                         onPlaySimilarRadio = { tr -> viewModel.playSimilarRadio(tr) },
+                                        onOpenHarmonySearch = { tr -> unlockAndOpenApp("harmony:${tr.id}") },
                                         onOpenTrimmer = { tr ->
                                             if (tr.id > 0L) {
                                                 unlockAndOpenApp("trimmer:${tr.id}")

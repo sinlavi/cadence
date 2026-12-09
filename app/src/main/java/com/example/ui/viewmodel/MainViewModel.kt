@@ -843,7 +843,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return@combine emptyMap()
         }
         val playable = tracks.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
-        if (playable.size < 3) {
+        if (playable.size < 4) {
             return@combine emptyMap()
         }
         val recentIds = buildList {
@@ -868,7 +868,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             tracks = playable,
             seedTrack = primarySeed,
             recentSeeds = recentSeeds,
-            limit = 15
+            limit = 15,
+            minTracks = if (playable.size >= 24) 5 else 4
         )
     }
         .conflate()
@@ -1329,9 +1330,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun initSmartSearchForHarmonyBuilder() {
-        val seedTrack = playbackState.value.currentTrack
-            ?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+    fun initSmartSearchForHarmonyBuilder(seedTrackId: Long? = null) {
+        val explicitSeed = seedTrackId?.takeIf { it > 0L }?.let { id ->
+            playbackState.value.currentTrack?.takeIf { it.id == id }
+                ?: allTracks.value.firstOrNull { it.id == id }
+        }?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
+
+        val seedTrack = explicitSeed
+            ?: playbackState.value.currentTrack
+                ?.takeIf { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
             ?: settings.value.lastPlayedTrackId.takeIf { it > 0L }?.let { lastId ->
                 allTracks.value.firstOrNull { it.id == lastId && !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
             }
@@ -1369,15 +1376,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 secondValue = "100"
             )
         )
+        val resolvedConditions = QueueFlowOrganizer.applyHarmonicBuilderSeedToConditions(baseConditions, seedTrack)
         _smartSearchDef.value = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
                 id = "smart_search_root",
                 combinator = SmartCombinator.ALL,
-                conditions = QueueFlowOrganizer.applyHarmonicSeedToConditions(baseConditions, seedTrack)
+                conditions = resolvedConditions
             ),
             sorts = listOf(SmartSortSpec(SortField.PLAY_COUNT, SortDirection.DESC)),
-            maxResults = 150
+            maxResults = 400
         )
+        prioritizeHarmonicScanForSeed(seedTrack)
+    }
+
+    private fun prioritizeHarmonicScanForSeed(seedTrack: TrackEntity?) {
+        if (seedTrack == null || seedTrack.id <= 0L || WhiteNoiseEngine.isWhiteNoiseTrack(seedTrack)) return
+        val seedAlbum = seedTrack.album.trim()
+        val albumPendingUris = if (seedAlbum.isNotEmpty()) {
+            allTracks.value
+                .asSequence()
+                .filter {
+                    it.id > 0L &&
+                        it.id != seedTrack.id &&
+                        !WhiteNoiseEngine.isWhiteNoiseTrack(it) &&
+                        it.album.trim().equals(seedAlbum, ignoreCase = true) &&
+                        (it.bpm <= 0 || it.musicalKey.isBlank()) &&
+                        it.id !in sessionAnalyzedVibeIds
+                }
+                .take(12)
+                .map { it.contentUri }
+                .toList()
+        } else {
+            emptyList()
+        }
+        val seedNeedsScan = (seedTrack.bpm <= 0 || seedTrack.musicalKey.isBlank()) &&
+            seedTrack.id !in sessionAnalyzedVibeIds
+        if (seedNeedsScan || (albumPendingUris.isNotEmpty() && !_vibeBatchScanState.value.isScanning)) {
+            val uris = buildList {
+                if (seedNeedsScan) add(seedTrack.contentUri)
+                addAll(albumPendingUris)
+            }
+            if (uris.isNotEmpty()) {
+                scheduleAutoScanBpmAndKey(prioritizedUris = uris)
+            }
+        }
     }
 
     @Volatile
@@ -1452,7 +1494,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     fun updateSmartSearchDefinition(def: SmartPlaylistDefinition) {
+        val prevSeedId = _smartSearchDef.value.rootGroup.conditions
+            .firstOrNull { it.field == SmartField.HARMONIC_SEED }
+            ?.value?.trim()?.toLongOrNull()
         _smartSearchDef.value = def
+        val nextSeedId = def.rootGroup.conditions
+            .firstOrNull { it.field == SmartField.HARMONIC_SEED }
+            ?.value?.trim()?.toLongOrNull()
+        if (nextSeedId != null && nextSeedId != prevSeedId) {
+            val seedTrack = allTracks.value.firstOrNull { it.id == nextSeedId }
+            prioritizeHarmonicScanForSeed(seedTrack)
+        }
     }
 
     fun saveSmartSearchAsPlaylist(name: String, description: String = "Created from Smart Search") {

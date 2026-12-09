@@ -54,15 +54,51 @@ object QueueFlowOrganizer {
             .mapNotNull { MusicalKeyInfo.parse(it) }
     }
 
-    fun compatibleCamelotCodes(anchorCamelotCode: String, includeNeighbors: Boolean = true): String {
+    fun compatibleCamelotCodes(
+        anchorCamelotCode: String,
+        includeNeighbors: Boolean = true,
+        minCompat: Double = 14.0
+    ): String {
         val anchor = MusicalKeyInfo.parse(anchorCamelotCode) ?: return anchorCamelotCode
         if (!includeNeighbors) return anchor.camelotCode
         val compatible = ALL_CAMELOT_CODES
-            .filter { info -> MusicalKeyInfo.harmonicCompatibility(anchor, info) >= 25.0 }
+            .filter { info -> MusicalKeyInfo.harmonicCompatibility(anchor, info) >= minCompat }
             .sortedByDescending { info -> MusicalKeyInfo.harmonicCompatibility(anchor, info) }
         val ordered = (listOf(anchor) + compatible.filter { it.camelotCode != anchor.camelotCode })
             .distinctBy { it.camelotCode }
         return ordered.joinToString(", ") { it.camelotCode }
+    }
+
+    fun moodNeighborhoodLabels(profile: TrackVibeProfile): String {
+        val labels = LinkedHashSet<String>(3)
+        labels.add(profile.primaryVibe.shortLabel)
+        when (profile.primaryVibe) {
+            VibeCategory.NOCTURNAL_CHILL -> {
+                if (profile.valence <= 0.58f) labels.add(VibeCategory.MELANCHOLIC_SOUL.shortLabel)
+                if (profile.acousticness >= 0.40f || profile.energy <= 0.56f) {
+                    labels.add(VibeCategory.DEEP_FOCUS.shortLabel)
+                }
+            }
+            VibeCategory.MELANCHOLIC_SOUL -> {
+                if (profile.nocturnal >= 0.44f || profile.energy <= 0.62f) {
+                    labels.add(VibeCategory.NOCTURNAL_CHILL.shortLabel)
+                }
+                if (profile.acousticness >= 0.42f || profile.energy <= 0.52f) {
+                    labels.add(VibeCategory.DEEP_FOCUS.shortLabel)
+                }
+            }
+            VibeCategory.DEEP_FOCUS -> {
+                if (profile.nocturnal >= 0.44f) labels.add(VibeCategory.NOCTURNAL_CHILL.shortLabel)
+                if (profile.valence <= 0.54f) labels.add(VibeCategory.MELANCHOLIC_SOUL.shortLabel)
+            }
+            VibeCategory.FEEL_GOOD -> {
+                if (profile.energy >= 0.54f) labels.add(VibeCategory.HIGH_ENERGY.shortLabel)
+            }
+            VibeCategory.HIGH_ENERGY -> {
+                if (profile.valence >= 0.48f) labels.add(VibeCategory.FEEL_GOOD.shortLabel)
+            }
+        }
+        return labels.joinToString(", ")
     }
 
     fun resetHarmonicFilterCondition(cond: SmartCondition): SmartCondition {
@@ -90,7 +126,8 @@ object QueueFlowOrganizer {
         if (cond.field !in HARMONIC_FILTER_FIELDS) return cond
         return when (cond.field) {
             SmartField.PRIMARY_VIBE -> {
-                val vibeToken = seedProfile.primaryVibe.shortLabel
+                val multiOp = cond.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)
+                val vibeToken = if (multiOp) moodNeighborhoodLabels(seedProfile) else seedProfile.primaryVibe.shortLabel
                 cond.copy(value = vibeToken, secondValue = "")
             }
             SmartField.CAMELOT_KEY -> {
@@ -169,6 +206,55 @@ object QueueFlowOrganizer {
             when (cond.field) {
                 SmartField.HARMONIC_SEED -> cond.copy(value = seedIdStr)
                 in HARMONIC_FILTER_FIELDS -> applyHarmonicSeedToCondition(cond, profile)
+                else -> cond
+            }
+        }
+    }
+
+    /**
+     * Configures interactive Harmony Search rules from [seedTrack] without imposing rigid linear BPM
+     * or single-key AND walls so genuine cross-key / half-time mood twins surface alongside harmonic key matches.
+     */
+    fun applyHarmonicBuilderSeedToConditions(
+        conditions: List<SmartCondition>,
+        seedTrack: TrackEntity?
+    ): List<SmartCondition> {
+        if (seedTrack == null) {
+            return conditions.map { cond ->
+                if (cond.field == SmartField.HARMONIC_SEED) cond.copy(value = "")
+                else resetHarmonicFilterCondition(cond)
+            }
+        }
+        val profile = VibeAnalyzer.analyze(seedTrack)
+        val seedIdStr = seedTrack.id.toString()
+        return conditions.map { cond ->
+            when (cond.field) {
+                SmartField.HARMONIC_SEED -> cond.copy(value = seedIdStr)
+                SmartField.PRIMARY_VIBE -> {
+                    val multiOp = cond.operator in setOf(SmartOperator.IS_ANY_OF, SmartOperator.IS_NONE_OF)
+                    val vibeToken = if (multiOp) moodNeighborhoodLabels(profile) else profile.primaryVibe.shortLabel
+                    cond.copy(value = vibeToken, secondValue = "")
+                }
+                SmartField.CAMELOT_KEY -> cond.copy(value = "", secondValue = "")
+                SmartField.EFFECTIVE_BPM -> {
+                    if (cond.operator == SmartOperator.BETWEEN) cond.copy(value = "0", secondValue = "220")
+                    else cond.copy(value = "", secondValue = "")
+                }
+                SmartField.VIBE_ENERGY -> {
+                    val pct = (profile.energy * 100f).roundToInt().coerceIn(0, 100)
+                    val lo = (pct - 28).coerceIn(0, 100)
+                    val hi = (pct + 28).coerceIn(0, 100)
+                    when (cond.operator) {
+                        SmartOperator.BETWEEN -> cond.copy(value = lo.toString(), secondValue = hi.toString())
+                        SmartOperator.GREATER_THAN, SmartOperator.GREATER_EQUAL -> cond.copy(value = lo.toString(), secondValue = "")
+                        SmartOperator.LESS_THAN, SmartOperator.LESS_EQUAL -> cond.copy(value = hi.toString(), secondValue = "")
+                        else -> cond.copy(value = "", secondValue = "")
+                    }
+                }
+                SmartField.VIBE_VALENCE,
+                SmartField.VIBE_GROOVE,
+                SmartField.VIBE_ACOUSTICNESS,
+                SmartField.VIBE_NOCTURNAL -> resetHarmonicFilterCondition(cond)
                 else -> cond
             }
         }
@@ -265,6 +351,7 @@ object QueueFlowOrganizer {
             val prevArtist1 = prev1?.let { artistByIdentity[it] }.orEmpty()
             val prevArtist2 = prev2?.let { artistByIdentity[it] }.orEmpty()
             val prevAlbum1 = prev1?.let { albumByIdentity[it] }.orEmpty()
+            val prevAlbum2 = prev2?.let { albumByIdentity[it] }.orEmpty()
             val prevGenre1 = prev1?.let { genreByIdentity[it] }.orEmpty()
             val prevProfile1 = prev1?.let { profileOf(it) }
 
@@ -293,27 +380,29 @@ object QueueFlowOrganizer {
                     }
                 }
 
-                if (prevAlbum1.isNotEmpty() && candAlbum == prevAlbum1) {
-                    score -= 18.0
+                if (prevAlbum1.isNotEmpty() && candAlbum == prevAlbum1 && prevAlbum1 != "unknown album") {
+                    score -= 22.0
+                } else if (prevAlbum2.isNotEmpty() && candAlbum == prevAlbum2 && prevAlbum2 != "unknown album") {
+                    score -= 6.0
                 }
 
                 if (prevProfile1 != null) {
                     // 1. Harmonic Camelot key transitions (stronger deterrence on tritone clashes)
                     val keyCompat = MusicalKeyInfo.harmonicCompatibility(prevProfile1.keyInfo, candProfile.keyInfo)
-                    score += keyCompat * 1.05
+                    score += keyCompat * 1.15
 
                     // 2. Continuous log-octave BPM transition
                     val tempoScore = VibeAnalyzer.tempoCompatibility(prevProfile1.effectiveBpm, candProfile.effectiveBpm)
                     val tempoWeight = when {
-                        prevProfile1.hasTaggedBpm && candProfile.hasTaggedBpm -> 1.0
+                        prevProfile1.hasTaggedBpm && candProfile.hasTaggedBpm -> 1.04
                         prevProfile1.hasTaggedBpm || candProfile.hasTaggedBpm -> 0.65
-                        else -> 0.45
+                        else -> 0.42
                     }
                     score += tempoScore * tempoWeight
 
                     // 3. Psychoacoustic cohesion & anti-whiplash emotional continuity
                     val stepCohesion = VibeAnalyzer.cohesionScore(prevProfile1, candProfile)
-                    score += stepCohesion * 32.0
+                    score += stepCohesion * 34.0
 
                     val dEnergy = abs(prevProfile1.energy - candProfile.energy)
                     val dValence = abs(prevProfile1.valence - candProfile.valence)
@@ -322,7 +411,7 @@ object QueueFlowOrganizer {
                     if (dValence > 0.30f) score -= (dValence - 0.30f) * 24.0
                     if (dAcoustic > 0.35f) score -= (dAcoustic - 0.35f) * 20.0
                     if (prevProfile1.primaryVibe == candProfile.primaryVibe) {
-                        score += 6.0
+                        score += 5.0
                     }
                 }
 
@@ -333,26 +422,26 @@ object QueueFlowOrganizer {
 
                 if (prevGenre1.isNotEmpty() && candGenre.isNotEmpty()) {
                     if (candGenre == prevGenre1) {
-                        score += 14.0
+                        score += 7.0
                     } else if (candGenre.contains(prevGenre1) || prevGenre1.contains(candGenre)) {
-                        score += 9.0
+                        score += 4.5
                     } else if (prevProfile1 != null && prevProfile1.genreFamily.isNotEmpty() &&
                         prevProfile1.genreFamily == candProfile.genreFamily
                     ) {
-                        score += 7.0
+                        score += 4.0
                     }
                 }
 
                 if (prev1 != null && prev1.year > 1900 && cand.year > 1900) {
                     val yearDiff = abs(prev1.year - cand.year)
                     if (yearDiff <= 5) {
-                        score += 7.0
+                        score += 2.5
                     } else if (yearDiff <= 12) {
-                        score += 3.0
+                        score += 1.0
                     }
                 }
 
-                if (cand.isFavorite || cand.rating >= 4) score += 2.5
+                if (cand.isFavorite || cand.rating >= 4) score += 2.0
                 if (cand.format.equals("FLAC", ignoreCase = true) || cand.format.equals("ALAC", ignoreCase = true) || cand.format.equals("WAV", ignoreCase = true)) {
                     score += 1.5
                 }
@@ -502,9 +591,95 @@ object QueueFlowOrganizer {
             .map { it.first }
     }
 
+    private data class DiversityCandidate<T>(
+        val item: T,
+        val baseScore: Double,
+        val albumKey: String,
+        val artistKey: String
+    )
+
+    private fun normalizeAlbumKey(track: TrackEntity): String {
+        val k = fastLowerTrim(track.album)
+        return if (k == "unknown album") "" else k
+    }
+
+    private fun harmonicEvidenceScore(seed: TrackVibeProfile, cand: TrackVibeProfile): Double {
+        var bonus = 0.0
+        if (seed.keyInfo != null && cand.keyInfo != null) {
+            val compat = MusicalKeyInfo.harmonicCompatibility(seed.keyInfo, cand.keyInfo)
+            if (compat >= 16.0) bonus += 6.0
+        } else if (seed.keyInfo != null && cand.keyInfo == null && !cand.hasTaggedBpm) {
+            bonus -= 6.0
+        }
+        if (seed.hasTaggedBpm && cand.hasTaggedBpm) {
+            bonus += 3.5
+        }
+        return bonus
+    }
+
     /**
-     * Sorts Harmony Search results directly by holistic similarity to [seedTrack]
-     * (keeping [seedTrack] first if present), then smooths DJ transition flow while tethering to the seed.
+     * Progressive album & artist saturation reranking so one album or artist cannot flood
+     * harmonic recommendations when equally harmonious tracks exist across the library.
+     */
+    private fun <T> selectDiverseTopCandidates(
+        candidates: List<DiversityCandidate<T>>,
+        limit: Int,
+        seedAlbumKey: String = "",
+        albumRepeatPenalty: Double = 14.0,
+        seedAlbumPenalty: Double = 12.0,
+        artistRepeatPenalty: Double = 7.0
+    ): List<T> {
+        val cap = limit.coerceAtLeast(0)
+        if (cap == 0 || candidates.isEmpty()) return emptyList()
+        val poolLimit = min(candidates.size, max(cap * 5, 220))
+        val pool = candidates.sortedByDescending { it.baseScore }.take(poolLimit).toMutableList()
+        val picked = ArrayList<T>(min(cap, pool.size))
+        val albumCounts = HashMap<String, Int>(min(cap, 64))
+        val artistCounts = HashMap<String, Int>(min(cap, 64))
+
+        while (picked.size < cap && pool.isNotEmpty()) {
+            var bestIdx = 0
+            var bestAdj = Double.NEGATIVE_INFINITY
+            for (i in 0 until pool.size) {
+                val c = pool[i]
+                var adj = c.baseScore
+                if (c.albumKey.isNotEmpty()) {
+                    if (seedAlbumKey.isNotEmpty() && c.albumKey == seedAlbumKey) {
+                        adj -= seedAlbumPenalty
+                    }
+                    val aCount = albumCounts[c.albumKey] ?: 0
+                    if (aCount > 0) adj -= aCount * albumRepeatPenalty
+                }
+                if (c.artistKey.isNotEmpty()) {
+                    val artCount = artistCounts[c.artistKey] ?: 0
+                    if (artCount > 0) adj -= artCount * artistRepeatPenalty
+                }
+                if (adj > bestAdj) {
+                    bestAdj = adj
+                    bestIdx = i
+                }
+            }
+            val lastIdx = pool.lastIndex
+            val chosen = pool[bestIdx]
+            if (bestIdx != lastIdx) {
+                pool[bestIdx] = pool[lastIdx]
+            }
+            pool.removeAt(lastIdx)
+            if (chosen.albumKey.isNotEmpty()) {
+                albumCounts[chosen.albumKey] = (albumCounts[chosen.albumKey] ?: 0) + 1
+            }
+            if (chosen.artistKey.isNotEmpty()) {
+                artistCounts[chosen.artistKey] = (artistCounts[chosen.artistKey] ?: 0) + 1
+            }
+            picked.add(chosen.item)
+        }
+        return picked
+    }
+
+    /**
+     * Sorts Harmony Search results by holistic harmonic & psychoacoustic similarity to [seedTrack]
+     * with cross-album diversity saturation so same-album tracks don't crowd out library gems,
+     * then smooths DJ transition flow while tethering to the seed.
      */
     fun rankForHarmonicSeed(
         tracks: List<TrackEntity>,
@@ -514,24 +689,37 @@ object QueueFlowOrganizer {
         if (tracks.size <= 1) return tracks
         val seedProfile = VibeAnalyzer.analyze(seedTrack)
         val seedArtists = normalizeArtistKeys(seedTrack, splitEnabled = true)
+        val seedAlbumKey = normalizeAlbumKey(seedTrack)
         val hasSeedInList = tracks.any { it.id == seedTrack.id }
 
-        val rankedOthers = tracks
+        val candPool = tracks
+            .asSequence()
             .filter { it.id != seedTrack.id }
             .map { cand ->
                 val cp = VibeAnalyzer.analyze(cand)
                 val ca = normalizeArtistKeys(cand, splitEnabled = true)
-                cand to VibeAnalyzer.similarityScore(
+                val rawSim = VibeAnalyzer.similarityScore(
                     seed = seedTrack,
                     candidate = cand,
                     seedProfile = seedProfile,
                     candProfile = cp,
                     seedArtists = seedArtists,
                     candArtists = ca
+                ) + harmonicEvidenceScore(seedProfile, cp)
+                DiversityCandidate(
+                    item = cand,
+                    baseScore = rawSim,
+                    albumKey = normalizeAlbumKey(cand),
+                    artistKey = ca.firstOrNull().orEmpty()
                 )
             }
-            .sortedByDescending { it.second }
-            .map { it.first }
+            .toList()
+
+        val rankedOthers = selectDiverseTopCandidates(
+            candidates = candPool,
+            limit = candPool.size,
+            seedAlbumKey = seedAlbumKey
+        )
 
         val combined = if (hasSeedInList) listOf(seedTrack) + rankedOthers else rankedOthers
         return if (applyDjFlow && combined.size > 2) {
@@ -966,17 +1154,29 @@ object QueueFlowOrganizer {
                     listOf(Triple(fallback, fp, fa))
                 }
                 val anchor = effectiveContext.first().first
-                val ranked = tracks
+                val anchorProfile = effectiveContext.first().second
+                val anchorAlbum = normalizeAlbumKey(anchor)
+                val candPool = tracks
+                    .asSequence()
                     .filter { it.id != anchor.id || tracks.size == 1 }
                     .map { cand ->
                         val candProfile = VibeAnalyzer.analyze(cand)
                         val s = recentSeedsAffinity(cand, candProfile, effectiveContext) +
-                            random.nextDouble(0.0, 1.0)
-                        cand to s
+                            harmonicEvidenceScore(anchorProfile, candProfile) +
+                            random.nextDouble(0.0, 0.8)
+                        DiversityCandidate(
+                            item = cand,
+                            baseScore = s,
+                            albumKey = normalizeAlbumKey(cand),
+                            artistKey = primaryArtistKey(cand)
+                        )
                     }
-                    .sortedByDescending { it.second }
-                    .take((targetCount - 1).coerceAtLeast(0))
-                    .map { it.first }
+                    .toList()
+                val ranked = selectDiverseTopCandidates(
+                    candidates = candPool,
+                    limit = (targetCount - 1).coerceAtLeast(0),
+                    seedAlbumKey = anchorAlbum
+                )
                 if (anchor in tracks) listOf(anchor) + ranked else ranked
             }
 
@@ -1076,18 +1276,50 @@ object QueueFlowOrganizer {
         return src.substring(start, cut).lowercase(Locale.ROOT)
     }
 
+    private fun fitsHomeVibeShelf(
+        preset: QuickVibePreset,
+        t: TrackEntity,
+        p: TrackVibeProfile
+    ): Boolean = when (preset) {
+        QuickVibePreset.HARMONIC_MATCH -> true
+        QuickVibePreset.LATE_NIGHT -> p.nocturnal >= 0.48f && p.energy <= 0.66f
+        QuickVibePreset.HIGH_ENERGY -> p.energy >= 0.56f && (p.effectiveBpm == 0 || p.effectiveBpm >= 100)
+        QuickVibePreset.FEEL_GOOD -> p.valence >= 0.48f && p.groove >= 0.46f
+        QuickVibePreset.MOODY_SOUL -> p.valence <= 0.56f &&
+            (p.primaryVibe == VibeCategory.MELANCHOLIC_SOUL || p.keyInfo?.isMinor == true || p.nocturnal >= 0.48f)
+        QuickVibePreset.CLUB_GROOVE -> p.groove >= 0.55f && p.energy >= 0.50f
+        QuickVibePreset.DEEP_FOCUS -> p.energy <= 0.62f && (
+            p.acousticness >= 0.36f ||
+                p.primaryVibe == VibeCategory.DEEP_FOCUS ||
+                p.genreFamily in setOf("ambient_lofi", "classical_score", "acoustic_folk", "jazz_blues")
+            )
+        QuickVibePreset.ACOUSTIC_UNPLUGGED -> p.acousticness >= 0.44f ||
+            p.genreFamily in setOf("acoustic_folk", "jazz_blues", "classical_score", "rnb_soul")
+        QuickVibePreset.MORNING_WARMUP -> p.valence >= 0.46f && p.energy in 0.38f..0.84f
+        QuickVibePreset.THROWBACK_CLASSICS -> t.year in 1920..2017
+        QuickVibePreset.HI_RES_AUDIOPHILE -> {
+            val fmt = t.format.uppercase(Locale.ROOT)
+            fmt in LOSSLESS_FORMATS || t.bitDepth >= 24 || t.sampleRateHz >= 48_000 || t.bitrateKbps >= 320
+        }
+        QuickVibePreset.HIDDEN_GEMS -> t.playCount <= 5
+        QuickVibePreset.ROULETTE -> true
+    }
+
     /**
      * Computes all 12 home vibe shelves in a single pass over [tracks], analyzing
      * each track's Vibe profile & recent-seed affinity only once instead of 12x.
+     * Omits any shelf whose genuinely fitting track count is below [minTracks].
      */
     fun scoreAllHomeVibeShelves(
         tracks: List<TrackEntity>,
         seedTrack: TrackEntity? = null,
         recentSeeds: List<TrackEntity> = emptyList(),
-        limit: Int = 15
+        limit: Int = 15,
+        minTracks: Int = 1
     ): Map<QuickVibePreset, List<TrackEntity>> {
         if (tracks.isEmpty()) return emptyMap()
-        val cap = limit.coerceAtLeast(1)
+        val minRequired = minTracks.coerceAtLeast(1)
+        val cap = limit.coerceAtLeast(minRequired)
         val seedContext = prepareSeedContext(tracks, seedTrack, recentSeeds)
         val anchorProfile = seedContext.firstOrNull()?.second
 
@@ -1106,22 +1338,28 @@ object QueueFlowOrganizer {
 
         for (preset in presets) {
             val picked = if (preset == QuickVibePreset.ROULETTE) {
-                val baseList = if (seedContext.isNotEmpty()) {
-                    val topIdx = IntArray(min(cap, n))
-                    val indices = (0 until n).sortedByDescending { idx ->
-                        affinities[idx] * 0.30 + ((tracks[idx].id * 2654435761L and 0xFFFFL) / 65535.0) * 35.0
-                    }.take(cap)
-                    indices.map { tracks[it] }
+                if (n < minRequired) {
+                    emptyList()
                 } else {
-                    tracks.shuffled().take(cap)
+                    val baseList = if (seedContext.isNotEmpty()) {
+                        val indices = (0 until n).sortedByDescending { idx ->
+                            affinities[idx] * 0.30 + ((tracks[idx].id * 2654435761L and 0xFFFFL) / 65535.0) * 35.0
+                        }.take(cap)
+                        indices.map { tracks[it] }
+                    } else {
+                        tracks.shuffled().take(cap)
+                    }
+                    if (baseList.size > 2) organizeMagicDjFlow(baseList, currentIndex = 0) else baseList
                 }
-                if (baseList.size > 2) organizeMagicDjFlow(baseList, currentIndex = 0) else baseList
             } else {
-                // Bounded top-K insertion keeps shelf scoring O(N * log K) with zero String/Pair allocations
+                // Bounded top-K insertion over genuinely fitting tracks keeps shelf scoring O(N * log K)
                 val topIdx = ArrayList<Int>(cap + 1)
                 val topScores = DoubleArray(cap)
                 for (i in 0 until n) {
-                    val s = computePresetScoreOnly(preset, tracks[i], profiles[i], affinities[i], anchorProfile)
+                    val t = tracks[i]
+                    val p = profiles[i]
+                    if (!fitsHomeVibeShelf(preset, t, p)) continue
+                    val s = computePresetScoreOnly(preset, t, p, affinities[i], anchorProfile)
                     val sz = topIdx.size
                     if (sz == cap && s <= topScores[cap - 1]) continue
                     var pos = sz
@@ -1138,10 +1376,14 @@ object QueueFlowOrganizer {
                         topIdx.removeAt(cap)
                     }
                 }
-                val topTracks = topIdx.map { tracks[it] }
-                if (topTracks.size > 2) organizeMagicDjFlow(topTracks, currentIndex = 0) else topTracks
+                if (topIdx.size < minRequired) {
+                    emptyList()
+                } else {
+                    val topTracks = topIdx.map { tracks[it] }
+                    if (topTracks.size > 2) organizeMagicDjFlow(topTracks, currentIndex = 0) else topTracks
+                }
             }
-            if (picked.isNotEmpty()) {
+            if (picked.size >= minRequired) {
                 result[preset] = picked
             }
         }
@@ -1178,6 +1420,7 @@ object QueueFlowOrganizer {
                 }
                 val anchor = effectiveContext.first().first
                 val anchorProfile = effectiveContext.first().second
+                val anchorAlbum = normalizeAlbumKey(anchor)
                 val anchorItem = ScoredVibeTrack(
                     track = anchor,
                     profile = anchorProfile,
@@ -1188,11 +1431,13 @@ object QueueFlowOrganizer {
                         if (anchorProfile.effectiveBpm > 0) append(" • ${anchorProfile.effectiveBpm} BPM")
                     }
                 )
-                val others = tracks
+                val candPool = tracks
+                    .asSequence()
                     .filter { it.id != anchor.id }
                     .map { cand ->
                         val candProfile = VibeAnalyzer.analyze(cand)
-                        val rawSim = recentSeedsAffinity(cand, candProfile, effectiveContext)
+                        val rawSim = recentSeedsAffinity(cand, candProfile, effectiveContext) +
+                            harmonicEvidenceScore(anchorProfile, candProfile)
                         val trans = describeTransition(anchorProfile, candProfile)
                         val cohPct = (VibeAnalyzer.cohesionScore(anchorProfile, candProfile) * 100f).roundToInt()
                         val reason = listOfNotNull(
@@ -1200,10 +1445,20 @@ object QueueFlowOrganizer {
                             "$cohPct% match",
                             candProfile.primaryVibe.shortLabel
                         ).joinToString(" • ")
-                        ScoredVibeTrack(cand, candProfile, rawSim, reason)
+                        val svt = ScoredVibeTrack(cand, candProfile, rawSim, reason)
+                        DiversityCandidate(
+                            item = svt,
+                            baseScore = rawSim,
+                            albumKey = normalizeAlbumKey(cand),
+                            artistKey = primaryArtistKey(cand)
+                        )
                     }
-                    .sortedByDescending { it.score }
-                    .take((cap - 1).coerceAtLeast(0))
+                    .toList()
+                val others = selectDiverseTopCandidates(
+                    candidates = candPool,
+                    limit = (cap - 1).coerceAtLeast(0),
+                    seedAlbumKey = anchorAlbum
+                )
                 if (anchor in tracks) listOf(anchorItem) + others else others
             }
 
@@ -1254,7 +1509,7 @@ object QueueFlowOrganizer {
         val seedArtists = normalizeArtistKeys(seed, splitArtistsEnabled)
         val cap = config.maxTracks.coerceIn(5, 100)
 
-        val scoredCandidates = tracks
+        val scoredCandidatesPool = tracks
             .asSequence()
             .filter { it.id != seed.id && !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
             .mapNotNull { cand ->
@@ -1320,11 +1575,24 @@ object QueueFlowOrganizer {
                         append(" • ${candProfile.effectiveBpm} BPM")
                     }
                 }
-                ScoredVibeTrack(cand, candProfile, finalScore, reason)
+                val svt = ScoredVibeTrack(cand, candProfile, finalScore, reason)
+                DiversityCandidate(
+                    item = svt,
+                    baseScore = finalScore,
+                    albumKey = normalizeAlbumKey(cand),
+                    artistKey = candArtists.firstOrNull().orEmpty()
+                )
             }
-            .sortedByDescending { it.score }
-            .take((cap - 1).coerceAtLeast(0))
             .toList()
+
+        val scoredCandidates = selectDiverseTopCandidates(
+            candidates = scoredCandidatesPool,
+            limit = (cap - 1).coerceAtLeast(0),
+            seedAlbumKey = normalizeAlbumKey(seed),
+            albumRepeatPenalty = 13.0,
+            seedAlbumPenalty = 14.0,
+            artistRepeatPenalty = if (config.blendMode == VibeRadioBlendMode.DISCOVERY_DRIFT) 14.0 else 7.0
+        )
 
         val seedEntry = ScoredVibeTrack(
             track = seed,
@@ -1356,7 +1624,7 @@ object QueueFlowOrganizer {
         val genreNeedle = fastLowerTrim(config.genreFilter)
         val cap = config.maxTracks.coerceIn(5, 200)
 
-        val matched = tracks
+        val matchedPool = tracks
             .asSequence()
             .filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
             .mapNotNull { t ->
@@ -1418,11 +1686,22 @@ object QueueFlowOrganizer {
                     if (p.effectiveBpm > 0) append(" • ${p.effectiveBpm} BPM")
                     append(" • E${ePct}%")
                 }
-                ScoredVibeTrack(t, p, totalScore, reason)
+                val svt = ScoredVibeTrack(t, p, totalScore, reason)
+                DiversityCandidate(
+                    item = svt,
+                    baseScore = totalScore,
+                    albumKey = normalizeAlbumKey(t),
+                    artistKey = primaryArtistKey(t)
+                )
             }
-            .sortedByDescending { it.score }
-            .take(cap)
             .toList()
+
+        val matched = selectDiverseTopCandidates(
+            candidates = matchedPool,
+            limit = cap,
+            albumRepeatPenalty = 10.0,
+            artistRepeatPenalty = 5.5
+        )
 
         if (matched.size <= 1) return matched
 

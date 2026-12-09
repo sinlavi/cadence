@@ -328,16 +328,76 @@ object SmartPlaylistEvaluator {
                     val bpmCompat = VibeAnalyzer.tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
                     val vibeDist = VibeAnalyzer.vibeVectorDistance(seedProfile, candProfile)
                     val cohesion = VibeAnalyzer.cohesionScore(seedProfile, candProfile)
+                    val sameAlbum = seedTrack.album.isNotBlank() &&
+                        track.album.isNotBlank() &&
+                        !seedTrack.album.equals("Unknown Album", ignoreCase = true) &&
+                        seedTrack.album.equals(track.album, ignoreCase = true)
+                    val sameAlbumUnverified = sameAlbum &&
+                        candProfile.keyInfo == null &&
+                        !candProfile.hasTaggedBpm
+                    if (sameAlbumUnverified && (seedProfile.keyInfo != null || seedProfile.hasTaggedBpm)) {
+                        return false
+                    }
+
+                    val dEnergy = kotlin.math.abs(seedProfile.energy - candProfile.energy)
+                    val dValence = kotlin.math.abs(seedProfile.valence - candProfile.valence)
+                    val dNocturnal = kotlin.math.abs(seedProfile.nocturnal - candProfile.nocturnal)
+                    val dAcoustic = kotlin.math.abs(seedProfile.acousticness - candProfile.acousticness)
+
                     return if (cond.operator == SmartOperator.IS_ANY_OF) {
-                        val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 12.0
-                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 8.0
-                        val vibeOk = cohesion >= 0.56f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.34f)
-                        keyOk && bpmOk && vibeOk
+                        val keyOk = when {
+                            seedProfile.keyInfo == null -> true
+                            candProfile.keyInfo != null -> keyCompat >= 12.0
+                            sameAlbum -> false
+                            else -> cohesion >= 0.58f
+                        }
+                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 6.0
+                        val vibeOk = cohesion >= 0.54f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.35f)
+                        val harmonicPath = keyOk && bpmOk && vibeOk
+
+                        val noTempoExplosion = !seedProfile.hasTaggedBpm || !candProfile.hasTaggedBpm || bpmCompat >= -8.0
+                        val moodTwinPath = !sameAlbumUnverified &&
+                            vibeDist <= 0.27f &&
+                            dEnergy <= 0.25f &&
+                            dValence <= 0.28f &&
+                            dNocturnal <= 0.32f &&
+                            noTempoExplosion
+
+                        harmonicPath || moodTwinPath
                     } else {
-                        val keyOk = seedProfile.keyInfo == null || candProfile.keyInfo == null || keyCompat >= 16.0
-                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 12.0
-                        val vibeOk = cohesion >= 0.62f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.28f)
-                        keyOk && bpmOk && vibeOk
+                        val keyOk = when {
+                            seedProfile.keyInfo == null -> true
+                            candProfile.keyInfo != null -> keyCompat >= 16.0
+                            sameAlbum -> false
+                            else -> candProfile.hasTaggedBpm && bpmCompat >= 16.0 && cohesion >= 0.70f
+                        }
+                        val bpmOk = when {
+                            seedProfile.effectiveBpm <= 0 -> true
+                            candProfile.hasTaggedBpm -> bpmCompat >= 12.0
+                            seedProfile.hasTaggedBpm && sameAlbum -> false
+                            candProfile.effectiveBpm > 0 -> bpmCompat >= 14.0 && cohesion >= 0.64f
+                            else -> cohesion >= 0.70f
+                        }
+                        val vibeOk = cohesion >= 0.60f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.30f)
+                        val harmonicPath = keyOk && bpmOk && vibeOk
+
+                        // Psychoacoustic Feel Twin path: surfaces tracks with virtually identical emotional feel
+                        // even when their tonal key isn't strictly adjacent or tempo sits slightly outside DJ beatmatch range.
+                        val noTempoClash = !seedProfile.hasTaggedBpm || !candProfile.hasTaggedBpm || bpmCompat >= -8.0
+                        val noExtremeTritoneGap = seedProfile.keyInfo == null ||
+                            candProfile.keyInfo == null ||
+                            keyCompat > -14.0 ||
+                            vibeDist <= 0.14f
+                        val moodTwinPath = !sameAlbumUnverified &&
+                            vibeDist <= 0.22f &&
+                            dEnergy <= 0.22f &&
+                            dValence <= 0.24f &&
+                            dNocturnal <= 0.28f &&
+                            dAcoustic <= 0.34f &&
+                            noTempoClash &&
+                            noExtremeTritoneGap
+
+                        harmonicPath || moodTwinPath
                     }
                 }
                 if (cond.field == SmartField.PRIMARY_VIBE) {

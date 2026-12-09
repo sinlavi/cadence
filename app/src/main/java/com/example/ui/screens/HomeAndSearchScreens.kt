@@ -1488,7 +1488,7 @@ fun HomeScreen(
                         .filter { it != QuickVibePreset.HARMONIC_MATCH }
                         .forEach { preset ->
                             val vibeTracks = homeVibeTrackShelves[preset].orEmpty()
-                            if (vibeTracks.isNotEmpty()) {
+                            if (vibeTracks.size >= 4) {
                                 item(key = "home_vibe_shelf_${preset.id}") {
                                     HorizontalTrackShelf(
                                         title = preset.label,

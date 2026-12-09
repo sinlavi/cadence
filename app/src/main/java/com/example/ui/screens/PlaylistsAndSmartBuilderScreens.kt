@@ -1485,7 +1485,7 @@ internal fun RuleGroupEditorCard(
                 next[origIdx] = finalUpdated
 
                 val finalConditions = if (updated.field == SmartField.HARMONIC_SEED) {
-                    QueueFlowOrganizer.applyHarmonicSeedToConditions(next, activeSeedTrack)
+                    QueueFlowOrganizer.applyHarmonicBuilderSeedToConditions(next, activeSeedTrack)
                 } else {
                     next
                 }
@@ -1898,8 +1898,20 @@ internal fun ConditionRowEditor(
         }
     }
 
+    val hasHorizontalInteractiveControl = needsValue && (
+        (!useManualNumericInput && (
+            (condition.field == SmartField.RATING && condition.operator == SmartOperator.BETWEEN) ||
+                rangeSpec != null
+            )) ||
+            condition.field in setOf(
+                SmartField.PRIMARY_VIBE,
+                SmartField.CAMELOT_KEY,
+                SmartField.MUSICAL_KEY
+            )
+        )
+
     SwipeableRowContainer(
-        enabled = gesturePrefs.swipeTrackRowActions,
+        enabled = gesturePrefs.swipeTrackRowActions && !hasHorizontalInteractiveControl,
         hapticEnabled = gesturePrefs.hapticFeedback,
         swipeLeftAction = RowSwipeAction(
             label = "Remove",

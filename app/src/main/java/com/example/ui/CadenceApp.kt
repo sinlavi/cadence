@@ -738,6 +738,17 @@ fun CadenceApp(
                             launchSingleTop = true
                         }
                     }
+                    dest.startsWith("harmony:") -> {
+                        val trId = dest.removePrefix("harmony:").toLongOrNull() ?: -1L
+                        navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true, seedTrackId = trId)) {
+                            launchSingleTop = true
+                        }
+                    }
+                    dest == "harmony" -> {
+                        navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true)) {
+                            launchSingleTop = true
+                        }
+                    }
                 }
                 onWidgetDestinationHandled()
             }
@@ -1658,6 +1669,10 @@ fun CadenceApp(
                                         },
                                         onPlaySimilarRadio = {
                                             viewModel.playSimilarRadio(track)
+                                        },
+                                        onOpenHarmonySearch = {
+                                            if (isPlayerOverlayOpen) closeNowPlaying(immediate = false)
+                                            navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true, seedTrackId = track.id))
                                         },
                                         onTrimAudio = {
                                             if (track.id > 0L) {
@@ -3067,13 +3082,15 @@ fun CadenceApp(
                                                     runCatching { SmartField.valueOf(raw) }.getOrNull()
                                                 }
                                             }
-                                            var didInitRouteRules by rememberSaveable(route.initialFieldName, route.harmonyMode) {
+                                            var didInitRouteRules by rememberSaveable(route.initialFieldName, route.harmonyMode, route.seedTrackId) {
                                                 mutableStateOf(false)
                                             }
-                                            LaunchedEffect(route.initialFieldName, route.harmonyMode, didInitRouteRules) {
+                                            LaunchedEffect(route.initialFieldName, route.harmonyMode, route.seedTrackId, didInitRouteRules) {
                                                 if (!didInitRouteRules) {
                                                     when {
-                                                        route.harmonyMode -> viewModel.initSmartSearchForHarmonyBuilder()
+                                                        route.harmonyMode -> viewModel.initSmartSearchForHarmonyBuilder(
+                                                            seedTrackId = route.seedTrackId.takeIf { it > 0L }
+                                                        )
                                                         initialField != null -> viewModel.initSmartSearchForField(initialField)
                                                     }
                                                     didInitRouteRules = true
@@ -3866,6 +3883,10 @@ fun CadenceApp(
                                     },
                                     onAddToPlaylist = { trId -> playlistTargetIds = listOf(trId) },
                                     onPlaySimilarRadio = { tr -> viewModel.playSimilarRadio(tr) },
+                                    onOpenHarmonySearch = { tr ->
+                                        closeNowPlaying(immediate = false)
+                                        navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true, seedTrackId = tr.id))
+                                    },
                                     onOpenTrimmer = { tr ->
                                         closeNowPlaying(immediate = false)
                                         if (tr.id > 0L) {

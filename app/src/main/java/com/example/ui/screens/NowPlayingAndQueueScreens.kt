@@ -282,6 +282,7 @@ fun NowPlayingScreen(
     onOpenArtist: (String) -> Unit,
     onAddToPlaylist: (Long) -> Unit,
     onPlaySimilarRadio: ((TrackEntity) -> Unit)? = null,
+    onOpenHarmonySearch: ((TrackEntity) -> Unit)? = null,
     onOpenTrimmer: (TrackEntity) -> Unit = {},
     onOpenMerger: (TrackEntity) -> Unit = {},
     onRenameTrack: (TrackEntity) -> Unit = {},
@@ -2085,6 +2086,14 @@ fun NowPlayingScreen(
                                         showOverflowMenu = false
                                         onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
                                     }) { Text("Play Similar Radio") }
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onOpenHarmonySearch?.invoke(track) ?: viewModel.initSmartSearchForHarmonyBuilder(track.id)
+                                        },
+                                        enabled = !isWhiteNoiseLoop,
+                                        modifier = Modifier.testTag("np_menu_harmony_search")
+                                    ) { Text("Harmony Search") }
                                     DropdownMenuItem(onClick = {
                                         showOverflowMenu = false
                                         onAddToPlaylist(track.id)

@@ -13,13 +13,14 @@ import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -37,16 +38,20 @@ data class AudioSignalAnalysis(
 )
 
 /**
- * Pure-Kotlin + MediaCodec offline DSP analyzer using Radix-2 FFT chromagram,
- * Krumhansl-Schmuckler + Temperley key correlation, dual-band onset flux BPM comb,
- * and spectral texture descriptors (energy, brightness, crest factor).
+ * Pure-Kotlin + MediaCodec offline DSP analyzer using:
+ * - 4096-pt Radix-2 FFT high-resolution dual-band chromagram (42-220Hz bass roots + 150-2400Hz harmonics)
+ * - 60-bin (20-cent) sub-semitone circular A4 tuning estimator (handles 432Hz / detuned masters)
+ * - Blended Krumhansl-Schmuckler, Temperley, and Shaath key profiles with bass-root & triad confirmation
+ * - Dual-band Onset Flux + Harmonic Comb BPM estimator
+ * - Spectral texture descriptors (energy, brightness, crest factor)
  */
 object AudioVibeAnalyzer {
 
     private const val TARGET_RATE = 11025
     private const val MAX_ANALYZE_SECONDS = 18
+    private const val PRIMARY_BPM_SECONDS = 12
     private const val MAX_MONO_SAMPLES = TARGET_RATE * MAX_ANALYZE_SECONDS
-    private const val KEY_FFT_SIZE = 2048
+    private const val KEY_FFT_SIZE = 4096
     private const val KEY_FFT_HALF = KEY_FFT_SIZE / 2
 
     // Blended Krumhansl-Schmuckler & Temperley key-finding profiles (C = index 0)
@@ -79,7 +84,15 @@ object AudioVibeAnalyzer {
         0.65 * 3.17 + 0.35 * 4.0
     )
 
-    // Precomputed FFT lookup tables for KEY_FFT_SIZE = 2048
+    // Modern pop/electronic Shaath-style triad-weighted profiles (sharpens Major vs Relative Minor)
+    private val SHAATH_MAJOR = doubleArrayOf(
+        6.6, 2.0, 3.5, 2.2, 4.8, 4.0, 2.4, 5.2, 2.3, 3.7, 2.2, 3.3
+    )
+    private val SHAATH_MINOR = doubleArrayOf(
+        6.5, 2.4, 3.5, 5.2, 2.3, 3.8, 2.4, 4.9, 3.8, 2.5, 3.7, 3.1
+    )
+
+    // Precomputed FFT lookup tables for KEY_FFT_SIZE = 4096
     private val HANN_WINDOW = DoubleArray(KEY_FFT_SIZE) { i ->
         0.5 * (1.0 - cos(2.0 * PI * i / (KEY_FFT_SIZE - 1)))
     }
@@ -100,7 +113,7 @@ object AudioVibeAnalyzer {
     private val TWIDDLE_SIN: Array<DoubleArray>
 
     init {
-        val stages = 11 // log2(2048)
+        val stages = 12 // log2(4096)
         TWIDDLE_COS = Array(stages) { stage ->
             val halfLen = 1 shl stage
             val angleStep = -PI / halfLen
@@ -113,6 +126,12 @@ object AudioVibeAnalyzer {
         }
     }
 
+    private data class DecodedAudioWindow(
+        val samples: FloatArray,
+        val sampleRate: Int,
+        val bpmSampleLimit: Int
+    )
+
     suspend fun analyzeTrackAudio(
         context: Context,
         track: TrackEntity
@@ -121,9 +140,12 @@ object AudioVibeAnalyzer {
         val uri = runCatching { Uri.parse(track.contentUri) }.getOrNull() ?: return@withContext null
         val decoded = decodeExcerptToMono11k(context, uri, track.filePath, track.durationMs)
             ?: return@withContext null
-        val (samples, sampleRate) = decoded
-        if (samples.size < sampleRate * 3) return@withContext null
-        val analysis = estimateBpmAndKeyFromMonoPcm(samples, sampleRate)
+        if (decoded.samples.size < decoded.sampleRate * 3) return@withContext null
+        val analysis = analyzeMonoPcmInternal(
+            samples = decoded.samples,
+            sampleRate = decoded.sampleRate,
+            bpmSampleLimit = decoded.bpmSampleLimit
+        )
         if (analysis.bpm <= 0 && analysis.musicalKey.isBlank()) null else analysis
     }
 
@@ -132,7 +154,7 @@ object AudioVibeAnalyzer {
         uri: Uri,
         filePath: String,
         durationMs: Long
-    ): Pair<FloatArray, Int>? {
+    ): DecodedAudioWindow? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         return try {
@@ -166,8 +188,10 @@ object AudioVibeAnalyzer {
             } else {
                 durationMs.coerceAtLeast(0L) * 1000L
             }
+            val useDualSegment = fmtDurationUs > 65_000_000L
             if (fmtDurationUs > 28_000_000L) {
-                val seekUs = (fmtDurationUs * 0.28).toLong()
+                val startFrac = if (useDualSegment) 0.25 else 0.30
+                val seekUs = (fmtDurationUs * startFrac).toLong()
                 runCatching { extractor.seekTo(seekUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC) }
             }
 
@@ -189,8 +213,33 @@ object AudioVibeAnalyzer {
             var inputDone = false
             var outputDone = false
             var emptySpin = 0
+            var secondSegmentSeeked = false
+            var bpmEndSample = MAX_MONO_SAMPLES
+
+            fun firstSegmentTargetSamples(): Int {
+                if (!useDualSegment) return MAX_MONO_SAMPLES
+                val effective = (srcRate / stride).coerceAtLeast(4000)
+                return min(MAX_MONO_SAMPLES - effective * 4, effective * PRIMARY_BPM_SECONDS)
+            }
 
             while (!outputDone && outCount < MAX_MONO_SAMPLES && emptySpin < 160) {
+                if (useDualSegment && !secondSegmentSeeked && outCount >= firstSegmentTargetSamples()) {
+                    secondSegmentSeeked = true
+                    bpmEndSample = outCount
+                    val seekOk = runCatching {
+                        extractor.seekTo((fmtDurationUs * 0.58).toLong(), MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                        dec.flush()
+                        true
+                    }.getOrDefault(false)
+                    if (!seekOk) {
+                        // Continue decoding seamlessly if seek/flush isn't supported cleanly by the codec
+                        bpmEndSample = MAX_MONO_SAMPLES
+                    } else {
+                        inputDone = false
+                        emptySpin = 0
+                    }
+                }
+
                 if (!inputDone) {
                     val inIdx = dec.dequeueInputBuffer(8_000L)
                     if (inIdx >= 0) {
@@ -261,7 +310,16 @@ object AudioVibeAnalyzer {
 
             if (outCount <= 0) return null
             val effectiveRate = (srcRate / stride).coerceAtLeast(4000)
-            buffer.copyOf(outCount) to effectiveRate
+            val effectiveBpmLimit = if (secondSegmentSeeked && bpmEndSample in (effectiveRate * 4)..outCount) {
+                bpmEndSample
+            } else {
+                outCount
+            }
+            DecodedAudioWindow(
+                samples = buffer.copyOf(outCount),
+                sampleRate = effectiveRate,
+                bpmSampleLimit = effectiveBpmLimit
+            )
         } catch (_: Throwable) {
             null
         } finally {
@@ -283,20 +341,28 @@ object AudioVibeAnalyzer {
     )
 
     /**
-     * Pure-Kotlin BPM + FFT Chromagram Musical Key + Psychoacoustic Texture estimator.
+     * Pure-Kotlin BPM + 4096-pt Dual-Band FFT Chromagram + Tuning Calibration Musical Key + Texture estimator.
      * Exposed for deterministic JVM unit testing on synthetic waveforms.
      */
     fun estimateBpmAndKeyFromMonoPcm(
         samples: FloatArray,
         sampleRate: Int = TARGET_RATE
+    ): AudioSignalAnalysis = analyzeMonoPcmInternal(samples, sampleRate, samples.size)
+
+    private fun analyzeMonoPcmInternal(
+        samples: FloatArray,
+        sampleRate: Int,
+        bpmSampleLimit: Int
     ): AudioSignalAnalysis {
         if (samples.size < sampleRate * 2 || sampleRate <= 0) {
             return AudioSignalAnalysis(0, "", null, 0f)
         }
 
-        val (bpm, bpmConf, onsetDensity) = estimateBpm(samples, sampleRate)
+        val bpmLen = bpmSampleLimit.coerceIn(0, samples.size)
+        val bpmInput = if (bpmLen == samples.size) samples else samples.copyOf(bpmLen)
+        val (bpm, bpmConf, onsetDensity) = estimateBpm(bpmInput, sampleRate)
         val spectral = estimateSpectralKeyAndTexture(samples, sampleRate)
-        val combinedConf = ((bpmConf * 0.52f) + (spectral.keyConfidence * 0.48f)).coerceIn(0f, 1f)
+        val combinedConf = ((bpmConf * 0.50f) + (spectral.keyConfidence * 0.50f)).coerceIn(0f, 1f)
         val fusedEnergy = ((spectral.rmsEnergy * 0.65f) + (onsetDensity * 0.35f)).coerceIn(0f, 1f)
 
         return AudioSignalAnalysis(
@@ -326,7 +392,7 @@ object AudioVibeAnalyzer {
         val numFrames = (samples.size - frameSize) / hop
         if (numFrames < 32) return BpmEstimateResult(0, 0f, 0f)
 
-        // 1. Dual-band onset strength: Sub-bass kick (<180 Hz) + Mid percussive band (180..3200 Hz)
+        // 1. Dual-band onset strength: Sub-bass kick (<180 Hz) + Mid percussive band (180..2800 Hz)
         val bassAlpha = (2.0 * PI * 180.0 / sampleRate).toFloat().coerceIn(0.01f, 0.45f)
         val midAlpha = (2.0 * PI * 2800.0 / sampleRate).toFloat().coerceIn(0.05f, 0.75f)
         val rawFlux = FloatArray(numFrames)
@@ -362,7 +428,7 @@ object AudioVibeAnalyzer {
             prevFullE = fullE
         }
 
-        // 2. Adaptive local mean subtraction via O(N) prefix sums (zero O(N * win) inner loop)
+        // 2. Adaptive local mean subtraction via O(N) prefix sums
         val env = FloatArray(numFrames)
         val prefix = FloatArray(numFrames + 1)
         for (i in 0 until numFrames) {
@@ -416,7 +482,7 @@ object AudioVibeAnalyzer {
             acf[lag] = if (denom > 1e-9) num / denom else 0.0
         }
 
-        // 4. Harmonic comb + Gaussian perceptual tempo prior (~118 BPM) to suppress octave errors
+        // 4. Harmonic comb + Gaussian perceptual tempo prior (~118 BPM)
         var bestLag = minLag
         var bestScore = Double.NEGATIVE_INFINITY
         var totalPeakSum = 0.0
@@ -461,8 +527,7 @@ object AudioVibeAnalyzer {
         return BpmEstimateResult(estBpm, clarity, onsetDrive)
     }
 
-    private fun fft2048InPlace(real: DoubleArray, imag: DoubleArray) {
-        // Bit-reverse permutation
+    private fun fft4096InPlace(real: DoubleArray, imag: DoubleArray) {
         for (i in 0 until KEY_FFT_SIZE) {
             val j = BIT_REVERSAL[i]
             if (i < j) {
@@ -516,31 +581,36 @@ object AudioVibeAnalyzer {
             return SpectralKeyAndTexture(null, 0f, 0.5f, 0.5f, 0.5f)
         }
 
-        val maxWindows = 28
+        val maxWindows = 24
         val step = max(KEY_FFT_SIZE / 2, (samples.size - KEY_FFT_SIZE) / maxWindows)
-        val chroma = DoubleArray(12)
+
+        // 60-bin (5 bins per semitone = 20-cent resolution) sub-semitone chromagrams
+        val bassChroma60 = DoubleArray(60)
+        val midChroma60 = DoubleArray(60)
+        var tuningCosSum = 0.0
+        var tuningSinSum = 0.0
 
         val binHz = sampleRate.toDouble() / KEY_FFT_SIZE.toDouble()
-        val minBin = max(2, (65.0 / binHz).roundToInt())
-        val maxChromaBin = min(KEY_FFT_HALF - 1, (2200.0 / binHz).roundToInt())
+        val minBin = max(2, (42.0 / binHz).roundToInt())
+        val bassCutoffHz = 220.0
+        val midFloorHz = 145.0
+        val maxChromaBin = min(KEY_FFT_HALF - 2, (2400.0 / binHz).roundToInt())
         val maxTextureBin = min(KEY_FFT_HALF - 1, ((sampleRate * 0.46) / binHz).roundToInt())
 
-        // Precompute pitch class & weight for each FFT bin in [minBin .. maxChromaBin]
-        val binPitchLower = IntArray(maxChromaBin + 1)
-        val binPitchUpper = IntArray(maxChromaBin + 1)
-        val binWeightLower = DoubleArray(maxChromaBin + 1)
-        val binWeightUpper = DoubleArray(maxChromaBin + 1)
+        // Precompute 60-bin mapping & octave weighting per FFT bin
+        val binPos60Lower = IntArray(maxChromaBin + 1)
+        val binPos60Upper = IntArray(maxChromaBin + 1)
+        val binFrac60 = DoubleArray(maxChromaBin + 1)
+        val binTaper = DoubleArray(maxChromaBin + 1)
         for (b in minBin..maxChromaBin) {
             val freq = b * binHz
             val midiExact = 69.0 + 12.0 * log2(freq / 440.0)
-            val mLo = kotlin.math.floor(midiExact).toInt()
-            val frac = (midiExact - mLo).coerceIn(0.0, 1.0)
-            // Soft Gaussian/cosine weighting across adjacent semitone bins + slight upper-octave taper
-            val octaveTaper = if (freq > 1050.0) 0.72 else 1.0
-            binPitchLower[b] = ((mLo % 12) + 12) % 12
-            binPitchUpper[b] = (((mLo + 1) % 12) + 12) % 12
-            binWeightLower[b] = (1.0 - frac) * octaveTaper
-            binWeightUpper[b] = frac * octaveTaper
+            val pos60Exact = ((midiExact * 5.0) % 60.0 + 60.0) % 60.0
+            val pLo = floor(pos60Exact).toInt() % 60
+            binPos60Lower[b] = pLo
+            binPos60Upper[b] = (pLo + 1) % 60
+            binFrac60[b] = (pos60Exact - floor(pos60Exact)).coerceIn(0.0, 1.0)
+            binTaper[b] = if (freq > 1100.0) 0.70 else 1.0
         }
 
         val real = DoubleArray(KEY_FFT_SIZE)
@@ -554,6 +624,7 @@ object AudioVibeAnalyzer {
         var flatnessSum = 0.0
         var rmsAccum = 0.0
         var peakAccum = 0.0
+        val normScale = 1.0 / (KEY_FFT_SIZE * 0.25)
 
         while (pos + KEY_FFT_SIZE <= samples.size && windowsDone < maxWindows) {
             var winSqSum = 0.0
@@ -572,7 +643,7 @@ object AudioVibeAnalyzer {
                 peakAccum += min(12.0, winPeak / winRms)
             }
 
-            fft2048InPlace(real, imag)
+            fft4096InPlace(real, imag)
 
             var arithMag = 0.0
             var logMagSum = 0.0
@@ -585,7 +656,7 @@ object AudioVibeAnalyzer {
                 val freq = b * binHz
                 centroidWeightedSum += freq * m
                 centroidMagSum += m
-                if (b in minBin..maxChromaBin) {
+                if (b <= maxChromaBin) {
                     val safeM = max(m, 1e-6)
                     arithMag += safeM
                     logMagSum += ln(safeM)
@@ -599,41 +670,67 @@ object AudioVibeAnalyzer {
                 flatnessSum += (geom / arith).coerceIn(0.0, 1.0)
             }
 
-            // Normalize magnitudes relative to FFT window gain so peak-vs-skirt contrast isn't squashed
-            val normScale = 1.0 / (KEY_FFT_SIZE * 0.25)
-            // Blend 75% parabolic-interpolated spectral peaks (exact sub-bin cent accuracy, zero skirt bleed)
-            // with 25% whitened normalized energy for broad harmonic texture
             for (b in minBin..maxChromaBin) {
-                val lo = max(minBin, b - 4)
-                val hi = min(maxChromaBin, b + 4)
+                val lo = max(minBin, b - 6)
+                val hi = min(maxChromaBin, b + 6)
                 var localSum = 0.0
                 for (k in lo..hi) localSum += mag[k]
                 val localMean = localSum / (hi - lo + 1)
                 val mCenter = mag[b]
                 val mLeft = mag[b - 1]
                 val mRight = mag[b + 1]
+                val freq = b * binHz
 
                 if (mCenter > mLeft && mCenter >= mRight && mCenter > localMean * 1.15) {
                     val denom = mLeft - 2.0 * mCenter + mRight
                     val delta = if (abs(denom) > 1e-9) ((0.5 * (mLeft - mRight)) / denom).coerceIn(-0.5, 0.5) else 0.0
                     val peakFreq = (b + delta) * binHz
-                    if (peakFreq >= 65.0 && peakFreq <= 2200.0) {
+                    if (peakFreq in 42.0..2400.0) {
                         val midiExact = 69.0 + 12.0 * log2(peakFreq / 440.0)
-                        val mLo = kotlin.math.floor(midiExact).toInt()
-                        val frac = (midiExact - mLo).coerceIn(0.0, 1.0)
-                        val taper = if (peakFreq > 1050.0) 0.72 else 1.0
-                        val peakAmp = ln(1.0 + (mCenter - localMean * 0.65).coerceAtLeast(0.0) * normScale * 6.0) * taper * 3.0
-                        val pc0 = ((mLo % 12) + 12) % 12
-                        val pc1 = (((mLo + 1) % 12) + 12) % 12
-                        chroma[pc0] += peakAmp * (1.0 - frac)
-                        chroma[pc1] += peakAmp * frac
+                        val nearestSemi = (midiExact).roundToInt()
+                        val semiErr = midiExact - nearestSemi
+                        val taper = if (peakFreq > 1100.0) 0.70 else 1.0
+                        val peakAmp = ln(1.0 + (mCenter - localMean * 0.60).coerceAtLeast(0.0) * normScale * 6.5) * taper * 3.0
+
+                        // Circular tuning offset histogram on crisp tonal mid peaks (110..1500Hz)
+                        if (peakFreq in 110.0..1500.0) {
+                            val theta = 2.0 * PI * semiErr
+                            tuningCosSum += peakAmp * cos(theta)
+                            tuningSinSum += peakAmp * sin(theta)
+                        }
+
+                        val pos60 = ((midiExact * 5.0) % 60.0 + 60.0) % 60.0
+                        val p0 = floor(pos60).toInt() % 60
+                        val p1 = (p0 + 1) % 60
+                        val f1 = (pos60 - floor(pos60)).coerceIn(0.0, 1.0)
+                        val f0 = 1.0 - f1
+
+                        if (peakFreq <= bassCutoffHz) {
+                            val bassW = if (peakFreq < 165.0) 1.15 else 0.75
+                            bassChroma60[p0] += peakAmp * bassW * f0
+                            bassChroma60[p1] += peakAmp * bassW * f1
+                        }
+                        if (peakFreq >= midFloorHz) {
+                            midChroma60[p0] += peakAmp * f0
+                            midChroma60[p1] += peakAmp * f1
+                        }
                     }
                 } else {
                     val whitened = max(0.0, mCenter - localMean * 0.85) * normScale
                     if (whitened > 1e-5) {
-                        val compressed = ln(1.0 + whitened * 4.0) * 0.25
-                        chroma[binPitchLower[b]] += compressed * binWeightLower[b]
-                        chroma[binPitchUpper[b]] += compressed * binWeightUpper[b]
+                        val compressed = ln(1.0 + whitened * 4.0) * 0.22 * binTaper[b]
+                        val f1 = binFrac60[b]
+                        val f0 = 1.0 - f1
+                        val p0 = binPos60Lower[b]
+                        val p1 = binPos60Upper[b]
+                        if (freq <= bassCutoffHz) {
+                            bassChroma60[p0] += compressed * f0
+                            bassChroma60[p1] += compressed * f1
+                        }
+                        if (freq >= midFloorHz) {
+                            midChroma60[p0] += compressed * f0
+                            midChroma60[p1] += compressed * f1
+                        }
                     }
                 }
             }
@@ -651,15 +748,50 @@ object AudioVibeAnalyzer {
         val avgFlatness = flatnessSum / windowsDone
         val centroidHz = if (centroidMagSum > 1e-9) centroidWeightedSum / centroidMagSum else 1200.0
         val brightness = ((centroidHz - 350.0) / 2600.0).toFloat().coerceIn(0f, 1f)
-        // High crest factor (dynamic) + low spectral flatness (tonal/harmonic) correlates with acousticness
         val crestNorm = ((avgCrest - 2.2) / 5.0).coerceIn(0.0, 1.0)
         val tonalFactor = (1.0 - avgFlatness * 1.4).coerceIn(0.0, 1.0)
         val acousticEst = (crestNorm * 0.55 + tonalFactor * 0.25 + (1.0 - brightness) * 0.20).toFloat().coerceIn(0f, 1f)
         val rmsEnergy = (avgRms * 2.4).toFloat().coerceIn(0f, 1f)
 
-        val chromaSum = chroma.sum()
-        if (chromaSum <= 1e-6) {
+        // Collapse 60-bin tuning-calibrated chromagrams into 12 A440-aligned semitones
+        val tuningMag = sqrt(tuningCosSum * tuningCosSum + tuningSinSum * tuningSinSum)
+        val tuningErrSemitones = if (tuningMag > 0.2) {
+            (atan2(tuningSinSum, tuningCosSum) / (2.0 * PI)).coerceIn(-0.45, 0.45)
+        } else {
+            0.0
+        }
+
+        val bassChroma = DoubleArray(12)
+        val midChroma = DoubleArray(12)
+        for (k in 0 until 60) {
+            val bVal = bassChroma60[k]
+            val mVal = midChroma60[k]
+            if (bVal <= 0.0 && mVal <= 0.0) continue
+            val calSemi = (((k.toDouble() / 5.0) - tuningErrSemitones) % 12.0 + 12.0) % 12.0
+            val pc0 = floor(calSemi).toInt() % 12
+            val pc1 = (pc0 + 1) % 12
+            val w1 = (calSemi - floor(calSemi)).coerceIn(0.0, 1.0)
+            val w0 = 1.0 - w1
+            bassChroma[pc0] += bVal * w0
+            bassChroma[pc1] += bVal * w1
+            midChroma[pc0] += mVal * w0
+            midChroma[pc1] += mVal * w1
+        }
+
+        val midSum = midChroma.sum()
+        val bassSum = bassChroma.sum()
+        if (midSum + bassSum <= 1e-6) {
             return SpectralKeyAndTexture(null, 0f, brightness, acousticEst, rmsEnergy)
+        }
+
+        val midNorm = DoubleArray(12) { if (midSum > 1e-6) midChroma[it] / midSum else 0.0 }
+        val bassNorm = DoubleArray(12) { if (bassSum > 1e-6) bassChroma[it] / bassSum else 0.0 }
+        val fusedChroma = DoubleArray(12) { i ->
+            when {
+                midSum > 1e-6 && bassSum > 1e-6 -> midNorm[i] * 0.72 + bassNorm[i] * 0.28
+                midSum > 1e-6 -> midNorm[i]
+                else -> bassNorm[i]
+            }
         }
 
         var bestPc = 0
@@ -668,28 +800,43 @@ object AudioVibeAnalyzer {
         var secondCorr = Double.NEGATIVE_INFINITY
 
         for (pc in 0 until 12) {
-            val majorCorr = pearsonRotated(chroma, MAJOR_PROFILE, pc)
-            if (majorCorr > bestCorr) {
+            val relMinorPc = (pc + 9) % 12
+            val relMajorPc = (pc + 3) % 12
+            val maj3Energy = fusedChroma[(pc + 4) % 12]
+            val min3Energy = fusedChroma[relMajorPc]
+
+            // 1. Major candidate
+            val ksMaj = pearsonRotated(fusedChroma, MAJOR_PROFILE, pc)
+            val shMaj = pearsonRotated(fusedChroma, SHAATH_MAJOR, pc)
+            val bassMaj = if (bassSum > 1e-6) ((bassNorm[pc] - bassNorm[relMinorPc]) * 0.22).coerceIn(-0.08, 0.08) else 0.0
+            val thirdMaj = ((maj3Energy - min3Energy) * 0.35).coerceIn(-0.06, 0.06)
+            val majorScore = ksMaj * 0.68 + shMaj * 0.32 + bassMaj + thirdMaj
+            if (majorScore > bestCorr) {
                 secondCorr = bestCorr
-                bestCorr = majorCorr
+                bestCorr = majorScore
                 bestPc = pc
                 bestMinor = false
-            } else if (majorCorr > secondCorr) {
-                secondCorr = majorCorr
+            } else if (majorScore > secondCorr) {
+                secondCorr = majorScore
             }
 
-            val minorCorr = pearsonRotated(chroma, MINOR_PROFILE, pc)
-            if (minorCorr > bestCorr) {
+            // 2. Minor candidate
+            val ksMin = pearsonRotated(fusedChroma, MINOR_PROFILE, pc)
+            val shMin = pearsonRotated(fusedChroma, SHAATH_MINOR, pc)
+            val bassMin = if (bassSum > 1e-6) ((bassNorm[pc] - bassNorm[relMajorPc]) * 0.22).coerceIn(-0.08, 0.08) else 0.0
+            val thirdMin = ((min3Energy - maj3Energy) * 0.35).coerceIn(-0.06, 0.06)
+            val minorScore = ksMin * 0.68 + shMin * 0.32 + bassMin + thirdMin
+            if (minorScore > bestCorr) {
                 secondCorr = bestCorr
-                bestCorr = minorCorr
+                bestCorr = minorScore
                 bestPc = pc
                 bestMinor = true
-            } else if (minorCorr > secondCorr) {
-                secondCorr = minorCorr
+            } else if (minorScore > secondCorr) {
+                secondCorr = minorScore
             }
         }
 
-        if (bestCorr < 0.25) {
+        if (bestCorr < 0.24) {
             return SpectralKeyAndTexture(null, 0f, brightness, acousticEst, rmsEnergy)
         }
         val margin = ((bestCorr - max(0.0, secondCorr)) * 3.0 + bestCorr * 0.4).toFloat().coerceIn(0f, 1f)

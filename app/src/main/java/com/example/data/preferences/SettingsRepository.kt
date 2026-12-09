@@ -40,7 +40,6 @@ import com.example.core.model.ThemeConfig
 import com.example.player.VibeRadioConfig
 import com.example.player.WhiteNoisePreset
 import com.example.ui.theme.AdaptivePerformanceMonitor
-import com.example.ui.theme.generateRandomStartupThemeConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -338,7 +337,7 @@ class SettingsRepository(private val context: Context) {
         private set
 
     @Volatile
-    private var startupThemeConfig: ThemeConfig = generateRandomStartupThemeConfig()
+    private var startupThemeConfig: ThemeConfig = ThemeConfig()
 
     @Volatile
     private var lastRawSettingsJson: String? = null
@@ -634,7 +633,7 @@ class SettingsRepository(private val context: Context) {
         lastParsedTheme = null
         lastSavedPosTrackId = -1L
         lastSavedPosMs = Long.MIN_VALUE
-        val freshTheme = generateRandomStartupThemeConfig()
+        val freshTheme = ThemeConfig()
         startupThemeConfig = freshTheme
         context.dataStore.edit { prefs ->
             prefs.clear()
