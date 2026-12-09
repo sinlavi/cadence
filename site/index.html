@@ -1,449 +1,75 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#111310">
-    <meta name="description" content="Cadence is an offline-first Android music player for your local library, lyrics, playlists, and audio tools.">
-    <title>Cadence — your music, in rhythm</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23c9f277'/%3E%3Cpath d='M38 12v27a11 11 0 1 1-6-9.8V20l20-5v21a11 11 0 1 1-6-9.8V12z' fill='%23111310'/%3E%3C/svg%3E">
-    <style>
-      :root {
-        color-scheme: dark;
-        --ink: #f3f2ea;
-        --muted: #9c9e94;
-        --surface: #181a16;
-        --surface-raised: #20231d;
-        --line: rgba(243, 242, 234, .12);
-        --accent: #c9f277;
-        --accent-ink: #171b10;
-        --page: #111310;
-        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        font-synthesis: none;
-        text-rendering: optimizeLegibility;
-      }
-
-      * { box-sizing: border-box; }
-      html { scroll-behavior: smooth; }
-      body {
-        margin: 0;
-        background:
-          radial-gradient(ellipse at 74% 3%, rgba(161, 197, 90, .10), transparent 34rem),
-          var(--page);
-        color: var(--ink);
-        line-height: 1.6;
-      }
-      a { color: inherit; text-decoration: none; }
-      a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
-      .shell { width: min(1120px, calc(100% - 48px)); margin-inline: auto; }
-      .eyebrow {
-        color: var(--accent);
-        font-size: .73rem;
-        font-weight: 750;
-        letter-spacing: .16em;
-        text-transform: uppercase;
-      }
-      .topbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        min-height: 80px;
-        border-bottom: 1px solid var(--line);
-      }
-      .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 1.08rem; font-weight: 760; letter-spacing: -.04em; }
-      .brand-mark {
-        display: grid;
-        width: 34px;
-        height: 34px;
-        place-items: center;
-        border-radius: 11px;
-        background: var(--accent);
-        color: var(--accent-ink);
-      }
-      .brand-mark svg { width: 20px; }
-      .nav { display: flex; align-items: center; gap: 27px; color: var(--muted); font-size: .86rem; }
-      .nav a:hover, .footer a:hover { color: var(--ink); }
-      .nav .nav-cta { color: var(--accent); }
-      .hero {
-        display: grid;
-        grid-template-columns: 1fr .9fr;
-        align-items: center;
-        gap: 56px;
-        min-height: 610px;
-        padding-block: 75px 90px;
-      }
-      .hero-copy { max-width: 580px; }
-      h1 {
-        max-width: 640px;
-        margin: 18px 0 22px;
-        font-size: clamp(3.35rem, 7.3vw, 6.15rem);
-        font-weight: 650;
-        letter-spacing: -.085em;
-        line-height: .98;
-      }
-      h1 span { color: var(--accent); }
-      .hero-copy > p { max-width: 485px; margin: 0; color: #b6b8ad; font-size: 1.08rem; }
-      .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
-      .button {
-        display: inline-flex;
-        min-height: 49px;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        padding: 0 19px;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        font-size: .9rem;
-        font-weight: 700;
-        transition: transform .18s ease, background .18s ease;
-      }
-      .button:hover { transform: translateY(-2px); }
-      .button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
-      .button-secondary { color: var(--ink); }
-      .button svg { width: 17px; height: 17px; }
-      .microcopy { margin-top: 16px !important; color: #85887e !important; font-size: .78rem !important; }
-      .device-wrap { display: grid; min-height: 440px; place-items: center; perspective: 1200px; }
-      .device {
-        position: relative;
-        width: min(320px, 85%);
-        padding: 11px;
-        border: 1px solid rgba(255,255,255,.2);
-        border-radius: 39px;
-        background: linear-gradient(145deg, #30342b, #121410 45%);
-        box-shadow: 0 45px 100px rgba(0,0,0,.52), 0 0 90px rgba(201,242,119,.08);
-        transform: rotate(3deg);
-      }
-      .screen {
-        overflow: hidden;
-        min-height: 440px;
-        padding: 24px 19px;
-        border-radius: 30px;
-        background:
-          radial-gradient(ellipse at 80% 42%, rgba(199,226,118,.2), transparent 45%),
-          linear-gradient(155deg, #252920, #171914 72%);
-      }
-      .screen-head { display: flex; justify-content: space-between; color: #d3d5ca; font-size: .68rem; }
-      .screen-head strong { letter-spacing: .08em; }
-      .screen-label { margin-top: 31px; color: #a4a89a; font-size: .64rem; letter-spacing: .14em; }
-      .record {
-        position: relative;
-        display: grid;
-        width: 218px;
-        aspect-ratio: 1;
-        margin: 21px auto 23px;
-        place-items: center;
-        overflow: hidden;
-        border: 1px solid rgba(255,255,255,.18);
-        border-radius: 24px;
-        background:
-          radial-gradient(circle at 36% 30%, #e8cc8b 0 3%, transparent 3.5%),
-          radial-gradient(ellipse at 30% 26%, #d2a66d 0, transparent 38%),
-          radial-gradient(ellipse at 76% 75%, #a5a851 0, transparent 37%),
-          linear-gradient(135deg, #324d3b, #b27b51 52%, #252d29);
-        box-shadow: 0 15px 34px rgba(0,0,0,.28);
-      }
-      .record::before, .record::after {
-        position: absolute;
-        width: 125%;
-        height: 1px;
-        background: rgba(255,255,255,.18);
-        content: "";
-        transform: rotate(-42deg);
-      }
-      .record::after { transform: rotate(42deg); }
-      .record svg { z-index: 1; width: 56px; filter: drop-shadow(0 3px 8px rgba(0,0,0,.4)); }
-      .song-title { font-size: 1.15rem; font-weight: 700; letter-spacing: -.04em; }
-      .song-artist { color: #a5a89d; font-size: .8rem; }
-      .progress { height: 3px; margin-top: 20px; border-radius: 9px; background: #41443b; }
-      .progress span { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--accent); }
-      .timestamps { display: flex; justify-content: space-between; margin-top: 6px; color: #8d9085; font-size: .58rem; }
-      .controls { display: flex; align-items: center; justify-content: center; gap: 29px; margin-top: 18px; color: #e6e7de; }
-      .controls svg { width: 19px; height: 19px; }
-      .controls .play { display: grid; width: 46px; height: 46px; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
-      .controls .play svg { width: 19px; }
-      .now-playing-note {
-        position: absolute;
-        right: -44px;
-        bottom: 40px;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 12px 15px;
-        border: 1px solid var(--line);
-        border-radius: 16px;
-        background: #22251f;
-        box-shadow: 0 18px 35px rgba(0,0,0,.3);
-        color: #d7d9cf;
-        font-size: .72rem;
-      }
-      .note-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 12px var(--accent); }
-      .trust-strip {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        padding: 25px 0;
-        border-block: 1px solid var(--line);
-      }
-      .trust-item { display: flex; align-items: center; justify-content: center; gap: 10px; color: #c8c9c0; font-size: .82rem; }
-      .trust-item + .trust-item { border-left: 1px solid var(--line); }
-      .trust-item svg { width: 18px; height: 18px; color: var(--accent); }
-      .section { padding-block: 110px; }
-      .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 28px; margin-bottom: 36px; }
-      h2 { max-width: 620px; margin: 10px 0 0; font-size: clamp(2.2rem, 5vw, 3.7rem); font-weight: 620; letter-spacing: -.07em; line-height: 1.04; }
-      .section-heading > p { max-width: 330px; margin: 0 0 3px; color: var(--muted); font-size: .92rem; }
-      .feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-      .feature-card {
-        min-height: 225px;
-        padding: 24px;
-        border: 1px solid var(--line);
-        border-radius: 21px;
-        background: linear-gradient(145deg, rgba(255,255,255,.035), transparent 68%), var(--surface);
-      }
-      .feature-icon {
-        display: grid;
-        width: 43px;
-        height: 43px;
-        place-items: center;
-        border: 1px solid rgba(201,242,119,.23);
-        border-radius: 14px;
-        background: rgba(201,242,119,.08);
-        color: var(--accent);
-      }
-      .feature-icon svg { width: 20px; height: 20px; }
-      h3 { margin: 22px 0 7px; font-size: 1.03rem; letter-spacing: -.025em; }
-      .feature-card p { margin: 0; color: var(--muted); font-size: .86rem; }
-      .offline {
-        display: grid;
-        grid-template-columns: 1fr .75fr;
-        gap: 60px;
-        align-items: center;
-        padding: 50px;
-        border: 1px solid rgba(201,242,119,.18);
-        border-radius: 27px;
-        background:
-          radial-gradient(ellipse at 85% 50%, rgba(201,242,119,.13), transparent 45%),
-          #191c16;
-      }
-      .offline h2 { font-size: clamp(2.2rem, 4vw, 3.3rem); }
-      .offline p { max-width: 540px; margin: 18px 0 0; color: #b1b4a9; }
-      .privacy-points { display: grid; gap: 13px; }
-      .privacy-point { display: flex; align-items: flex-start; gap: 12px; color: #d6d8cf; font-size: .87rem; }
-      .check {
-        display: grid;
-        flex: 0 0 23px;
-        width: 23px;
-        height: 23px;
-        place-items: center;
-        border-radius: 50%;
-        background: rgba(201,242,119,.13);
-        color: var(--accent);
-        font-size: .78rem;
-        font-weight: 800;
-      }
-      .cta {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        padding: 105px 20px 115px;
-        text-align: center;
-      }
-      .cta h2 { max-width: 660px; }
-      .cta p { max-width: 480px; margin: 17px 0 0; color: var(--muted); }
-      .cta .actions { justify-content: center; }
-      .footer { border-top: 1px solid var(--line); }
-      .footer-inner { display: flex; min-height: 88px; align-items: center; justify-content: space-between; gap: 20px; color: #85887e; font-size: .78rem; }
-      .footer-links { display: flex; gap: 21px; }
-
-      @media (max-width: 820px) {
-        .hero { grid-template-columns: 1fr .75fr; gap: 20px; }
-        .device { width: min(290px, 94%); }
-        .screen { min-height: 410px; padding-inline: 16px; }
-        .record { width: 190px; }
-        .now-playing-note { right: -14px; }
-        .offline { gap: 30px; padding: 36px; }
-      }
-      @media (max-width: 640px) {
-        .shell { width: min(100% - 36px, 500px); }
-        .topbar { min-height: 68px; }
-        .nav { gap: 17px; font-size: .78rem; }
-        .nav a:nth-child(1) { display: none; }
-        .hero { grid-template-columns: 1fr; gap: 12px; padding-block: 72px 54px; }
-        h1 { font-size: clamp(3.35rem, 15vw, 5.2rem); }
-        .hero-copy > p { font-size: 1rem; }
-        .device-wrap { min-height: 425px; margin-top: 5px; }
-        .device { width: 280px; }
-        .screen { min-height: 410px; }
-        .record { width: 190px; }
-        .now-playing-note { right: -25px; bottom: 30px; }
-        .trust-strip { grid-template-columns: 1fr; gap: 15px; padding: 21px 0; }
-        .trust-item { justify-content: flex-start; }
-        .trust-item + .trust-item { border-left: 0; }
-        .section { padding-block: 78px; }
-        .section-heading { display: block; }
-        .section-heading > p { margin-top: 17px; }
-        .feature-grid { grid-template-columns: 1fr; }
-        .feature-card { min-height: auto; padding: 21px; }
-        h3 { margin-top: 17px; }
-        .offline { grid-template-columns: 1fr; gap: 28px; padding: 28px 23px; }
-        .cta { padding-block: 82px; }
-        .footer-inner { min-height: 100px; flex-direction: column; justify-content: center; gap: 7px; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
-      }
-    </style>
-  </head>
-  <body>
-    <header class="shell topbar">
-      <a class="brand" href="#" aria-label="Cadence home">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 3v11.2a4.5 4.5 0 1 1-2-3.74V6.35l8-1.9v8.25a4.5 4.5 0 1 1-2-3.74V3.9L14 5z"/></svg>
-        </span>
-        cadence
-      </a>
-      <nav class="nav" aria-label="Main navigation">
-        <a href="#features">Features</a>
-        <a href="https://github.com/sinlavi/cadence">Source</a>
-        <a class="nav-cta" href="https://github.com/sinlavi/cadence/releases/latest">Get the app <span aria-hidden="true">↗</span></a>
-      </nav>
-    </header>
-
-    <main>
-      <section class="shell hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <div class="eyebrow">A little more in tune</div>
-          <h1 id="hero-title">Your music.<br><span>Your rhythm.</span></h1>
-          <p>Your library deserves a player that feels like yours. Cadence brings thoughtful playback, lyrics, playlists, and audio tools to the music already on your Android device.</p>
-          <div class="actions">
-            <a class="button button-primary" href="https://github.com/sinlavi/cadence/releases/latest">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 17v3h14v-3"/></svg>
-              Download for Android
-            </a>
-            <a class="button button-secondary" href="https://github.com/sinlavi/cadence">Explore the project <span aria-hidden="true">↗</span></a>
-          </div>
-          <p class="microcopy">Free to download · Android 7.0+ · Your music stays on your device</p>
-        </div>
-
-        <div class="device-wrap" aria-label="Illustration of the Cadence music player">
-          <div class="device">
-            <div class="screen">
-              <div class="screen-head"><span>9:41</span><strong>CADENCE</strong><span>•••</span></div>
-              <div class="screen-label">NOW PLAYING</div>
-              <div class="record" aria-hidden="true">
-                <svg viewBox="0 0 64 64" fill="none">
-                  <circle cx="32" cy="32" r="25" stroke="rgba(255,255,255,.68)" stroke-width="1.5"/>
-                  <circle cx="32" cy="32" r="17" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/>
-                  <circle cx="32" cy="32" r="9" stroke="rgba(255,255,255,.7)" stroke-width="1.5"/>
-                  <circle cx="32" cy="32" r="3" fill="#e9e9d9"/>
-                </svg>
-              </div>
-              <div class="song-title">Midnight Loop</div>
-              <div class="song-artist">Your local library</div>
-              <div class="progress"><span></span></div>
-              <div class="timestamps"><span>1:42</span><span>5:16</span></div>
-              <div class="controls" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h2v14H6zm13 1v12L9 12z"/></svg>
-                <span class="play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
-                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 5h2v14h-2zM5 6v12l10-6z"/></svg>
-              </div>
-            </div>
-          </div>
-          <div class="now-playing-note"><span class="note-dot"></span><span>Made for your library</span></div>
-        </div>
-      </section>
-
-      <section class="shell trust-strip" aria-label="At a glance">
-        <div class="trust-item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 5 6v5c0 4.7 3 8.3 7 10 4-1.7 7-5.3 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
-          Offline-first listening
-        </div>
-        <div class="trust-item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 17h4"/></svg>
-          Built for Android
-        </div>
-        <div class="trust-item">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 12h3l3-8 5 16 3-8h4"/></svg>
-          Playback plus audio tools
-        </div>
-      </section>
-
-      <section class="shell section" id="features" aria-labelledby="features-title">
-        <div class="section-heading">
-          <div>
-            <div class="eyebrow">More than play and pause</div>
-            <h2 id="features-title">A whole music world,<br>in your pocket.</h2>
-          </div>
-          <p>Spend less time managing files and more time getting lost in the music you already love.</p>
-        </div>
-
-        <div class="feature-grid">
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19V5m0 14h16M8 15V9m4 10V4m4 11V7m4 12V5"/></svg></div>
-            <h3>Your library, your way</h3>
-            <p>Browse local tracks, albums, and artists. Build playlists, make smart collections, and find your next favorite in your own library.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/><path d="m17 10 3 2-3 2"/></svg></div>
-            <h3>Lyrics that keep time</h3>
-            <p>Follow synchronized lyrics, import or export LRC files, and use the lyrics studio to edit and time your own tracks.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 20V9m5 11V4m5 16v-8m5 8V6"/><path d="M2 9h4m1-5h4m2 8h4m1-6h4"/></svg></div>
-            <h3>Tune every detail</h3>
-            <p>Shape your sound with a 10-band equalizer, bass boost, virtualizer, and stereo balance. Save the settings that feel right.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="#20231d"/><circle cx="15" cy="12" r="2" fill="#20231d"/><circle cx="7" cy="17" r="2" fill="#20231d"/></svg></div>
-            <h3>Useful audio tools</h3>
-            <p>Edit track tags, trim or merge audio, clean up duplicates, and explore vocal-removal and karaoke features.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/><path d="m15 17 2 2 4-4"/></svg></div>
-            <h3>Made to feel like yours</h3>
-            <p>Choose themes and artwork colors, arrange your home screen, and shape the player around the way you listen.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><circle cx="12" cy="12" r="7"/><path d="M12 8v4l3 2"/></svg></div>
-            <h3>For the little moments</h3>
-            <p>Pick up playback from your lock screen, use home-screen widgets, set a sleep timer, or check your listening insights.</p>
-          </article>
-        </div>
-      </section>
-
-      <section class="shell offline" aria-labelledby="offline-title">
-        <div>
-          <div class="eyebrow">Your music stays yours</div>
-          <h2 id="offline-title">Offline by nature.<br>Online only if you choose.</h2>
-          <p>Cadence plays local music without an account or a connection. Online lyric and metadata searches are optional, and can be switched off in settings.</p>
-        </div>
-        <div class="privacy-points">
-          <div class="privacy-point"><span class="check" aria-hidden="true">✓</span><span>Your tracks are scanned on your device to build your library.</span></div>
-          <div class="privacy-point"><span class="check" aria-hidden="true">✓</span><span>Local playback does not upload your music files.</span></div>
-          <div class="privacy-point"><span class="check" aria-hidden="true">✓</span><span>Online lookups are optional and use selected third-party providers.</span></div>
-        </div>
-      </section>
-
-      <section class="cta" aria-labelledby="cta-title">
-        <div class="eyebrow">Ready when you are</div>
-        <h2 id="cta-title">Press play on a better fit.</h2>
-        <p>Bring your local music library into a player designed around listening, not subscriptions.</p>
-        <div class="actions">
-          <a class="button button-primary" href="https://github.com/sinlavi/cadence/releases/latest">Get Cadence for Android <span aria-hidden="true">↗</span></a>
-          <a class="button button-secondary" href="https://github.com/sinlavi/cadence">View source code</a>
-        </div>
-        <p class="microcopy">Android 7.0 or newer · APK download from GitHub Releases</p>
-      </section>
-    </main>
-
-    <footer class="footer">
-      <div class="shell footer-inner">
-        <a class="brand" href="#"><span class="brand-mark" aria-hidden="true">♪</span>cadence</a>
-        <span>Made for the music you already have.</span>
-        <nav class="footer-links" aria-label="Footer navigation">
-          <a href="https://github.com/sinlavi/cadence/releases">Releases</a>
-          <a href="https://github.com/sinlavi/cadence/issues">Support</a>
-          <a href="https://github.com/sinlavi/cadence">GitHub</a>
-        </nav>
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1, viewport-fit=cover" name="viewport"/>
+<title>Cadence – a local music player with a studio inside</title>
+<meta content="Cadence is a local music player for Android with synced lyrics, smart mixes, equalizer, offline audio tools, tag cleanup and more." name="description"/>
+<meta content="Cadence – a local music player with a studio inside" property="og:title"/><meta content="A local music player for Android with synced lyrics, smart mixes, offline audio tools and library cleanup." property="og:description"/>
+<meta content="https://sinlavi.github.io/cadence/assets/now-playing.jpg" property="og:image"/><meta content="https://sinlavi.github.io/cadence/" property="og:url"/>
+<meta content="#14151c" name="theme-color"/><meta content="dark" name="color-scheme"/>
+<link href="assets/icon.svg" rel="icon" type="image/svg+xml"/><link href="assets/icons/favicon-32.png" rel="icon" sizes="32x32" type="image/png"/>
+<link href="assets/icons/icon-180.png" rel="apple-touch-icon"/><link href="manifest.webmanifest" rel="manifest"/>
+<link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="assets/style.css" rel="stylesheet"/><link href="https://sinlavi.github.io/cadence/" rel="canonical"/></head>
+<body><a class="skip-link" href="#main">Skip to content</a>
+<header class="bar"><div class="wrap">
+<a class="brand" href="#home"><img alt="" class="logo" height="38" src="assets/icon.svg" width="38"/>Cadence</a>
+<nav aria-label="Main"><a href="#home">Home</a><a href="#features">Features</a><a href="#tools">Tools</a><a href="#screens">Screens</a><a href="#faq">FAQ</a><a href="#download">Get</a><a href="#privacy">Privacy</a></nav>
+<a aria-label="Cadence on GitHub" class="gh" href="https://github.com/sinlavi/cadence"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .3"></path></svg></a></div></header>
+<main id="main"><section class="hero" data-spy="true" id="home"><div class="wrap"><div><img alt="" class="logo hero-logo" height="76" src="assets/icon.svg" width="76"/><p class="eyebrow">YOUR LIBRARY · YOUR SOUND · YOUR SPACE</p>
+<h1>The music you own, with a studio inside.</h1>
+<p class="lede">Cadence plays your local library and adds synced lyrics, harmonic mixes, a five-band equalizer, offline audio tools and tag cleanup, all on your phone.</p>
+<div class="btns"><a class="btn fill" href="#download"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"></path></svg>Download</a><a class="btn line" href="#features">See features</a></div>
+<div class="chips"><span class="chip">M4A, FLAC, MP3</span><span class="chip">Works offline</span><span class="chip">Open source</span></div></div>
+</div></section><section aria-labelledby="overview-title" class="s" data-spy="true" id="overview"><div class="overview-wrap"><p class="eyebrow section-eyebrow">AT A GLANCE</p><h2 id="overview-title">Everything in one player</h2><p class="sub">Tap a card to jump straight to that part of the app.</p><div class="tiles"><a class="tile" href="#player"><span class="ib c1"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"></path></svg></span><h3>Built for long listens</h3><p>A-B repeat, speed, sleep timer, bookmarks.</p></a><a class="tile" href="#lyrics"><span class="ib c2"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"></path></svg></span><h3>Lyrics that follow along</h3><p>Karaoke mode and a timeline editor.</p></a><a class="tile" href="#discover"><span class="ib c3"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path></svg></span><h3>Find music by sound</h3><p>Energy, mood, BPM and key.</p></a><a class="tile" href="#sound"><span class="ib c4"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M2 10.8c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0zm0 6c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0z"></path></svg></span><h3>Shape the sound</h3><p>Equalizer, DSP and white noise.</p></a><a class="tile" href="#edit"><span class="ib c5"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2z"></path></svg></span><h3>Edit on the device</h3><p>Vocal remover and audio trimmer.</p></a><a class="tile" href="#library"><span class="ib c6"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.5 5.6 10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29a1 1 0 0 0-1.41 0L1.29 18.96a1 1 0 0 0 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05a1 1 0 0 0 0-1.41l-2.33-2.35z"></path></svg></span><h3>Keep it tidy</h3><p>Fix tags and remove duplicates.</p></a></div>
+<div class="stats"><div class="stat"><b>9</b><span>tools in one place</span></div><div class="stat"><b>3</b><span>audio formats</span></div><div class="stat"><b>100</b><span>plays in History</span></div><div class="stat"><b>0</b><span>accounts needed</span></div></div></div></section><section class="content-section section-features" data-spy="true" id="features"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">THE PLAYER</p><h1>Features</h1><p>Everything Cadence does, from the player to the studio.</p></div>
+<section class="feature" id="player"><div class="copy"><h2>A player built for the long listen</h2><p>Every track shows its format, bitrate and sample rate. Controls for the way you actually listen sit one tap from the album art.</p><ul class="pts"><li><b>Playback tools:</b> A-B repeat, speed control, sleep timer and 10-second skips.</li><li><b>Up Next and History:</b> reorder the queue by dragging, or jump back through your last 100 plays.</li><li><b>Bookmarks and favorites</b> to mark the songs and moments you come back to.</li></ul></div><div class="phones two"><div class="phone"><img alt="Now playing with 256k M4A info and playback controls" height="914" loading="lazy" src="assets/now-playing.jpg" width="480"/></div><div class="phone"><img alt="Queue with Up Next and History tabs" height="914" loading="lazy" src="assets/queue.jpg" width="480"/></div></div></section>
+<section class="feature flip" id="lyrics"><div class="copy"><h2>Lyrics that follow the song</h2><p>Read lyrics full screen, sing along in karaoke mode, or fix a line yourself. Cadence handles time-synced LRC and plain text.</p><ul class="pts"><li><b>Timeline editor:</b> stamp each line as the song plays, nudge by 0.1 seconds, split, merge or duplicate lines.</li><li><b>Plain text editor</b> with paste, undo and a one-tap sync to the timeline.</li><li><b>Batch fetcher:</b> find missing lyrics for the whole library and save them into the audio tag.</li></ul></div><div class="phones"><div class="phone"><img alt="Timeline Sync lyrics editor" height="914" loading="lazy" src="assets/lyrics-sync.jpg" width="480"/></div><div class="phone"><img alt="Plain text lyrics editor" height="914" loading="lazy" src="assets/lyrics-text.jpg" width="480"/></div><div class="phone"><img alt="Batch lyric fetcher settings" height="914" loading="lazy" src="assets/batch-lyrics.jpg" width="480"/></div></div></section>
+<section class="feature" id="discover"><div class="copy"><h2>Find music by how it sounds</h2><p>Beyond title and artist, Cadence reads energy, mood, groove, BPM and key, then lets you build mixes from them.</p><ul class="pts"><li><b>Smart Rule Search:</b> combine conditions with Match ALL or Match ANY, then play or save the result.</li><li><b>Harmony:</b> pick a seed track and get matches by BPM, key and vibe range.</li><li><b>Smart Views:</b> Recently Added, Most Played, Least Played, Favorites and more, always up to date.</li></ul></div><div class="phones"><div class="phone"><img alt="Smart Views list" height="914" loading="lazy" src="assets/smart-views.jpg" width="480"/></div><div class="phone"><img alt="Harmony Search" height="914" loading="lazy" src="assets/harmony.jpg" width="480"/></div><div class="phone"><img alt="Track info with energy, mood, groove and BPM" height="914" loading="lazy" src="assets/tags.jpg" width="480"/></div></div></section>
+<section class="feature flip" id="sound"><div class="copy"><h2>Shape the sound</h2><p>Tune playback with a five-band equalizer and presets, or switch the music off and let the built-in noise mixer help you sleep.</p><ul class="pts"><li><b>Equalizer and DSP:</b> Rock, Pop, Jazz, Classical, Metal and your own saved curves, with bass and virtualizer controls.</li><li><b>White Noise:</b> layer white, pink and brown noise, rain and ocean, then save the mix as a preset.</li></ul></div><div class="phones two"><div class="phone"><img alt="Equalizer with five bands" height="914" loading="lazy" src="assets/eq.jpg" width="480"/></div><div class="phone"><img alt="White noise mixer" height="914" loading="lazy" src="assets/white-noise.jpg" width="480"/></div></div></section>
+<section class="feature" id="edit"><div class="copy"><h2>Edit audio on the device</h2><p>Make an instrumental or cut a ringtone without leaving the app. No upload, no account.</p><ul class="pts"><li><b>Vocal Remover:</b> download a free offline MDX-Net model, then save a clean instrumental that keeps your tags and artwork.</li><li><b>Audio Trimmer:</b> drag on the waveform, nudge in milliseconds, test the end, and export lossless M4A clips.</li></ul></div><div class="phones two"><div class="phone"><img alt="Vocal Remover with downloadable models" height="914" loading="lazy" src="assets/vocal-remover.jpg" width="480"/></div><div class="phone"><img alt="Audio Trimmer with waveform" height="914" loading="lazy" src="assets/trimmer.jpg" width="480"/></div></div></section>
+<section class="feature flip" id="library"><div class="copy"><h2>Keep a big library tidy</h2><p>Clean up messy filenames, missing artwork and double copies in a few taps. Everything starts with a scan and shows what it will change.</p><ul class="pts"><li><b>Auto Tag Fixer:</b> fix noisy names offline, or fetch missing tags and high-res cover art online.</li><li><b>Track Deduplicator:</b> find exact copies, or re-encoded ones with the same title and artist, and keep the best quality.</li></ul></div><div class="phones two"><div class="phone"><img alt="Auto Tag Fixer settings" height="914" loading="lazy" src="assets/tagfixer.jpg" width="480"/></div><div class="phone"><img alt="Track Deduplicator" height="914" loading="lazy" src="assets/dedupe.jpg" width="480"/></div></div></section>
+<section class="s" id="small-things"><h2>And the small things</h2><div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(230px,1fr))"><div class="tile"><span class="ib c2"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"></path></svg></span><h3>Bookmarks and favorites</h3><p>Mark songs and moments you come back to.</p></div><div class="tile"><span class="ib c3"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path></svg></span><h3>Smart Views</h3><p>Recently Added, Most Played, Least Played and more.</p></div><div class="tile"><span class="ib c4"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.5 5.6 10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29a1 1 0 0 0-1.41 0L1.29 18.96a1 1 0 0 0 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05a1 1 0 0 0 0-1.41l-2.33-2.35z"></path></svg></span><h3>Cover art everywhere</h3><p>High-res artwork saved into your tags.</p></div><div class="tile"><span class="ib c5"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M2 10.8c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0zm0 6c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0z"></path></svg></span><h3>Sleep timer</h3><p>Fall asleep to music or noise, then stop on time.</p></div></div></section>
+</div></section><section class="content-section section-tools" data-spy="true" id="tools"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">BUILT-IN UTILITIES</p><h1>Nine tools, one page</h1><p>Library and audio utilities live together under Tools. Search or filter to find the one you need.</p></div>
+<div class="search"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path></svg><input aria-label="Search Cadence tools" autocomplete="off" id="tool-query" placeholder="Search tools by name or task" type="search"/></div>
+<div class="filters"><button aria-pressed="true" class="chip" data-f="all">All 9</button><button aria-pressed="false" class="chip" data-f="audio">Audio editing</button><button aria-pressed="false" class="chip" data-f="library">Library</button><button aria-pressed="false" class="chip" data-f="lyrics">Lyrics</button><button aria-pressed="false" class="chip" data-f="sound">Sound</button></div><div class="grid"><article class="card" data-cat="audio"><div class="shot-top"><div class="phone"><img alt="Vocal Remover screen" height="914" loading="lazy" src="assets/vocal-remover.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"></path></svg>Vocal Remover</h3><p>Offline neural vocal removal with downloadable MDX-Net models and key transpose.</p><span class="tag c1">Audio editing</span></div></article><article class="card" data-cat="library"><div class="shot-top"><div class="phone"><img alt="Harmony screen" height="914" loading="lazy" src="assets/harmony.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"></path></svg>Harmony</h3><p>Build mixes with a seed track picker, Camelot key wheel, BPM and vibe sliders.</p><span class="tag c2">Library</span></div></article><article class="card" data-cat="library"><div class="shot-top"><div class="phone"><img alt="Smart Rule Search screen" height="914" loading="lazy" src="assets/smart-search.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"></path></svg>Smart Rule Search</h3><p>Filter your library with multi-condition metadata and audio rules.</p><span class="tag c3">Library</span></div></article><article class="card" data-cat="audio"><div class="shot-top"><div class="phone"><img alt="Audio Trimmer screen" height="914" loading="lazy" src="assets/trimmer.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2z"></path></svg>Audio Trimmer</h3><p>Cut ringtones and lossless clips with an interactive waveform.</p><span class="tag c1">Audio editing</span></div></article><article class="card" data-cat="audio"><div class="shot-top"><div class="phone"><img alt="Audio Merger screen" height="914" loading="lazy" src="assets/tools.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M17 20.41 18.41 19 15 15.59 13.59 17 17 20.41zM7.5 8H11v5.59L5.59 19 7 20.41l6-6V8h3.5L12 3.5 7.5 8z"></path></svg>Audio Merger</h3><p>Join multiple songs, playlists or full albums into one file.</p><span class="tag c1">Audio editing</span></div></article><article class="card" data-cat="library"><div class="shot-top"><div class="phone"><img alt="Auto Tag Fixer screen" height="914" loading="lazy" src="assets/tagfixer.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.5 5.6 10 7 8.6 4.5 10 2 7.5 3.4 5 2l1.4 2.5L5 7zm12 9.8L17 14l1.4 2.5L17 19l2.5-1.4L22 19l-1.4-2.5L22 14zM22 2l-2.5 1.4L17 2l1.4 2.5L17 7l2.5-1.4L22 7l-1.4-2.5zm-7.63 5.29a1 1 0 0 0-1.41 0L1.29 18.96a1 1 0 0 0 0 1.41l2.34 2.34c.39.39 1.02.39 1.41 0L16.7 11.05a1 1 0 0 0 0-1.41l-2.33-2.35z"></path></svg>Auto Tag Fixer</h3><p>Clean filenames and tags, and fetch missing metadata and artwork.</p><span class="tag c4">Library</span></div></article><article class="card" data-cat="lyrics"><div class="shot-top"><div class="phone"><img alt="Batch Lyric Fetcher screen" height="914" loading="lazy" src="assets/batch-lyrics.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"></path></svg>Batch Lyric Fetcher</h3><p>Search lyric providers and save synced or plain lyrics for many tracks at once.</p><span class="tag c5">Lyrics</span></div></article><article class="card" data-cat="library"><div class="shot-top"><div class="phone"><img alt="Track Deduplicator screen" height="914" loading="lazy" src="assets/dedupe.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"></path></svg>Track Deduplicator</h3><p>Detect duplicate files and recommend the highest-quality copy to keep.</p><span class="tag c4">Library</span></div></article><article class="card" data-cat="sound"><div class="shot-top"><div class="phone"><img alt="White Noise screen" height="914" loading="lazy" src="assets/white-noise.jpg" width="480"/></div></div><div class="txt"><h3><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M2 10.8c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0zm0 6c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0z"></path></svg>White Noise</h3><p>Mix ambient layers, play them in the mini player or save as a loop.</p><span class="tag c6">Sound</span></div></article></div><p class="empty" id="tool-empty">No tool matches that search. Try a shorter word.</p></div></section><section class="content-section section-screens" data-spy="true" id="screens"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">TAKE A CLOSER LOOK</p><h1>Screenshots</h1><p>Tap any screen to open it full size, then swipe or use the arrows.</p></div>
+<div aria-label="Filter screenshots by category" class="filters"><button aria-pressed="true" class="chip" data-f="all">All</button><button aria-pressed="false" class="chip" data-f="player">Player</button><button aria-pressed="false" class="chip" data-f="lyrics">Lyrics</button><button aria-pressed="false" class="chip" data-f="library">Library</button><button aria-pressed="false" class="chip" data-f="tools">Tools</button></div><div class="gal"><button aria-label="Open Home" data-cat="player" data-src="assets/home.jpg" data-t="Home" type="button"><div class="phone"><img alt="Home" height="914" loading="lazy" src="assets/home.jpg" width="480"/></div><span>Home</span></button><button aria-label="Open Songs" data-cat="library" data-src="assets/songs.jpg" data-t="Songs" type="button"><div class="phone"><img alt="Songs" height="914" loading="lazy" src="assets/songs.jpg" width="480"/></div><span>Songs</span></button><button aria-label="Open Made for you" data-cat="library" data-src="assets/playlist.jpg" data-t="Made for you" type="button"><div class="phone"><img alt="Made for you" height="914" loading="lazy" src="assets/playlist.jpg" width="480"/></div><span>Made for you</span></button><button aria-label="Open Now playing" data-cat="player" data-src="assets/now-playing.jpg" data-t="Now playing" type="button"><div class="phone"><img alt="Now playing" height="914" loading="lazy" src="assets/now-playing.jpg" width="480"/></div><span>Now playing</span></button><button aria-label="Open Lyrics" data-cat="lyrics" data-src="assets/lyrics-view.jpg" data-t="Lyrics" type="button"><div class="phone"><img alt="Lyrics" height="914" loading="lazy" src="assets/lyrics-view.jpg" width="480"/></div><span>Lyrics</span></button><button aria-label="Open Queue" data-cat="player" data-src="assets/queue.jpg" data-t="Queue" type="button"><div class="phone"><img alt="Queue" height="914" loading="lazy" src="assets/queue.jpg" width="480"/></div><span>Queue</span></button><button aria-label="Open Equalizer" data-cat="player" data-src="assets/eq.jpg" data-t="Equalizer" type="button"><div class="phone"><img alt="Equalizer" height="914" loading="lazy" src="assets/eq.jpg" width="480"/></div><span>Equalizer</span></button><button aria-label="Open Track info" data-cat="library" data-src="assets/tags.jpg" data-t="Track info" type="button"><div class="phone"><img alt="Track info" height="914" loading="lazy" src="assets/tags.jpg" width="480"/></div><span>Track info</span></button><button aria-label="Open Smart Rule Search" data-cat="library tools" data-src="assets/smart-search.jpg" data-t="Smart Rule Search" type="button"><div class="phone"><img alt="Smart Rule Search" height="914" loading="lazy" src="assets/smart-search.jpg" width="480"/></div><span>Smart Rule Search</span></button><button aria-label="Open Smart Views" data-cat="library" data-src="assets/smart-views.jpg" data-t="Smart Views" type="button"><div class="phone"><img alt="Smart Views" height="914" loading="lazy" src="assets/smart-views.jpg" width="480"/></div><span>Smart Views</span></button><button aria-label="Open Tools" data-cat="tools" data-src="assets/tools.jpg" data-t="Tools" type="button"><div class="phone"><img alt="Tools" height="914" loading="lazy" src="assets/tools.jpg" width="480"/></div><span>Tools</span></button><button aria-label="Open Harmony" data-cat="tools library" data-src="assets/harmony.jpg" data-t="Harmony" type="button"><div class="phone"><img alt="Harmony" height="914" loading="lazy" src="assets/harmony.jpg" width="480"/></div><span>Harmony</span></button><button aria-label="Open Lyrics timeline" data-cat="lyrics" data-src="assets/lyrics-sync.jpg" data-t="Lyrics timeline" type="button"><div class="phone"><img alt="Lyrics timeline" height="914" loading="lazy" src="assets/lyrics-sync.jpg" width="480"/></div><span>Lyrics timeline</span></button><button aria-label="Open Lyrics text editor" data-cat="lyrics" data-src="assets/lyrics-text.jpg" data-t="Lyrics text editor" type="button"><div class="phone"><img alt="Lyrics text editor" height="914" loading="lazy" src="assets/lyrics-text.jpg" width="480"/></div><span>Lyrics text editor</span></button><button aria-label="Open Batch lyrics" data-cat="lyrics tools" data-src="assets/batch-lyrics.jpg" data-t="Batch lyrics" type="button"><div class="phone"><img alt="Batch lyrics" height="914" loading="lazy" src="assets/batch-lyrics.jpg" width="480"/></div><span>Batch lyrics</span></button><button aria-label="Open White Noise" data-cat="tools" data-src="assets/white-noise.jpg" data-t="White Noise" type="button"><div class="phone"><img alt="White Noise" height="914" loading="lazy" src="assets/white-noise.jpg" width="480"/></div><span>White Noise</span></button><button aria-label="Open Vocal Remover" data-cat="tools" data-src="assets/vocal-remover.jpg" data-t="Vocal Remover" type="button"><div class="phone"><img alt="Vocal Remover" height="914" loading="lazy" src="assets/vocal-remover.jpg" width="480"/></div><span>Vocal Remover</span></button><button aria-label="Open Audio Trimmer" data-cat="tools" data-src="assets/trimmer.jpg" data-t="Audio Trimmer" type="button"><div class="phone"><img alt="Audio Trimmer" height="914" loading="lazy" src="assets/trimmer.jpg" width="480"/></div><span>Audio Trimmer</span></button><button aria-label="Open Auto Tag Fixer" data-cat="tools library" data-src="assets/tagfixer.jpg" data-t="Auto Tag Fixer" type="button"><div class="phone"><img alt="Auto Tag Fixer" height="914" loading="lazy" src="assets/tagfixer.jpg" width="480"/></div><span>Auto Tag Fixer</span></button><button aria-label="Open Track Deduplicator" data-cat="tools library" data-src="assets/dedupe.jpg" data-t="Track Deduplicator" type="button"><div class="phone"><img alt="Track Deduplicator" height="914" loading="lazy" src="assets/dedupe.jpg" width="480"/></div><span>Track Deduplicator</span></button></div><p class="empty" id="screen-empty">No screenshots in this category.</p>
+<dialog aria-label="Screenshot viewer" class="lb"><div class="in"><button aria-label="Close" class="x"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"></path></svg></button><button aria-label="Previous" class="pv"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z"></path></svg></button><button aria-label="Next" class="nx"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"></path></svg></button><img alt=""/><p class="t"></p></div></dialog>
+</div></section><section class="content-section section-download" data-spy="true" id="download"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">GET STARTED</p><img alt="" class="logo" height="84" src="assets/icon.svg" style="width:84px;height:84px;margin-bottom:20px" width="84"/><h1>Get Cadence</h1><p>Free and open source. Install it in three steps.</p></div>
+<div class="release-panel" aria-labelledby="release-panel-title" id="release-panel">
+  <div class="release-panel-head">
+    <div class="release-heading">
+      <span class="release-mark" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg></span>
+      <div class="release-heading-copy">
+        <span class="tag c6">LATEST STABLE</span>
+        <h2 id="release-panel-title">Latest Android builds</h2>
+        <p class="release-info" id="release-info" role="status">Checking GitHub for the newest version…</p>
       </div>
-    </footer>
-  </body>
-</html>
+    </div>
+    <a class="release-notes" href="https://github.com/sinlavi/cadence/releases/latest" id="release-notes" rel="noopener" target="_blank">Release notes <span aria-hidden="true">↗</span></a>
+  </div>
+  <div class="release-choice-head"><strong>Choose your device architecture</strong><span id="release-count">Checking available builds…</span></div>
+  <div class="release-grid" id="release-assets">
+    <a class="release-fallback" href="https://github.com/sinlavi/cadence/releases/latest" rel="noopener" target="_blank"><span class="release-kind">APK</span><span class="release-card-copy"><strong>Browse the latest downloads</strong><small>Open GitHub to see available Android builds.</small></span><span class="release-arrow" aria-hidden="true">↗</span></a>
+  </div>
+  <div class="release-source">
+    <div class="release-source-copy"><strong>Prefer building it yourself?</strong><small>Get the source code from the latest published release.</small></div>
+    <div class="release-source-links"><a href="https://github.com/sinlavi/cadence/archive/refs/heads/main.zip" id="release-source-zip">Source ZIP <span aria-hidden="true">↗</span></a><a href="https://github.com/sinlavi/cadence/archive/refs/heads/main.tar.gz" id="release-source-tar">Source TAR.GZ <span aria-hidden="true">↗</span></a></div>
+  </div>
+  <p class="release-footnote">APK downloads and SHA-256 checksums are loaded from GitHub’s latest stable release and update automatically when a new release is published.</p>
+</div>
+<ol class="steps"><li><div><h3>Open the latest release</h3><p>Go to the releases page on GitHub and download the newest Android build.</p></div></li>
+<li><div><h3>Install the file</h3><p>Open the download on your phone. Android may ask you to allow installs from your browser or file manager.</p></div></li>
+<li><div><h3>Add your music</h3><p>Open Cadence and let it scan your library. Your M4A, FLAC and MP3 files show up with their format and bitrate.</p></div></li></ol>
+<section class="s"><h2>Good to know</h2><div class="tiles"><div class="tile"><span class="ib c3"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M2 10.8c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0zm0 6c2.2-2.4 4.5-2.4 6.7 0 2.2 2.4 4.5 2.4 6.7 0 2.2-2.4 4.5-2.4 6.7 0v2.1c-2.2-2.4-4.5-2.4-6.7 0-2.2 2.4-4.5 2.4-6.7 0-2.2-2.4-4.5-2.4-6.7 0z"></path></svg></span><h3>Works offline</h3><p>Playback and editing tools need no connection.</p></div>
+<div class="tile"><span class="ib c1"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z"></path></svg></span><h3>Free vocal model</h3><p>Download the MDX-Net model once, inside the app.</p></div>
+<div class="tile"><span class="ib c2"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"></path></svg></span><h3>Something wrong?</h3><p><a href="https://github.com/sinlavi/cadence/issues">Open an issue</a> or check the <a href="#faq">FAQ</a>.</p></div></div></section></div></section><section class="content-section section-faq" data-spy="true" id="faq"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">GOOD TO KNOW</p><h1>Questions</h1><p>Quick answers about Cadence.</p></div><div style="max-width:46em"><details><summary>Is Cadence free?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>The source code is open on GitHub and you can download builds from the releases page. There is no account or sign-up.</p></details><details><summary>Which platforms does it run on?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>Cadence is a music player for Android.</p></details><details><summary>Which audio formats can it play?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>M4A, FLAC and MP3. Every track shows its format, bitrate and sample rate on the now playing screen.</p></details><details><summary>Does it work offline?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>Yes. Playback, the equalizer, the vocal remover, the trimmer and library scans all run on your phone. Only online lookups, such as fetching tags, cover art or lyrics, and downloading the vocal remover model, need a connection.</p></details><details><summary>Do my songs get uploaded anywhere?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>No. Editing tools like the vocal remover and trimmer run on the device, with no upload and no account.</p></details><details><summary>Will the Tag Fixer change my files without asking?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>Every library tool starts with a scan and shows what it is going to change before it does.</p></details><details><summary>How does the Deduplicator pick which copy to keep?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>It finds exact copies, or re-encoded ones with the same title and artist, and recommends the highest-quality version.</p></details><details><summary>How do I report a bug or ask for a feature?<svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"></path></svg></summary><p>Open an issue on GitHub. Include your phone model and the track format if a song sounds off.</p></details></div>
+<section class="s" style="margin-top:40px"><h2>Still stuck?</h2><p class="sub">Open an issue and we will take a look.</p><div class="btns" style="margin-top:20px"><a class="btn fill" href="https://github.com/sinlavi/cadence/issues">Report an issue</a></div></section></div></section><section class="content-section section-privacy" data-spy="true" id="privacy"><div class="wrap"><div class="page-head"><p class="eyebrow section-eyebrow">TRANSPARENCY</p><h1>Privacy</h1><p>Short version: your music stays on your phone.</p></div>
+<div class="prose"><h2>The app</h2><ul><li>Cadence plays the music files already on your device. It has no accounts.</li><li>Editing tools such as the vocal remover and trimmer run on the device, with no upload.</li>
+<li>Online features, like fetching tags, cover art and lyrics or downloading the vocal remover model, only run when you start them.</li></ul>
+<h2>This website</h2><ul><li>It sets no cookies and has no analytics or ads.</li><li>It loads fonts from Google Fonts.</li><li>Download and source links go to GitHub, which has its own privacy policy.</li></ul>
+<h2>Questions</h2><p>Open an issue on <a href="https://github.com/sinlavi/cadence/issues">GitHub</a>.</p></div></div></section><div class="wrap closing-wrap"><section class="get closing-cta"><div><h2>Make room for the music.</h2><p>Bring your library, lyrics and audio tools together in one place.</p></div><div class="btns"><a class="btn fill" href="https://github.com/sinlavi/cadence/releases/latest">Latest release</a><a class="btn line" href="https://github.com/sinlavi/cadence">Explore the source</a></div></section></div></main>
+<footer><div class="wrap"><span>Cadence, a local music player for Android</span>
+<nav aria-label="Footer"><a href="#features">Features</a><a href="#tools">Tools</a><a href="#screens">Screens</a><a href="#faq">FAQ</a><a href="#privacy">Privacy</a><a href="https://github.com/sinlavi/cadence">Source</a><a href="https://github.com/sinlavi/cadence/issues">Report an issue</a></nav></div></footer>
+<nav aria-label="Tabs" class="tabs"><a data-section="home" href="#home"><span class="pill"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"></path></svg></span>Home</a><a data-section="features" href="#features"><span class="pill"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"></path></svg></span>Features</a><a data-section="tools" href="#tools"><span class="pill"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"></path></svg></span>Tools</a><a data-section="screens" href="#screens"><span class="pill"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"></path></svg></span>Screens</a><a data-section="download" href="#download"><span class="pill"><svg aria-hidden="true" class="ic" viewbox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"></path></svg></span>Get</a></nav>
+<script defer="" src="assets/app.js"></script></body></html>
