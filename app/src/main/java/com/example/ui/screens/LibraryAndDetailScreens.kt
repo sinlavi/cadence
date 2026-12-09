@@ -221,6 +221,8 @@ fun LibraryScreen(
     onOpenTrimmer: () -> Unit = {},
     onOpenMerger: () -> Unit = {},
     onOpenWhiteNoise: () -> Unit = {},
+    onOpenVibeRadio: () -> Unit = {},
+    onOpenVibePlaylistBuilder: () -> Unit = {},
     onOpenEqualizer: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenToolsSmartSearch: () -> Unit = { onOpenSmartSearch(SmartField.TITLE) }
@@ -1392,7 +1394,8 @@ fun LibraryScreen(
                     onOpenSmartPlaylist = onOpenSmartPlaylist,
                     onPlaylistMore = onPlaylistMore,
                     onSmartPlaylistMore = onSmartPlaylistMore,
-                    onOpenShortcut = onOpenShortcut
+                    onOpenShortcut = onOpenShortcut,
+                    onOpenVibePlaylistBuilder = onOpenVibePlaylistBuilder
                 )
 
                 LibraryTabKey.FOLDERS -> {
@@ -2014,6 +2017,8 @@ fun LibraryScreen(
                     onOpenTrimmer = onOpenTrimmer,
                     onOpenMerger = onOpenMerger,
                     onOpenWhiteNoise = onOpenWhiteNoise,
+                    onOpenVibeRadio = onOpenVibeRadio,
+                    onOpenVibePlaylistBuilder = onOpenVibePlaylistBuilder,
                     onOpenSmartSearch = onOpenToolsSmartSearch,
                     onOpenEqualizer = onOpenEqualizer,
                     onOpenSettings = onOpenSettings

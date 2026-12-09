@@ -190,7 +190,6 @@ import com.example.data.tagger.TagWriteOutcome
 import com.example.player.PlaybackProgressState
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
-import com.example.player.VibeCategory
 import com.example.player.WhiteNoiseEngine
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.BatchActionBarOverlayConfig
@@ -200,7 +199,6 @@ import com.example.ui.components.CadenceContextualHintBanner
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CodecInfoDialog
 import com.example.ui.components.CollectionBatchActionBar
-import com.example.ui.components.CompactLiveSpectrumStrip
 import com.example.ui.components.DragReorderHandle
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.KaraokeCountdownCue
@@ -323,7 +321,6 @@ fun NowPlayingScreen(
     var showDeviceManagerDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showAbLoopBar by remember { mutableStateOf(false) }
-    var showSpectrumStrip by remember { mutableStateOf(false) }
     val isFetchingKaraokeLyrics by viewModel.isFetchingKaraokeLyrics.collectAsStateWithLifecycle()
     val vocalStemStatus by viewModel.vocalStemPlaybackStatus.collectAsStateWithLifecycle()
     val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
@@ -1531,26 +1528,6 @@ fun NowPlayingScreen(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (showSpectrumStrip) ext.primaryContainer else ext.tonalSurface,
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable { showSpectrumStrip = !showSpectrumStrip }
-                            .testTag("np_spectrum_toggle_btn")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.GraphicEq,
-                                contentDescription = if (showSpectrumStrip) "Hide Live Spectrum" else "Show Live Spectrum",
-                                tint = if (showSpectrumStrip) accentColor else ext.subtleText,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
                     val outLabel = activeOutputDevice?.shortLabel ?: "Speaker"
                     val isBt = activeOutputDevice?.isBluetooth == true
                     Surface(
@@ -1581,62 +1558,6 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                }
-
-                val activeTrackVibe by viewModel.currentTrackVibe.collectAsStateWithLifecycle()
-                val detectedVibe = activeTrackVibe
-                if (detectedVibe != null && !isWhiteNoiseLoop) {
-                    Spacer(Modifier.height(6.dp))
-                    val vibeBadgeIcon = when (detectedVibe.primaryVibe) {
-                        VibeCategory.NOCTURNAL_CHILL -> AppIcons.NightsStay
-                        VibeCategory.HIGH_ENERGY -> AppIcons.Bolt
-                        VibeCategory.FEEL_GOOD -> AppIcons.Celebration
-                        VibeCategory.DEEP_FOCUS -> AppIcons.Spa
-                        VibeCategory.MELANCHOLIC_SOUL -> AppIcons.MusicNote
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = ext.tonalSurface,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { viewModel.playVibeMixForTrack(track) }
-                            .testTag("np_vibe_pill")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Icon(
-                                imageVector = vibeBadgeIcon,
-                                contentDescription = "Detected Vibe",
-                                tint = accentColor,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = detectedVibe.compactSummary(),
-                                style = MaterialTheme.typography.overline.tabular(),
-                                color = MaterialTheme.colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "• Mix",
-                                style = MaterialTheme.typography.overline,
-                                color = accentColor,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(visible = showSpectrumStrip) {
-                    CompactLiveSpectrumStrip(
-                        viewModel = viewModel,
-                        isPlaying = playback.isPlaying,
-                        accentColor = accentColor,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
                 }
 
                 Spacer(Modifier.height(if (compactVertical) 8.dp else 12.dp))

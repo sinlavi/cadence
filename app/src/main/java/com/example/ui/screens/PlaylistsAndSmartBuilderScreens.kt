@@ -169,7 +169,8 @@ fun PlaylistsLibraryPane(
     onOpenSmartPlaylist: (Long) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
-    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
+    onOpenVibePlaylistBuilder: (() -> Unit)? = null
 ) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val playlistCoverMap by viewModel.playlistCoverMap.collectAsStateWithLifecycle()
@@ -481,8 +482,21 @@ fun PlaylistsLibraryPane(
                     text = "${filteredPlaylists.size} playlists",
                     style = MaterialTheme.typography.caption.tabular(),
                     color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (onOpenVibePlaylistBuilder != null) {
+                    CadenceFilterChip(
+                        selected = false,
+                        onClick = onOpenVibePlaylistBuilder,
+                        label = "Vibe & Harmony",
+                        leadingIcon = AppIcons.Tune,
+                        modifier = Modifier
+                            .padding(end = CadenceSpacing.xs)
+                            .testTag("playlists_vibe_builder_btn")
+                    )
+                }
                 CollectionSortButton(
                     selected = sortOption,
                     direction = sortDirection,
@@ -806,7 +820,8 @@ fun PlaylistsScreen(
     onOpenSmartPlaylist: (Long) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onSmartPlaylistMore: (SmartPlaylistEntity) -> Unit,
-    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null
+    onOpenShortcut: ((HomeShortcutItem) -> Unit)? = null,
+    onOpenVibePlaylistBuilder: (() -> Unit)? = null
 ) {
     PlaylistsLibraryPane(
         viewModel = viewModel,
@@ -815,7 +830,8 @@ fun PlaylistsScreen(
         onOpenSmartPlaylist = onOpenSmartPlaylist,
         onPlaylistMore = onPlaylistMore,
         onSmartPlaylistMore = onSmartPlaylistMore,
-        onOpenShortcut = onOpenShortcut
+        onOpenShortcut = onOpenShortcut,
+        onOpenVibePlaylistBuilder = onOpenVibePlaylistBuilder
     )
 }
 
@@ -885,8 +901,12 @@ fun SmartRuleEditorScreen(
     var matchedTracks by remember { mutableStateOf<List<TrackEntity>>(emptyList()) }
     LaunchedEffect(definition) {
         matchedTracks = withContext(Dispatchers.IO) {
-            viewModel.container.database.trackDao()
-                .queryTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(definition))
+            if (SmartPlaylistEvaluator.requiresInMemoryEvaluation(definition)) {
+                SmartPlaylistEvaluator.evaluateInMemory(viewModel.allTracks.value, definition)
+            } else {
+                viewModel.container.database.trackDao()
+                    .queryTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(definition))
+            }
         }
     }
 
@@ -1695,6 +1715,8 @@ internal fun ConditionRowEditor(
                             SmartField.FORMAT, SmartField.CODEC -> "e.g. FLAC, WAV, ALAC"
                             SmartField.GENRE -> "e.g. Rock, Jazz, Electronic"
                             SmartField.MUSICAL_KEY -> "e.g. Am, C, F#m"
+                            SmartField.CAMELOT_KEY -> "e.g. 8A, 8B, 9A"
+                            SmartField.PRIMARY_VIBE -> "e.g. Late Night, High Energy"
                             SmartField.LANGUAGE -> "e.g. English, Japanese"
                             else -> "Comma-separated values (a, b, c)"
                         }
@@ -1706,6 +1728,12 @@ internal fun ConditionRowEditor(
                             SmartField.CHANNELS -> "e.g. 2 (stereo)"
                             SmartField.TRACK_NUMBER, SmartField.DISC_NUMBER -> "e.g. 1"
                             SmartField.YEAR -> "e.g. 2020"
+                            SmartField.BPM, SmartField.EFFECTIVE_BPM -> "e.g. 120 (BPM)"
+                            SmartField.VIBE_ENERGY,
+                            SmartField.VIBE_VALENCE,
+                            SmartField.VIBE_GROOVE,
+                            SmartField.VIBE_ACOUSTICNESS,
+                            SmartField.VIBE_NOCTURNAL -> "e.g. 70 (0-100%)"
                             SmartField.BITRATE -> "e.g. 320 (kbps)"
                             SmartField.DURATION_SEC -> "e.g. 180 (sec)"
                             SmartField.TOTAL_LISTEN_MIN -> "e.g. 30 (min)"
@@ -1713,6 +1741,8 @@ internal fun ConditionRowEditor(
                             SmartField.DATE_MODIFIED_DAYS_AGO,
                             SmartField.LAST_PLAYED_DAYS_AGO -> "e.g. 30 (days)"
                             SmartField.MUSICAL_KEY -> "e.g. C#m, 8A"
+                            SmartField.CAMELOT_KEY -> "e.g. 8A, 11B"
+                            SmartField.PRIMARY_VIBE -> "e.g. Late Night, Feel Good"
                             SmartField.LANGUAGE -> "e.g. English"
                             SmartField.ISRC -> "e.g. USRC1..."
                             SmartField.CUSTOM_TAGS -> "e.g. Workout, Late Night"
@@ -1823,6 +1853,13 @@ private data class SmartQuickFilterPreset(
 private val SMART_QUICK_FILTER_PRESETS = listOf(
     SmartQuickFilterPreset("fav", "Favorites", SmartField.FAVORITE, SmartOperator.IS_TRUE),
     SmartQuickFilterPreset("top_rated", "4★+ Rated", SmartField.RATING, SmartOperator.GREATER_EQUAL, "4"),
+    SmartQuickFilterPreset("vibe_late_night", "Late Night Vibe", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "Late Night"),
+    SmartQuickFilterPreset("vibe_high_energy", "High Energy Vibe", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "High Energy"),
+    SmartQuickFilterPreset("vibe_feel_good", "Feel Good Vibe", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "Feel Good"),
+    SmartQuickFilterPreset("vibe_deep_focus", "Deep Focus Vibe", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "Deep Focus"),
+    SmartQuickFilterPreset("vibe_moody", "Moody Vibe", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "Moody"),
+    SmartQuickFilterPreset("vibe_groove_70", "Groove 70%+", SmartField.VIBE_GROOVE, SmartOperator.GREATER_EQUAL, "70"),
+    SmartQuickFilterPreset("upbeat_120bpm", "120+ BPM", SmartField.EFFECTIVE_BPM, SmartOperator.GREATER_EQUAL, "120"),
     SmartQuickFilterPreset("lossless", "Lossless / Hi-Res", SmartField.IS_LOSSLESS, SmartOperator.IS_TRUE),
     SmartQuickFilterPreset("has_lyrics", "Has Lyrics", SmartField.LYRICS, SmartOperator.IS_TRUE),
     SmartQuickFilterPreset("no_lyrics", "No Lyrics", SmartField.LYRICS, SmartOperator.IS_FALSE),

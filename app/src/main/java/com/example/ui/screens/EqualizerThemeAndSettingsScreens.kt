@@ -153,7 +153,6 @@ import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
 import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.GitHubUpdateStatusSection
-import com.example.ui.components.LiveAudioSpectrumCard
 import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.SettingsActionRow
 import com.example.ui.components.SettingsDropdownRow
@@ -394,13 +393,6 @@ fun EqualizerScreen(
                 }
             }
             Divider(color = ext.dividerColor)
-
-            LiveAudioSpectrumCard(
-                viewModel = viewModel,
-                isPlaying = playback.isPlaying,
-                horizontalPadding = hPad
-            )
-            Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
             val gesturePrefs = LocalGesturePrefs.current
             Column {

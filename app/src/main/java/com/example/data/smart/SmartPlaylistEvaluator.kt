@@ -16,9 +16,14 @@ import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.SmartPlaylistEntity
 import com.example.data.db.TrackEntity
+import com.example.player.MusicalKeyInfo
+import com.example.player.TrackVibeProfile
+import com.example.player.VibeAnalyzer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.IdentityHashMap
 import java.util.UUID
+import kotlin.math.roundToInt
 
 object SmartPlaylistEvaluator {
 
@@ -50,6 +55,25 @@ object SmartPlaylistEvaluator {
         appendOrderByClause(definition.sorts, sb)
         sb.append(" LIMIT ").append(definition.maxResults.coerceIn(1, 10_000))
         return SimpleSQLiteQuery(sb.toString(), args.toTypedArray())
+    }
+
+    private val COMPUTED_VIBE_FIELDS = setOf(
+        SmartField.PRIMARY_VIBE,
+        SmartField.CAMELOT_KEY,
+        SmartField.EFFECTIVE_BPM,
+        SmartField.VIBE_ENERGY,
+        SmartField.VIBE_VALENCE,
+        SmartField.VIBE_GROOVE,
+        SmartField.VIBE_ACOUSTICNESS,
+        SmartField.VIBE_NOCTURNAL
+    )
+
+    fun requiresInMemoryEvaluation(definition: SmartPlaylistDefinition): Boolean =
+        groupRequiresInMemoryEvaluation(definition.rootGroup)
+
+    private fun groupRequiresInMemoryEvaluation(group: SmartRuleGroup): Boolean {
+        if (group.conditions.any { it.field in COMPUTED_VIBE_FIELDS }) return true
+        return group.childGroups.any { groupRequiresInMemoryEvaluation(it) }
     }
 
     private val LOSSLESS_FORMATS_SET = hashSetOf(
@@ -123,11 +147,13 @@ object SmartPlaylistEvaluator {
     ): List<TrackEntity> {
         if (tracks.isEmpty()) return emptyList()
         val compiledRoot = compileInMemoryGroup(definition.rootGroup)
+        val vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>? =
+            if (requiresInMemoryEvaluation(definition)) IdentityHashMap(minOf(tracks.size, 512)) else null
         val nowSec = nowMs / 1000L
         val filtered = ArrayList<TrackEntity>(minOf(tracks.size, 256))
         for (i in 0 until tracks.size) {
             val track = tracks[i]
-            if (track.isAvailable && matchesCompiledGroup(track, compiledRoot, nowMs, nowSec)) {
+            if (track.isAvailable && matchesCompiledGroup(track, compiledRoot, nowMs, nowSec, vibeCache)) {
                 filtered.add(track)
             }
         }
@@ -136,11 +162,20 @@ object SmartPlaylistEvaluator {
         return sortInMemory(filtered, definition.sorts, limit)
     }
 
+    private fun resolveVibeProfile(
+        track: TrackEntity,
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?
+    ): TrackVibeProfile {
+        if (vibeCache == null) return VibeAnalyzer.analyze(track)
+        return vibeCache.getOrPut(track) { VibeAnalyzer.analyze(track) }
+    }
+
     private fun matchesCompiledGroup(
         track: TrackEntity,
         group: CompiledRuleGroup,
         nowMs: Long,
-        nowSec: Long
+        nowSec: Long,
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?
     ): Boolean {
         val condCount = group.conditions.size
         val childCount = group.childGroups.size
@@ -148,23 +183,23 @@ object SmartPlaylistEvaluator {
         if (group.combinator == SmartCombinator.ALL) {
             for (i in 0 until condCount) {
                 val cc = group.conditions[i]
-                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec)
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache)
                 val effective = if (cc.cond.exclude) !matched else matched
                 if (!effective) return false
             }
             for (i in 0 until childCount) {
-                if (!matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec)) return false
+                if (!matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache)) return false
             }
             return true
         } else {
             for (i in 0 until condCount) {
                 val cc = group.conditions[i]
-                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec)
+                val matched = matchesCompiledCondition(track, cc, nowMs, nowSec, vibeCache)
                 val effective = if (cc.cond.exclude) !matched else matched
                 if (effective) return true
             }
             for (i in 0 until childCount) {
-                if (matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec)) return true
+                if (matchesCompiledGroup(track, group.childGroups[i], nowMs, nowSec, vibeCache)) return true
             }
             return false
         }
@@ -216,7 +251,8 @@ object SmartPlaylistEvaluator {
         track: TrackEntity,
         cc: CompiledCondition,
         nowMs: Long,
-        nowSec: Long
+        nowSec: Long,
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>?
     ): Boolean {
         val cond = cc.cond
         return when (cond.field.kind) {
@@ -252,6 +288,66 @@ object SmartPlaylistEvaluator {
                 }
             }
             SmartFieldKind.TEXT -> {
+                if (cond.field == SmartField.PRIMARY_VIBE) {
+                    val profile = resolveVibeProfile(track, vibeCache)
+                    val needle = cc.needle
+                    val candidates = listOf(
+                        profile.primaryVibe.shortLabel,
+                        profile.primaryVibe.label,
+                        profile.primaryVibe.name
+                    )
+                    return when (cond.operator) {
+                        SmartOperator.CONTAINS -> needle.isEmpty() || candidates.any { it.contains(needle, ignoreCase = true) }
+                        SmartOperator.NOT_CONTAINS -> needle.isNotEmpty() && candidates.none { it.contains(needle, ignoreCase = true) }
+                        SmartOperator.EQUALS -> candidates.any { it.equals(needle, ignoreCase = true) }
+                        SmartOperator.NOT_EQUALS -> candidates.none { it.equals(needle, ignoreCase = true) }
+                        SmartOperator.STARTS_WITH -> candidates.any { it.startsWith(needle, ignoreCase = true) }
+                        SmartOperator.ENDS_WITH -> candidates.any { it.endsWith(needle, ignoreCase = true) }
+                        SmartOperator.IS_ANY_OF -> {
+                            val tokens = cc.tokenList
+                            tokens.isEmpty() || tokens.any { tok -> candidates.any { it.equals(tok, ignoreCase = true) } }
+                        }
+                        SmartOperator.IS_NONE_OF -> {
+                            val tokens = cc.tokenList
+                            tokens.isEmpty() || tokens.none { tok -> candidates.any { it.equals(tok, ignoreCase = true) } }
+                        }
+                        SmartOperator.IS_EMPTY -> false
+                        SmartOperator.IS_NOT_EMPTY -> true
+                        else -> candidates.any { it.contains(needle, ignoreCase = true) }
+                    }
+                }
+                if (cond.field == SmartField.CAMELOT_KEY) {
+                    val keyInfo = resolveVibeProfile(track, vibeCache).keyInfo
+                    val hay = keyInfo?.camelotCode.orEmpty()
+                    val needle = cc.needle
+                    val normalizedNeedle = MusicalKeyInfo.parse(needle)?.camelotCode ?: needle.uppercase()
+                    return when (cond.operator) {
+                        SmartOperator.CONTAINS -> needle.isEmpty() || hay.contains(normalizedNeedle, ignoreCase = true) ||
+                            (keyInfo?.standardLabel?.contains(needle, ignoreCase = true) == true)
+                        SmartOperator.NOT_CONTAINS -> needle.isNotEmpty() && !hay.contains(normalizedNeedle, ignoreCase = true)
+                        SmartOperator.EQUALS -> hay.isNotEmpty() && hay.equals(normalizedNeedle, ignoreCase = true)
+                        SmartOperator.NOT_EQUALS -> !hay.equals(normalizedNeedle, ignoreCase = true)
+                        SmartOperator.STARTS_WITH -> hay.startsWith(normalizedNeedle, ignoreCase = true)
+                        SmartOperator.ENDS_WITH -> hay.endsWith(normalizedNeedle, ignoreCase = true)
+                        SmartOperator.IS_ANY_OF -> {
+                            val tokens = cc.tokenList
+                            tokens.isEmpty() || tokens.any { tok ->
+                                val normTok = MusicalKeyInfo.parse(tok)?.camelotCode ?: tok.uppercase()
+                                hay.equals(normTok, ignoreCase = true)
+                            }
+                        }
+                        SmartOperator.IS_NONE_OF -> {
+                            val tokens = cc.tokenList
+                            tokens.isEmpty() || tokens.none { tok ->
+                                val normTok = MusicalKeyInfo.parse(tok)?.camelotCode ?: tok.uppercase()
+                                hay.equals(normTok, ignoreCase = true)
+                            }
+                        }
+                        SmartOperator.IS_EMPTY -> hay.isEmpty()
+                        SmartOperator.IS_NOT_EMPTY -> hay.isNotEmpty()
+                        else -> hay.contains(normalizedNeedle, ignoreCase = true)
+                    }
+                }
                 val raw = when (cond.field) {
                     SmartField.TITLE -> track.title
                     SmartField.ARTIST -> track.artist
@@ -317,7 +413,7 @@ object SmartPlaylistEvaluator {
                 }
             }
             SmartFieldKind.NUMBER -> {
-                val value = numericFieldValue(track, cond.field, nowMs, nowSec)
+                val value = numericFieldValue(track, cond.field, nowMs, nowSec, vibeCache)
                 val n1 = cc.n1
                 when (cond.operator) {
                     SmartOperator.EQUALS -> value == n1
@@ -345,7 +441,8 @@ object SmartPlaylistEvaluator {
         track: TrackEntity,
         field: SmartField,
         nowMs: Long,
-        nowSec: Long = nowMs / 1000L
+        nowSec: Long = nowMs / 1000L,
+        vibeCache: IdentityHashMap<TrackEntity, TrackVibeProfile>? = null
     ): Double {
         return when (field) {
             SmartField.PLAY_COUNT -> track.playCount.toDouble()
@@ -373,6 +470,12 @@ object SmartPlaylistEvaluator {
                 if (track.lastPlayedAt == 0L) 999_999.0
                 else (nowMs - track.lastPlayedAt) / 86_400_000.0
             }
+            SmartField.EFFECTIVE_BPM -> resolveVibeProfile(track, vibeCache).effectiveBpm.toDouble()
+            SmartField.VIBE_ENERGY -> (resolveVibeProfile(track, vibeCache).energy * 100f).roundToInt().toDouble()
+            SmartField.VIBE_VALENCE -> (resolveVibeProfile(track, vibeCache).valence * 100f).roundToInt().toDouble()
+            SmartField.VIBE_GROOVE -> (resolveVibeProfile(track, vibeCache).groove * 100f).roundToInt().toDouble()
+            SmartField.VIBE_ACOUSTICNESS -> (resolveVibeProfile(track, vibeCache).acousticness * 100f).roundToInt().toDouble()
+            SmartField.VIBE_NOCTURNAL -> (resolveVibeProfile(track, vibeCache).nocturnal * 100f).roundToInt().toDouble()
             else -> 0.0
         }
     }
@@ -830,6 +933,14 @@ object SmartPlaylistEvaluator {
             SmartField.DATE_ADDED_DAYS_AGO -> "(($nowSec - dateAddedSec) / 86400.0)"
             SmartField.DATE_MODIFIED_DAYS_AGO -> "(($nowSec - dateModifiedSec) / 86400.0)"
             SmartField.LAST_PLAYED_DAYS_AGO -> "(CASE WHEN lastPlayedAt = 0 THEN 999999.0 ELSE (($nowMs - lastPlayedAt) / 86400000.0) END)"
+            SmartField.PRIMARY_VIBE -> "grouping"
+            SmartField.CAMELOT_KEY -> "musicalKey"
+            SmartField.EFFECTIVE_BPM -> "bpm"
+            SmartField.VIBE_ENERGY,
+            SmartField.VIBE_VALENCE,
+            SmartField.VIBE_GROOVE,
+            SmartField.VIBE_ACOUSTICNESS,
+            SmartField.VIBE_NOCTURNAL -> "0"
         }
     }
 

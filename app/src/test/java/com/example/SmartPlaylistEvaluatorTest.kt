@@ -234,4 +234,59 @@ class SmartPlaylistEvaluatorTest {
         )
         assertEquals(listOf(1L), SmartPlaylistEvaluator.evaluateInMemory(tracks, allNewDef, nowMs).map { it.id })
     }
+
+    @Test
+    fun evaluateInMemory_supportsVibeSmartFieldsAndFlagsInMemoryRequirement() {
+        val nowMs = 1_750_000_000_000L
+        val clubTrack = com.example.data.db.TrackEntity(
+            id = 10L,
+            contentUri = "content://media/10",
+            title = "Neon Club Anthem (Remix)",
+            artist = "DJ Pulse",
+            genre = "Techno",
+            bpm = 136,
+            musicalKey = "F#m",
+            durationMs = 240_000L
+        )
+        val lateNightTrack = com.example.data.db.TrackEntity(
+            id = 11L,
+            contentUri = "content://media/11",
+            title = "Midnight Rain",
+            artist = "Chill Artist",
+            genre = "Lo-Fi",
+            bpm = 78,
+            musicalKey = "Am",
+            durationMs = 200_000L
+        )
+
+        val vibeDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "vibe_group",
+                combinator = SmartCombinator.ALL,
+                conditions = listOf(
+                    SmartCondition("v1", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "High Energy"),
+                    SmartCondition("v2", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, "11A, 12A"),
+                    SmartCondition("v3", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "130", "142"),
+                    SmartCondition("v4", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "70"),
+                    SmartCondition("v5", SmartField.VIBE_GROOVE, SmartOperator.GREATER_EQUAL, "60"),
+                    SmartCondition("v6", SmartField.VIBE_NOCTURNAL, SmartOperator.LESS_EQUAL, "70")
+                )
+            )
+        )
+        assertTrue(SmartPlaylistEvaluator.requiresInMemoryEvaluation(vibeDef))
+        val matches = SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, lateNightTrack), vibeDef, nowMs)
+        assertEquals(listOf(10L), matches.map { it.id })
+
+        val nightDef = SmartPlaylistDefinition(
+            rootGroup = SmartRuleGroup(
+                id = "night_group",
+                conditions = listOf(
+                    SmartCondition("n1", SmartField.PRIMARY_VIBE, SmartOperator.CONTAINS, "Late Night"),
+                    SmartCondition("n2", SmartField.CAMELOT_KEY, SmartOperator.EQUALS, "8A"),
+                    SmartCondition("n3", SmartField.VIBE_NOCTURNAL, SmartOperator.GREATER_EQUAL, "70")
+                )
+            )
+        )
+        assertEquals(listOf(11L), SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, lateNightTrack), nightDef, nowMs).map { it.id })
+    }
 }

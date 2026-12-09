@@ -80,11 +80,11 @@ import com.example.core.model.ThemeConfig
 import com.example.data.metadata.MetadataLookupResult
 import com.example.data.lyrics.LyricsLookupResult
 import com.example.data.tagger.TagWriteOutcome
-import com.example.player.AudioSpectrumSnapshot
 import com.example.player.AudioVibeAnalyzer
 import com.example.player.DownloadedModelInfo
 import com.example.player.LyricsOverlayService
 import com.example.player.ModelDownloadStatus
+import com.example.player.MusicalKeyInfo
 import com.example.player.NeuralSeparationState
 import com.example.player.QueueFlowOrganizer
 import com.example.player.QuickVibePreset
@@ -357,9 +357,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
     }
     val eqState by lazy(LazyThreadSafetyMode.NONE) { container.audioEffectsController.state }
-    val audioSpectrum: StateFlow<AudioSpectrumSnapshot> by lazy(LazyThreadSafetyMode.NONE) {
-        container.audioSpectrumController.state
-    }
     private val _vibeBatchScanState = MutableStateFlow(VibeBatchScanState())
     val vibeBatchScanState: StateFlow<VibeBatchScanState> = _vibeBatchScanState.asStateFlow()
     private val sessionAnalyzedVibeIds = java.util.Collections.synchronizedSet(HashSet<Long>())
@@ -377,8 +374,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     }
-    fun registerSpectrumObserver() = container.audioSpectrumController.registerObserver()
-    fun unregisterSpectrumObserver() = container.audioSpectrumController.unregisterObserver()
     val playbackErrors by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.errors }
     val lastPlaybackBanner by lazy(LazyThreadSafetyMode.NONE) { container.playbackDiagnostics.lastErrorMessage }
     val karaokeDownloadedModels: StateFlow<Map<String, DownloadedModelInfo>> by lazy(LazyThreadSafetyMode.NONE) {
@@ -731,6 +726,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(
+                allTracks.map { tracks ->
+                    tracks.count {
+                        it.id > 0L &&
+                            !it.isDemoTrack() &&
+                            !WhiteNoiseEngine.isWhiteNoiseTrack(it) &&
+                            (it.bpm <= 0 || it.musicalKey.isBlank()) &&
+                            it.id !in sessionAnalyzedVibeIds
+                    }
+                }.distinctUntilChanged(),
+                scanState.map { it.isScanning }.distinctUntilChanged()
+            ) { pendingCount, scanning ->
+                !scanning && pendingCount > 0
+            }
+                .debounce(900L)
+                .distinctUntilChanged()
+                .collect { shouldAutoScan ->
+                    if (shouldAutoScan && !_vibeBatchScanState.value.isScanning) {
+                        scheduleAutoScanBpmAndKey()
+                    }
+                }
+        }
     }
 
     fun observeTrackById(trackId: Long): Flow<TrackEntity?> = db.trackDao().observeTrackById(trackId)
@@ -983,6 +1001,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private var autoEnrichJob: Job? = null
+    private var autoBpmKeyScanJob: Job? = null
 
     fun pullToScanLibrary() {
         if (settings.value.developerDemoModeEnabled) {
@@ -1004,6 +1023,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val newlyAddedUris = container.libraryScanner.lastNewlyAddedTrackUris
                 if (newlyAddedUris.isNotEmpty()) {
                     scheduleAutoEnrichNewlyAddedTracks(newlyAddedUris)
+                    scheduleAutoScanBpmAndKey(prioritizedUris = newlyAddedUris)
+                } else {
+                    scheduleAutoScanBpmAndKey()
                 }
             }.onFailure { err ->
                 showMessage("Scan error: ${err.localizedMessage}")
@@ -1203,7 +1225,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .debounce(120)
         .distinctUntilChanged()
         .flatMapLatest { def ->
-            db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+            if (SmartPlaylistEvaluator.requiresInMemoryEvaluation(def)) {
+                allTracks
+                    .map { tracks -> SmartPlaylistEvaluator.evaluateInMemory(tracks, def) }
+                    .flowOn(Dispatchers.Default)
+            } else {
+                db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+            }
         }
         .conflate()
         .flowOn(Dispatchers.IO)
@@ -1412,7 +1440,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     MutableStateFlow(emptyList())
                 } else {
                     val def = SmartPlaylistEvaluator.parseDefinition(entity.definitionJson)
-                    db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+                    if (SmartPlaylistEvaluator.requiresInMemoryEvaluation(def)) {
+                        allTracks
+                            .map { tracks -> SmartPlaylistEvaluator.evaluateInMemory(tracks, def) }
+                            .flowOn(Dispatchers.Default)
+                    } else {
+                        db.trackDao().observeTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+                    }
                 }
             }
             .conflate()
@@ -2251,6 +2285,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun playCustomTrackList(
+        tracks: List<TrackEntity>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        statusMessage: String? = null
+    ) {
+        if (tracks.isEmpty()) {
+            showMessage("No matching tracks to play.")
+            return
+        }
+        val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
+        container.playerConnection.playTracks(tracks, safeIdx, shuffle = shuffle)
+        if (!statusMessage.isNullOrBlank()) {
+            showMessage(statusMessage)
+        }
+    }
+
+    fun queueNextCustomTracks(tracks: List<TrackEntity>, label: String = "tracks") {
+        if (tracks.isEmpty()) {
+            showMessage("No tracks to queue.")
+            return
+        }
+        container.playerConnection.addPlayNext(tracks)
+        showMessage("Queued ${tracks.size} $label to play next.")
+    }
+
+    fun appendCustomTracksToQueue(tracks: List<TrackEntity>, label: String = "tracks") {
+        if (tracks.isEmpty()) {
+            showMessage("No tracks to add.")
+            return
+        }
+        container.playerConnection.addToEnd(tracks)
+        showMessage("Added ${tracks.size} $label to queue.")
+    }
+
+    fun saveCustomTrackPlaylist(name: String, description: String, tracks: List<TrackEntity>) {
+        if (tracks.isEmpty()) {
+            showMessage("Add at least 1 matching track before saving.")
+            return
+        }
+        val cleanName = name.trim().ifBlank { "Vibe Mix" }
+        createPlaylist(
+            name = cleanName,
+            description = description.trim(),
+            initialTrackIds = tracks.map { it.id }
+        )
+    }
+
     suspend fun detectTrackBpmAndKey(track: TrackEntity): Pair<Int, String>? {
         val analyzed = AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track) ?: return null
         if (track.id > 0L && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
@@ -2265,53 +2347,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return analyzed.bpm to analyzed.musicalKey
     }
 
+    fun scheduleAutoScanBpmAndKey(prioritizedUris: List<String> = emptyList()) {
+        if (_vibeBatchScanState.value.isScanning && prioritizedUris.isEmpty()) return
+        autoBpmKeyScanJob?.cancel()
+        autoBpmKeyScanJob = viewModelScope.launch(Dispatchers.IO) {
+            runBpmAndKeyScan(prioritizedUris = prioritizedUris, userInitiated = false)
+        }
+    }
+
     fun analyzeLibraryVibesMissingTags() {
-        if (_vibeBatchScanState.value.isScanning) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val targets = allTracks.value.filter {
+        if (_vibeBatchScanState.value.isScanning && autoBpmKeyScanJob?.isActive != true) return
+        autoBpmKeyScanJob?.cancel()
+        autoBpmKeyScanJob = viewModelScope.launch(Dispatchers.IO) {
+            runBpmAndKeyScan(prioritizedUris = emptyList(), userInitiated = true)
+        }
+    }
+
+    private suspend fun runBpmAndKeyScan(
+        prioritizedUris: List<String>,
+        userInitiated: Boolean
+    ) {
+        val prioritySet = if (prioritizedUris.isEmpty()) emptySet() else prioritizedUris.toHashSet()
+        val pool = allTracks.value.ifEmpty { db.trackDao().getAllAvailableTracks() }
+        val targets = pool
+            .asSequence()
+            .filter {
                 it.id > 0L &&
                     !it.isDemoTrack() &&
                     !WhiteNoiseEngine.isWhiteNoiseTrack(it) &&
-                    (it.bpm <= 0 || it.musicalKey.isBlank())
+                    (it.bpm <= 0 || it.musicalKey.isBlank()) &&
+                    (userInitiated || it.id !in sessionAnalyzedVibeIds)
             }
-            if (targets.isEmpty()) {
-                showMessage("All local tracks already have BPM & musical key metadata.")
-                return@launch
-            }
-            _vibeBatchScanState.value = VibeBatchScanState(
-                isScanning = true,
-                scannedCount = 0,
-                totalCount = targets.size,
-                updatedCount = 0
+            .sortedWith(
+                compareByDescending<TrackEntity> { it.contentUri in prioritySet }
+                    .thenByDescending { it.dateAddedSec }
             )
-            var updated = 0
-            try {
-                targets.forEachIndexed { idx, track ->
-                    if (!isActive) return@forEachIndexed
-                    val analyzed = AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track)
-                    if (analyzed != null && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
-                        db.trackDao().updateInferredBpmAndKeyIfMissing(
-                            trackId = track.id,
-                            bpm = analyzed.bpm,
-                            musicalKey = analyzed.musicalKey
-                        )
-                        updated++
-                    }
-                    _vibeBatchScanState.value = VibeBatchScanState(
-                        isScanning = true,
-                        scannedCount = idx + 1,
-                        totalCount = targets.size,
-                        updatedCount = updated
+            .toList()
+        if (targets.isEmpty()) {
+            if (userInitiated) {
+                showMessage("All local tracks already have BPM & musical key metadata.")
+            }
+            return
+        }
+        _vibeBatchScanState.value = VibeBatchScanState(
+            isScanning = true,
+            scannedCount = 0,
+            totalCount = targets.size,
+            updatedCount = 0
+        )
+        var updated = 0
+        var activeTrackUpdated = false
+        val activePlayingId = playbackState.value.currentTrack?.id
+        try {
+            val scopeActive = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            for (idx in targets.indices) {
+                if (scopeActive?.isActive == false) break
+                val track = targets[idx]
+                sessionAnalyzedVibeIds.add(track.id)
+                val analyzed = runCatching {
+                    AudioVibeAnalyzer.analyzeTrackAudio(getApplication(), track)
+                }.getOrNull()
+                if (analyzed != null && (analyzed.bpm > 0 || analyzed.musicalKey.isNotBlank())) {
+                    db.trackDao().updateInferredBpmAndKeyIfMissing(
+                        trackId = track.id,
+                        bpm = analyzed.bpm,
+                        musicalKey = analyzed.musicalKey
                     )
+                    updated++
+                    if (activePlayingId == track.id) activeTrackUpdated = true
                 }
-            } finally {
                 _vibeBatchScanState.value = VibeBatchScanState(
-                    isScanning = false,
-                    scannedCount = targets.size,
+                    isScanning = true,
+                    scannedCount = idx + 1,
                     totalCount = targets.size,
                     updatedCount = updated
                 )
+                if (!userInitiated) kotlinx.coroutines.delay(35L)
             }
+        } finally {
+            _vibeBatchScanState.value = VibeBatchScanState(
+                isScanning = false,
+                scannedCount = targets.size,
+                totalCount = targets.size,
+                updatedCount = updated
+            )
+            if (activeTrackUpdated) {
+                container.playerConnection.refreshCurrentTrackFromDb(syncMediaMetadata = false)
+            }
+        }
+        if (userInitiated) {
             showMessage("Detected BPM & key for $updated of ${targets.size} track(s).")
         }
     }
@@ -6834,6 +6958,26 @@ internal fun computeAutocompleteSuggestionsIndexedCore(
         }
         SmartField.TITLE -> for (i in 0 until tracks.size) {
             addCandidate(tracks[i].title, (tracks[i].playCount + 1).coerceAtLeast(1))
+        }
+        SmartField.PRIMARY_VIBE -> {
+            VibeCategory.entries.forEach { cat ->
+                addCandidate(cat.shortLabel, 1)
+            }
+            for (i in 0 until minOf(tracks.size, 600)) {
+                addCandidate(VibeAnalyzer.analyze(tracks[i]).primaryVibe.shortLabel, 1)
+            }
+        }
+        SmartField.CAMELOT_KEY -> {
+            for (i in 0 until tracks.size) {
+                val parsed = MusicalKeyInfo.parse(tracks[i].musicalKey)
+                if (parsed != null) addCandidate(parsed.camelotCode, 1)
+            }
+            if (freqMap.isEmpty()) {
+                for (num in 1..12) {
+                    addCandidate("${num}A", 1)
+                    addCandidate("${num}B", 1)
+                }
+            }
         }
         else -> return emptyList()
     }

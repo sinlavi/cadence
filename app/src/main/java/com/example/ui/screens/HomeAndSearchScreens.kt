@@ -371,7 +371,8 @@ fun HomeScreen(
     onTrackMore: (TrackEntity) -> Unit,
     onAlbumMore: (AlbumSummary) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
-    onCollectionMore: (CollectionSheetTarget) -> Unit
+    onCollectionMore: (CollectionSheetTarget) -> Unit,
+    onOpenVibePreset: (QuickVibePreset) -> Unit = {}
 ) {
     val shelves by viewModel.homeShelves.collectAsStateWithLifecycle()
     val personalizedMixes by viewModel.personalizedMixes.collectAsStateWithLifecycle()
@@ -1340,7 +1341,7 @@ fun HomeScreen(
                                     currentTrackVibe = currentTrackVibe,
                                     missingVibeTagCount = missingVibeTagCount,
                                     vibeBatchScan = vibeBatchScan,
-                                    onSelectPreset = { viewModel.playQuickVibePreset(it) },
+                                    onSelectPreset = onOpenVibePreset,
                                     onScanVibeTags = { viewModel.analyzeLibraryVibesMissingTags() }
                                 )
                             }
@@ -1562,7 +1563,7 @@ fun HomeScreen(
                         currentTrackVibe = currentTrackVibe,
                         missingVibeTagCount = missingVibeTagCount,
                         vibeBatchScan = vibeBatchScan,
-                        onSelectPreset = { viewModel.playQuickVibePreset(it) },
+                        onSelectPreset = onOpenVibePreset,
                         onScanVibeTags = { viewModel.analyzeLibraryVibesMissingTags() }
                     )
                 }

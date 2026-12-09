@@ -30,7 +30,6 @@ import com.example.data.scanner.LibraryScanner
 import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.data.tagger.TagEditorEngine
 import com.example.player.AudioEffectsController
-import com.example.player.AudioSpectrumController
 import com.example.player.KaraokeModelManager
 import com.example.player.NeuralVocalSeparator
 import com.example.player.PlaybackDiagnostics
@@ -54,7 +53,6 @@ class AppContainer(private val application: Application) {
         SettingsRepository(application)
     }
     val audioEffectsController by lazy(LazyThreadSafetyMode.PUBLICATION) { AudioEffectsController() }
-    val audioSpectrumController by lazy(LazyThreadSafetyMode.PUBLICATION) { AudioSpectrumController() }
     val playbackDiagnostics by lazy(LazyThreadSafetyMode.PUBLICATION) { PlaybackDiagnostics() }
     val karaokeModelManager by lazy(LazyThreadSafetyMode.PUBLICATION) {
         KaraokeModelManager(

@@ -169,6 +169,7 @@ import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
+import com.example.player.VibeAnalyzer
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -3596,6 +3597,50 @@ fun CodecInfoDialog(
                 InfoRow("ReplayGain", track.replayGainTrackDb?.let { "$it dB" } ?: "Not present")
                 InfoRow("Plays / Skips", "${track.playCount} plays • ${track.skipCount} skips")
                 InfoRow("Location", track.filePath.ifBlank { track.contentUri })
+
+                val vibeProfile = remember(
+                    track.id,
+                    track.bpm,
+                    track.musicalKey,
+                    track.genre,
+                    track.grouping
+                ) {
+                    VibeAnalyzer.analyze(track)
+                }
+                Divider(modifier = Modifier.padding(vertical = CadenceSpacing.sm), color = ext.dividerColor)
+                Text(
+                    "Vibe & Musical Harmony",
+                    style = MaterialTheme.typography.subtitle2,
+                    modifier = Modifier.testTag("codec_dialog_vibe_header")
+                )
+                InfoRow(
+                    "Vibe",
+                    "${vibeProfile.primaryVibe.label} (${(vibeProfile.confidence * 100f).roundToInt()}% fit)"
+                )
+                InfoRow(
+                    "Tempo / Key",
+                    buildString {
+                        append(
+                            when {
+                                vibeProfile.hasTaggedBpm -> "${vibeProfile.effectiveBpm} BPM"
+                                vibeProfile.effectiveBpm > 0 -> "~${vibeProfile.effectiveBpm} BPM (Est.)"
+                                else -> "BPM unknown"
+                            }
+                        )
+                        vibeProfile.keyInfo?.let { k ->
+                            append(" • ")
+                            append(k.displayBadge)
+                        }
+                    }
+                )
+                InfoRow(
+                    "Profile",
+                    "Energy ${(vibeProfile.energy * 100f).roundToInt()}% • " +
+                        "Mood ${(vibeProfile.valence * 100f).roundToInt()}% • " +
+                        "Groove ${(vibeProfile.groove * 100f).roundToInt()}% • " +
+                        "Acoustic ${(vibeProfile.acousticness * 100f).roundToInt()}% • " +
+                        "Night ${(vibeProfile.nocturnal * 100f).roundToInt()}%"
+                )
 
                 if (onUpdatePerTrackVolumeGain != null || onToggleMonoAudio != null || onChangeStereoBalance != null) {
                     Divider(modifier = Modifier.padding(vertical = CadenceSpacing.sm), color = ext.dividerColor)

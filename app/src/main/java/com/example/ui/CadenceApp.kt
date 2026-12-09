@@ -229,6 +229,9 @@ import com.example.ui.screens.ThemeGeneratorScreen
 import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.TrackCollectionDetailScreen
+import com.example.ui.screens.VibeDetailScreen
+import com.example.ui.screens.VibePlaylistBuilderScreen
+import com.example.ui.screens.VibeRadioScreen
 import com.example.ui.screens.VocalRemoverScreen
 import com.example.ui.screens.WhiteNoiseScreen
 import com.example.ui.theme.AdaptivePerformanceMonitor
@@ -958,7 +961,11 @@ fun CadenceApp(
             }
             is CollectionSheetTarget.SmartPlaylist -> withContext(Dispatchers.IO) {
                 val def = SmartPlaylistEvaluator.parseDefinition(target.smartPlaylist.definitionJson)
-                viewModel.container.database.trackDao().queryTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+                if (SmartPlaylistEvaluator.requiresInMemoryEvaluation(def)) {
+                    SmartPlaylistEvaluator.evaluateInMemory(viewModel.allTracks.value, def)
+                } else {
+                    viewModel.container.database.trackDao().queryTracksRaw(SmartPlaylistEvaluator.buildSmartPlaylistQuery(def))
+                }
             }
         }
     }
@@ -1084,6 +1091,13 @@ fun CadenceApp(
             dest.hasRoute<CadenceRoute.ToolTrimmer>() -> "tools::trimmer" to "Audio Trimmer"
             dest.hasRoute<CadenceRoute.ToolMerger>() -> "tools::merger" to "Audio Merger"
             dest.hasRoute<CadenceRoute.ToolWhiteNoise>() -> "tools::white_noise" to "White Noise"
+            dest.hasRoute<CadenceRoute.ToolVibeRadio>() -> "tools::vibe_radio" to "Vibe Radio"
+            dest.hasRoute<CadenceRoute.ToolVibePlaylistBuilder>() -> "tools::vibe_builder" to "Vibe Builder"
+            dest.hasRoute<CadenceRoute.VibeDetail>() -> {
+                val r = entry.toRoute<CadenceRoute.VibeDetail>()
+                val presetTitle = com.example.player.QuickVibePreset.entries.firstOrNull { it.id == r.presetId }?.label ?: "Vibe Mix"
+                "vibe::${r.presetId}" to presetTitle
+            }
             dest.hasRoute<CadenceRoute.Search>() -> "search::search" to "Search"
             dest.hasRoute<CadenceRoute.Settings>() -> "settings::settings" to "Settings"
             dest.hasRoute<CadenceRoute.Queue>() -> "queue::queue" to "Queue"
@@ -1904,7 +1918,9 @@ fun CadenceApp(
                                     dest.hasRoute<CadenceRoute.ToolLyricFetcher>() ||
                                     dest.hasRoute<CadenceRoute.ToolTrimmer>() ||
                                     dest.hasRoute<CadenceRoute.ToolMerger>() ||
-                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>()
+                                    dest.hasRoute<CadenceRoute.ToolWhiteNoise>() ||
+                                    dest.hasRoute<CadenceRoute.ToolVibeRadio>() ||
+                                    dest.hasRoute<CadenceRoute.ToolVibePlaylistBuilder>()
                                 NavDestinationKey.LIBRARY -> isLibraryLikeDestination(dest) &&
                                     (activeLibraryTab.toNavDestination() !in visibleTopItems)
                                 NavDestinationKey.SEARCH -> dest.hasRoute<CadenceRoute.Search>()
@@ -2012,8 +2028,11 @@ fun CadenceApp(
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
                                     "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
+                                    "vibe_radio" -> navController.navigate(CadenceRoute.ToolVibeRadio(-1L))
+                                    "vibe_builder" -> navController.navigate(CadenceRoute.ToolVibePlaylistBuilder)
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
+                                "vibe" -> navController.navigate(CadenceRoute.VibeDetail(payload))
                                 "search" -> navController.navigate(CadenceRoute.Search)
                                 "settings" -> navController.navigate(CadenceRoute.Settings())
                                 "queue" -> navController.navigate(CadenceRoute.Queue())
@@ -2737,6 +2756,12 @@ fun CadenceApp(
                                             onOpenWhiteNoise = {
                                                 navController.navigate(CadenceRoute.ToolWhiteNoise)
                                             },
+                                            onOpenVibeRadio = {
+                                                navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = playback.currentTrack?.id ?: -1L))
+                                            },
+                                            onOpenVibePlaylistBuilder = {
+                                                navController.navigate(CadenceRoute.ToolVibePlaylistBuilder)
+                                            },
                                             onOpenEqualizer = {
                                                 navController.navigate(CadenceRoute.Equalizer())
                                             },
@@ -2875,7 +2900,10 @@ fun CadenceApp(
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { alb -> openCollectionSheet(CollectionSheetTarget.Album(alb)) },
                                                 onPlaylistMore = { pl -> openCollectionSheet(CollectionSheetTarget.Playlist(pl)) },
-                                                onCollectionMore = ::openCollectionSheet
+                                                onCollectionMore = ::openCollectionSheet,
+                                                onOpenVibePreset = { preset ->
+                                                    navController.navigate(CadenceRoute.VibeDetail(preset.id))
+                                                }
                                             )
                                         }
 
@@ -3177,6 +3205,9 @@ fun CadenceApp(
                                                 viewModel = viewModel,
                                                 startInDetails = route.startInDetails,
                                                 autoFetchOnline = route.autoFetchOnline,
+                                                onOpenVibeRadio = { trId ->
+                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = trId))
+                                                },
                                                 onBack = { navController.popBackStack() }
                                             )
                                         }
@@ -3235,6 +3266,12 @@ fun CadenceApp(
                                                 onOpenTrimmer = { navController.navigate(CadenceRoute.ToolTrimmer(-1L)) },
                                                 onOpenMerger = { navController.navigate(CadenceRoute.ToolMerger("")) },
                                                 onOpenWhiteNoise = { navController.navigate(CadenceRoute.ToolWhiteNoise) },
+                                                onOpenVibeRadio = {
+                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = playback.currentTrack?.id ?: -1L))
+                                                },
+                                                onOpenVibePlaylistBuilder = {
+                                                    navController.navigate(CadenceRoute.ToolVibePlaylistBuilder)
+                                                },
                                                 onOpenSmartSearch = {
                                                     navController.navigate(
                                                         CadenceRoute.SmartSearch(
@@ -3246,6 +3283,41 @@ fun CadenceApp(
                                                 onOpenEqualizer = { navController.navigate(CadenceRoute.Equalizer()) },
                                                 onOpenSettings = { navController.navigate(CadenceRoute.Settings()) },
                                                 onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } }
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.VibeDetail> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.VibeDetail>()
+                                            VibeDetailScreen(
+                                                presetId = route.presetId,
+                                                viewModel = viewModel,
+                                                currentTrackId = playback.currentTrack?.id,
+                                                onBack = { navController.popBackStack() },
+                                                onTrackMore = { tr -> openTrackSheet(tr) },
+                                                onOpenVibeRadio = { seedId ->
+                                                    navController.navigate(CadenceRoute.ToolVibeRadio(seedTrackId = seedId))
+                                                },
+                                                onOpenVibeBuilder = {
+                                                    navController.navigate(CadenceRoute.ToolVibePlaylistBuilder)
+                                                }
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.ToolVibeRadio> { entry ->
+                                            val route = entry.toRoute<CadenceRoute.ToolVibeRadio>()
+                                            VibeRadioScreen(
+                                                initialSeedTrackId = route.seedTrackId,
+                                                viewModel = viewModel,
+                                                onBack = { navController.popBackStack() },
+                                                onTrackMore = { tr -> openTrackSheet(tr) }
+                                            )
+                                        }
+
+                                        composable<CadenceRoute.ToolVibePlaylistBuilder> {
+                                            VibePlaylistBuilderScreen(
+                                                viewModel = viewModel,
+                                                onBack = { navController.popBackStack() },
+                                                onTrackMore = { tr -> openTrackSheet(tr) }
                                             )
                                         }
 

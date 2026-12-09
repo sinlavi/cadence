@@ -4,15 +4,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.ColorUtils
 import com.example.data.db.TrackEntity
-import com.example.player.AudioSpectrumController
-import com.example.player.AudioSpectrumSnapshot
 import com.example.player.AudioVibeAnalyzer
 import com.example.player.MusicalKeyInfo
 import com.example.player.QueueFlowOrganizer
 import com.example.player.QuickVibePreset
-import com.example.player.RealtimeSpectrumAudioProcessor
 import com.example.player.VibeAnalyzer
 import com.example.player.VibeCategory
+import com.example.player.VibeFlowOrdering
+import com.example.player.VibePlaylistBuilderConfig
+import com.example.player.VibeRadioBlendMode
+import com.example.player.VibeRadioConfig
 import com.example.ui.screens.LyricCardStyle
 import com.example.ui.screens.resolveLyricCardPalette
 import org.junit.Assert.assertEquals
@@ -117,59 +118,6 @@ class QueueAndSpectrumFeatureTest {
 
         val roulette = QueueFlowOrganizer.buildQuickVibeQueue(QuickVibePreset.ROULETTE, library, limit = 3, random = Random(7))
         assertEquals(3, roulette.size)
-    }
-
-    @Test
-    fun spectrumAnalyzer_handlesSilenceAndDistinguishesLowVsHighFrequencies() {
-        val sampleRate = 44100
-        val count = 256
-
-        // 1. Silence -> all zero
-        val silence = FloatArray(count) { 0f }
-        val silenceBands = RealtimeSpectrumAudioProcessor.computeSpectrumFromSamples(
-            samples = silence,
-            sampleCount = count,
-            sampleRate = sampleRate
-        )
-        assertEquals(AudioSpectrumSnapshot.BAND_COUNT, silenceBands.size)
-        assertTrue(silenceBands.all { it == 0f })
-
-        // 2. Low-frequency 150 Hz sine wave -> low bands stronger than treble bands
-        val lowWave = FloatArray(count) { i ->
-            sin(2.0 * PI * 150.0 * i / sampleRate).toFloat() * 0.75f
-        }
-        val lowBands = RealtimeSpectrumAudioProcessor.computeSpectrumFromSamples(lowWave, count, sampleRate)
-        assertTrue(lowBands.all { it.isFinite() && it in 0f..1f })
-        val lowRegionAvg = lowBands.take(5).average()
-        val highRegionAvg = lowBands.takeLast(5).average()
-        assertTrue("Expected low bands ($lowRegionAvg) > high bands ($highRegionAvg)", lowRegionAvg > highRegionAvg)
-
-        // 3. High-frequency 8000 Hz sine wave -> treble bands stronger than bass bands
-        val highWave = FloatArray(count) { i ->
-            sin(2.0 * PI * 8000.0 * i / sampleRate).toFloat() * 0.75f
-        }
-        val highBands = RealtimeSpectrumAudioProcessor.computeSpectrumFromSamples(highWave, count, sampleRate)
-        assertTrue(highBands.all { it.isFinite() && it in 0f..1f })
-        val hLowAvg = highBands.take(5).average()
-        val hHighAvg = highBands.takeLast(5).average()
-        assertTrue("Expected treble bands ($hHighAvg) > low bands ($hLowAvg)", hHighAvg > hLowAvg)
-    }
-
-    @Test
-    fun spectrumController_refcountsObserversAndResetsWhenUnmounted() {
-        val ctrl = AudioSpectrumController()
-        assertFalse(ctrl.shouldAnalyze())
-
-        ctrl.registerObserver()
-        ctrl.registerObserver()
-        assertTrue(ctrl.shouldAnalyze())
-
-        ctrl.unregisterObserver()
-        assertTrue(ctrl.shouldAnalyze())
-
-        ctrl.unregisterObserver()
-        assertFalse(ctrl.shouldAnalyze())
-        assertFalse(ctrl.state.value.isActive)
     }
 
     @Test
@@ -292,4 +240,73 @@ class QueueAndSpectrumFeatureTest {
         assertEquals("C", analysis.musicalKey)
         assertEquals("8B", analysis.keyInfo?.camelotCode)
     }
+
+    @Test
+    fun vibeDetailScoring_returnsScoredTracksAndReasons() {
+        val late = testTrack(1L, title = "Midnight Rain", artist = "Luna", genre = "Lo-Fi", bpm = 76, musicalKey = "Am")
+        val pump = testTrack(2L, title = "Club Rave", artist = "Volt", genre = "Techno", bpm = 138, musicalKey = "F#m")
+        val scored = QueueFlowOrganizer.scoreQuickVibeCandidates(
+            preset = QuickVibePreset.LATE_NIGHT,
+            tracks = listOf(pump, late),
+            limit = 10
+        )
+        assertEquals(2, scored.size)
+        assertEquals(1L, scored.first().track.id)
+        assertTrue(scored.first().reason.isNotBlank())
+    }
+
+    @Test
+    fun vibeRadio_blendsSimilarityAndHarmonicTempoLocks() {
+        val seed = testTrack(1L, title = "House Seed", artist = "DJ A", genre = "Deep House", year = 2023, bpm = 122, musicalKey = "8A")
+        val compatHouse = testTrack(2L, title = "Sibling Cut", artist = "DJ B", genre = "Deep House", year = 2022, bpm = 124, musicalKey = "9A")
+        val halfTime = testTrack(3L, title = "Half Time Dub", artist = "DJ C", genre = "House", year = 2021, bpm = 61, musicalKey = "8B")
+        val wrongKeyFast = testTrack(4L, title = "Hardcore", artist = "DJ D", genre = "Gabber", year = 2020, bpm = 175, musicalKey = "2A")
+
+        val strictStation = QueueFlowOrganizer.buildVibeRadioTracks(
+            seed = seed,
+            tracks = listOf(seed, compatHouse, halfTime, wrongKeyFast),
+            config = VibeRadioConfig(
+                blendMode = VibeRadioBlendMode.STRICT_VIBE,
+                lockHarmonicKey = true,
+                lockTempo = true,
+                allowHalfDoubleBpm = true,
+                tempoTolerancePct = 10,
+                maxTracks = 10
+            )
+        )
+        assertEquals(1L, strictStation.first().track.id)
+        val ids = strictStation.map { it.track.id }.toSet()
+        assertTrue(2L in ids)
+        assertTrue(3L in ids)
+        assertFalse(4L in ids)
+    }
+
+    @Test
+    fun vibeHarmonyBuilder_filtersKeyBpmAndOrdersFlow() {
+        val t1 = testTrack(1L, title = "Warmup", artist = "A", genre = "House", bpm = 118, musicalKey = "8A")
+        val t2 = testTrack(2L, title = "Peak", artist = "B", genre = "Techno", bpm = 132, musicalKey = "9A")
+        val t3 = testTrack(3L, title = "Relative", artist = "C", genre = "House", bpm = 122, musicalKey = "8B")
+        val mismatch = testTrack(4L, title = "Ballad", artist = "D", genre = "Acoustic", bpm = 72, musicalKey = "2A")
+
+        val built = QueueFlowOrganizer.buildVibeHarmonyPlaylist(
+            tracks = listOf(t1, t2, t3, mismatch),
+            config = VibePlaylistBuilderConfig(
+                minBpm = 115,
+                maxBpm = 136,
+                targetCamelotCode = "8A",
+                includeCompatibleKeys = true,
+                ordering = VibeFlowOrdering.ENERGY_BUILD,
+                maxTracks = 20
+            )
+        )
+        val ids = built.map { it.track.id }.toSet()
+        assertEquals(setOf(1L, 2L, 3L), ids)
+        val trans = QueueFlowOrganizer.describeTransition(
+            VibeAnalyzer.analyze(t1),
+            VibeAnalyzer.analyze(t3)
+        )
+        assertTrue(trans.isSmooth)
+        assertTrue(trans.label.contains("8A"))
+    }
 }
+

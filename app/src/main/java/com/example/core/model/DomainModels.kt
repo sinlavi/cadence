@@ -578,7 +578,15 @@ enum class SmartField(val label: String, val kind: SmartFieldKind) {
     CHANNELS("Audio Channels", SmartFieldKind.NUMBER),
     DATE_ADDED_DAYS_AGO("Days Since Added", SmartFieldKind.NUMBER),
     DATE_MODIFIED_DAYS_AGO("Days Since Modified", SmartFieldKind.NUMBER),
-    LAST_PLAYED_DAYS_AGO("Days Since Last Played", SmartFieldKind.NUMBER)
+    LAST_PLAYED_DAYS_AGO("Days Since Last Played", SmartFieldKind.NUMBER),
+    PRIMARY_VIBE("Vibe Category", SmartFieldKind.TEXT),
+    CAMELOT_KEY("Camelot Key", SmartFieldKind.TEXT),
+    EFFECTIVE_BPM("Effective BPM (Est.)", SmartFieldKind.NUMBER),
+    VIBE_ENERGY("Vibe Energy % (0-100)", SmartFieldKind.NUMBER),
+    VIBE_VALENCE("Mood / Positivity % (0-100)", SmartFieldKind.NUMBER),
+    VIBE_GROOVE("Groove % (0-100)", SmartFieldKind.NUMBER),
+    VIBE_ACOUSTICNESS("Acousticness % (0-100)", SmartFieldKind.NUMBER),
+    VIBE_NOCTURNAL("Late Night % (0-100)", SmartFieldKind.NUMBER)
 }
 
 @Serializable

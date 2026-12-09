@@ -130,6 +130,8 @@ import com.example.data.metadata.MetadataLookupResult
 import com.example.data.tagger.BatchFieldSelection
 import com.example.data.tagger.ReadTagResult
 import com.example.data.tagger.TagWriteOutcome
+import com.example.player.VibeAnalyzer
+import com.example.player.TrackVibeProfile
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAutocompleteDropdown
 import com.example.ui.components.CadenceButtonDefaults
@@ -168,6 +170,7 @@ fun TagEditorScreen(
     viewModel: MainViewModel,
     startInDetails: Boolean = false,
     autoFetchOnline: Boolean = false,
+    onOpenVibeRadio: ((Long) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -925,9 +928,38 @@ fun TagEditorScreen(
                     artworkInfo = artworkInfo,
                     removeArtwork = removeArtwork,
                     isLookingUpOnline = isLookingUp,
+                    isDetectingVibe = isDetectingVibe,
                     hPad = hPad,
                     onGoToEditTab = { activeTab = 1 },
                     onFetchOnline = { runOnlineLookup() },
+                    onDetectVibe = {
+                        isDetectingVibe = true
+                        scope.launch {
+                            try {
+                                val result = viewModel.detectTrackBpmAndKey(singleTrack)
+                                if (result != null && (result.first > 0 || result.second.isNotBlank())) {
+                                    val (detectedBpm, detectedKey) = result
+                                    tags = tags.copy(
+                                        bpm = if (detectedBpm > 0) detectedBpm.toString() else tags.bpm,
+                                        musicalKey = detectedKey.ifBlank { tags.musicalKey }
+                                    )
+                                    val summary = listOfNotNull(
+                                        detectedBpm.takeIf { it > 0 }?.let { "$it BPM" },
+                                        detectedKey.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ")
+                                    viewModel.showMessage("Detected $summary from audio.")
+                                } else {
+                                    viewModel.showMessage("Could not estimate BPM/key from this audio file.")
+                                }
+                            } finally {
+                                isDetectingVibe = false
+                            }
+                        }
+                    },
+                    onOpenVibeRadio = onOpenVibeRadio?.let { cb -> { cb(singleTrack.id) } },
+                    onPlayHarmonicMix = {
+                        viewModel.playVibeMixForTrack(singleTrack)
+                    },
                     onCopyText = { label, text ->
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -1611,15 +1643,39 @@ private fun TrackDetailsTabContent(
     artworkInfo: String,
     removeArtwork: Boolean,
     isLookingUpOnline: Boolean,
+    isDetectingVibe: Boolean,
     hPad: androidx.compose.ui.unit.Dp,
     onGoToEditTab: () -> Unit,
     onFetchOnline: () -> Unit,
+    onDetectVibe: () -> Unit,
+    onOpenVibeRadio: (() -> Unit)?,
+    onPlayHarmonicMix: () -> Unit,
     onCopyText: (String, String) -> Unit
 ) {
     val ext = LocalCadenceTheme.current
     var showEmptyTags by remember { mutableStateOf(false) }
     var showRawContainerTags by remember { mutableStateOf(false) }
     var expandLyricsPreview by remember { mutableStateOf(false) }
+
+    val vibeProfile: TrackVibeProfile = remember(
+        track.id,
+        track.bpm,
+        track.musicalKey,
+        track.genre,
+        track.grouping,
+        tags.bpm,
+        tags.musicalKey,
+        tags.genre,
+        tags.grouping
+    ) {
+        val mergedTrack = track.copy(
+            bpm = tags.bpm.toIntOrNull()?.takeIf { it > 0 } ?: track.bpm,
+            musicalKey = tags.musicalKey.ifBlank { track.musicalKey },
+            genre = tags.genre.ifBlank { track.genre },
+            grouping = tags.grouping.ifBlank { track.grouping }
+        )
+        VibeAnalyzer.analyze(mergedTrack)
+    }
 
     val displayBitrate = readResult?.bitrateKbps?.takeIf { it > 0 } ?: track.bitrateKbps
     val displaySampleRate = readResult?.sampleRateHz?.takeIf { it > 0 } ?: track.sampleRateHz
@@ -1773,6 +1829,164 @@ private fun TrackDetailsTabContent(
         }
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
         Spacer(Modifier.height(CadenceSpacing.sm))
+
+        // Full-Width Vibe & Musical Harmony Band
+        DetailGroupCard(
+            title = "Vibe & Musical Harmony",
+            icon = AppIcons.AutoAwesome,
+            horizontalPadding = hPad,
+            trailingAction = {
+                val effectiveTaggedBpm = tags.bpm.toIntOrNull()?.takeIf { it > 0 } ?: track.bpm
+                val effectiveTaggedKey = tags.musicalKey.ifBlank { track.musicalKey }
+                if (effectiveTaggedBpm <= 0 || effectiveTaggedKey.isBlank()) {
+                    TextButton(
+                        onClick = onDetectVibe,
+                        enabled = !isDetectingVibe,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("details_detect_vibe_btn")
+                    ) {
+                        SingleLineButtonLabel(
+                            text = if (isDetectingVibe) "DETECTING…" else "SCAN BPM/KEY",
+                            style = MaterialTheme.typography.overline
+                        )
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+                    .testTag("details_vibe_section"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        color = MaterialTheme.colors.primary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = vibeProfile.primaryVibe.label,
+                            style = MaterialTheme.typography.caption,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colors.primary,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (vibeProfile.genreFamily.isNotBlank() && vibeProfile.genreFamily != "general") {
+                        DetailSpecPill(
+                            text = vibeProfile.genreFamily.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "${(vibeProfile.confidence * 100f).toInt()}% fit",
+                        style = MaterialTheme.typography.caption.tabular(),
+                        color = ext.subtleText
+                    )
+                }
+                Text(
+                    text = vibeProfile.primaryVibe.description,
+                    style = MaterialTheme.typography.caption,
+                    color = ext.subtleText
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val bpmDisplay = when {
+                        vibeProfile.hasTaggedBpm -> "${vibeProfile.effectiveBpm} BPM (Tagged)"
+                        vibeProfile.effectiveBpm > 0 -> "~${vibeProfile.effectiveBpm} BPM (Est.)"
+                        else -> "BPM Unknown"
+                    }
+                    DetailSpecPill(bpmDisplay, highlighted = vibeProfile.hasTaggedBpm)
+                    DetailSpecPill(
+                        text = vibeProfile.keyInfo?.displayBadge ?: "Key Unknown",
+                        highlighted = vibeProfile.keyInfo != null
+                    )
+                }
+
+                val dimensions = listOf(
+                    "Energy" to vibeProfile.energy,
+                    "Mood (Valence)" to vibeProfile.valence,
+                    "Groove" to vibeProfile.groove,
+                    "Acousticness" to vibeProfile.acousticness,
+                    "Late Night" to vibeProfile.nocturnal
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    dimensions.forEach { (dimLabel, dimVal) ->
+                        val clamped = dimVal.coerceIn(0f, 1f)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = dimLabel,
+                                style = MaterialTheme.typography.caption,
+                                color = ext.subtleText,
+                                modifier = Modifier.width(104.dp)
+                            )
+                            LinearProgressIndicator(
+                                progress = clamped,
+                                color = MaterialTheme.colors.primary,
+                                backgroundColor = ext.dividerColor.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                            Text(
+                                text = "${(clamped * 100f).toInt()}%",
+                                style = MaterialTheme.typography.overline.tabular(),
+                                color = MaterialTheme.colors.onSurface,
+                                modifier = Modifier.width(34.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onPlayHarmonicMix,
+                        shape = RoundedCornerShape(CadenceRadius.sm),
+                        contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                            .testTag("details_harmonic_mix_btn")
+                    ) {
+                        Icon(AppIcons.QueueMusic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        SingleLineButtonLabel("HARMONIC MIX")
+                    }
+                    if (onOpenVibeRadio != null) {
+                        OutlinedButton(
+                            onClick = onOpenVibeRadio,
+                            shape = RoundedCornerShape(CadenceRadius.sm),
+                            contentPadding = CadenceButtonDefaults.CompactContentPadding,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                .testTag("details_vibe_radio_btn")
+                        ) {
+                            Icon(AppIcons.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            SingleLineButtonLabel("VIBE RADIO")
+                        }
+                    }
+                }
+            }
+        }
 
         // Full-Width Tags & Metadata Band
         DetailGroupCard(
