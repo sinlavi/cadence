@@ -697,16 +697,6 @@ class PlayerConnection(
         _progressState.value = _progressState.value.copy(positionMs = safeStart)
     }
 
-    fun setAbLoopStartAt(startMs: Long) {
-        if (WhiteNoiseEngine.isWhiteNoiseTrack(_uiState.value.currentTrack)) return
-        val safeStart = startMs.coerceAtLeast(0L)
-        val cur = _uiState.value
-        _uiState.value = cur.copy(
-            abLoopStartMs = safeStart,
-            abLoopEndMs = cur.abLoopEndMs?.takeIf { it > safeStart + 500L }
-        )
-    }
-
     fun updateAbLoopRange(startMs: Long, endMs: Long) {
         val cur = _uiState.value
         if (cur.abLoopStartMs == null && cur.abLoopEndMs == null) return

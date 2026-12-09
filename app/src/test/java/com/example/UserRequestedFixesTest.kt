@@ -569,7 +569,7 @@ class UserRequestedFixesTest {
     }
 
     @Test
-    fun `lyrics screen replaces line loop with focus gated A-B loop button`() {
+    fun `lyrics screen has no line loop or A-B loop buttons`() {
         val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
         val vm = MainViewModel(app)
         val insertedId = runBlocking {
@@ -615,40 +615,14 @@ class UserRequestedFixesTest {
             composeRule.onAllNodesWithText("Line One").fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Old single-line loop buttons no longer exist and unfocused lines hide the A-B button
         composeRule.onNodeWithTag("lyrics_line_loop_btn_1").assertDoesNotExist()
         composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertDoesNotExist()
 
-        // Tap line 1 to focus it -> only line 1 shows A-B loop button labeled "A"
         composeRule.onNodeWithTag("lyrics_line_row_1").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertIsDisplayed().assertTextEquals("A")
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_0").assertDoesNotExist()
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").assertDoesNotExist()
-
-        // Tap A on line 1 -> sets abLoopStartMs to 10_000L
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").performClick()
-        composeRule.waitForIdle()
-        assertEquals(10_000L, vm.playbackState.value.abLoopStartMs)
-        assertNull(vm.playbackState.value.abLoopEndMs)
-
-        // Focus line 2 (after A) -> button switches to "B" and line 1 button hides
-        composeRule.onNodeWithTag("lyrics_line_row_2").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("lyrics_line_loop_btn_1").assertDoesNotExist()
         composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertDoesNotExist()
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").assertIsDisplayed().assertTextEquals("B")
-
-        // Focus line 0 (before A) -> button shows "A"
-        composeRule.onNodeWithTag("lyrics_line_row_0").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_0").assertIsDisplayed().assertTextEquals("A")
-
-        // Focus line 2 again and tap B -> locks A-B loop from 10s (line 1) to 20s (start of line 3)
-        composeRule.onNodeWithTag("lyrics_line_row_2").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_2").performClick()
-        composeRule.waitForIdle()
-        assertEquals(10_000L, vm.playbackState.value.abLoopStartMs)
-        assertEquals(20_000L, vm.playbackState.value.abLoopEndMs)
+        assertNull(vm.playbackState.value.abLoopStartMs)
+        assertNull(vm.playbackState.value.abLoopEndMs)
     }
 }
