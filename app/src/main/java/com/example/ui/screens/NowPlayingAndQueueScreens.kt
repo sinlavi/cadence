@@ -260,6 +260,7 @@ import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.theme.CadenceMotion
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -1397,7 +1398,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 AppIcons.Radio,
-                                contentDescription = "Play Similar Radio",
+                                contentDescription = "Radio",
                                 tint = ext.subtleText,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -2085,7 +2086,7 @@ fun NowPlayingScreen(
                                     DropdownMenuItem(onClick = {
                                         showOverflowMenu = false
                                         onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
-                                    }) { Text("Play Similar Radio") }
+                                    }) { Text("Radio") }
                                     DropdownMenuItem(
                                         onClick = {
                                             showOverflowMenu = false
@@ -3048,32 +3049,59 @@ fun QueueScreen(
     }
     val canDragReorder = queueSearchQuery.isBlank() && selectedQueueIndices.isEmpty() && queue.size > 1
     var localQueue by remember { mutableStateOf(queue) }
+    var dragStartIdx by remember { mutableIntStateOf(-1) }
+    var dragCurrentIdx by remember { mutableIntStateOf(-1) }
+    var pendingCommitTrackIds by remember { mutableStateOf<List<Long>?>(null) }
+    val indexedLocalQueue = remember(localQueue) { buildIndexedQueueRows(localQueue) }
+    val indexedSourceQueue = remember(queue) { buildIndexedQueueRows(queue) }
     val queueReorderState = rememberDragReorderListState(
         listState = queueListState,
-        itemKeys = { localQueue.map { "qi_${it.queueEntryId}" } },
+        itemKeys = { indexedLocalQueue.map { it.uid } },
         onMove = { from, to ->
             if (from in localQueue.indices && to in localQueue.indices && from != to) {
+                if (dragStartIdx < 0) dragStartIdx = from
+                dragCurrentIdx = to
                 val mutable = localQueue.toMutableList()
                 val moved = mutable.removeAt(from)
                 mutable.add(to, moved)
                 localQueue = mutable
-                viewModel.container.playerConnection.moveQueueItem(from, to)
+            }
+        },
+        onDragEnd = {
+            val start = dragStartIdx
+            val end = dragCurrentIdx
+            dragStartIdx = -1
+            dragCurrentIdx = -1
+            if (start >= 0 && end >= 0 && start != end) {
+                pendingCommitTrackIds = localQueue.map { it.trackId }
+                viewModel.container.playerConnection.moveQueueItem(start, end)
             }
         }
     )
+    LaunchedEffect(pendingCommitTrackIds) {
+        if (pendingCommitTrackIds != null) {
+            delay(1000L)
+            pendingCommitTrackIds = null
+        }
+    }
     LaunchedEffect(queue, queueReorderState.draggingKey) {
         if (queueReorderState.draggingKey == null) {
-            localQueue = queue
+            val expectedIds = pendingCommitTrackIds
+            if (expectedIds == null || queue.map { it.trackId } == expectedIds) {
+                pendingCommitTrackIds = null
+                localQueue = queue
+            }
         }
     }
 
-    val displayedQueueEntries = remember(localQueue, queue, queueSearchQuery, canDragReorder) {
+    val displayedQueueEntries = remember(indexedLocalQueue, indexedSourceQueue, queueSearchQuery, canDragReorder) {
         val q = queueSearchQuery.trim()
         if (q.isBlank()) {
-            val base = if (canDragReorder) localQueue else queue
-            base.mapIndexed { idx, item -> idx to item }
+            val base = if (canDragReorder) indexedLocalQueue else indexedSourceQueue
+            base.mapIndexed { idx, row -> idx to row }
         } else {
-            queue.mapIndexed { idx, item -> idx to item }.filter { (_, item) ->
+            indexedSourceQueue.mapIndexed { idx, row -> idx to row }.filter { (_, row) ->
+                val item = row.item
                 item.title.contains(q, ignoreCase = true) ||
                     item.artist.contains(q, ignoreCase = true) ||
                     item.album.contains(q, ignoreCase = true)
@@ -3533,60 +3561,138 @@ fun QueueScreen(
                 EmptyStateView("No Queue Matches", "Clear the queue filter to view all ${queue.size} queued tracks.")
             } else {
                 LazyColumn(state = queueListState, modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(displayedQueueEntries, key = { _, pair -> "qi_${pair.second.queueEntryId}" }, contentType = { _, _ -> "queue_item" }) { rowPos, (idx, item) ->
-                        val itemKey = "qi_${item.queueEntryId}"
+                    itemsIndexed(displayedQueueEntries, key = { _, pair -> pair.second.uid }, contentType = { _, _ -> "track" }) { rowPos, (idx, row) ->
+                        val item = row.item
+                        val itemKey = row.uid
                         val isCurrent = idx == playback.currentMediaIndex
                         val isSelected = idx in selectedQueueIndices
                         val selectionMode = selectedQueueIndices.isNotEmpty()
                         var itemMenuOpen by remember { mutableStateOf(false) }
                         val resolvedTrack = trackById[item.trackId]
-
+                        val rowTrack = resolvedTrack ?: TrackEntity(
+                            id = item.trackId,
+                            contentUri = item.contentUri,
+                            title = item.title,
+                            artist = item.artist,
+                            album = item.album,
+                            durationMs = item.durationMs,
+                            artworkUri = item.artworkUri
+                        )
                         val nextTarget = (playback.currentMediaIndex + 1).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-                        SwipeableRowContainer(
-                            enabled = gesturePrefs.quickSwipeQueueActions && !selectionMode && queueReorderState.draggingKey == null,
-                            hapticEnabled = gesturePrefs.hapticFeedback,
-                            swipeRightAction = if (idx != nextTarget) {
-                                RowSwipeAction(
-                                    label = "Play Next",
-                                    icon = AppIcons.PlaylistPlay,
-                                    tintColor = ext.onPrimaryContainer,
-                                    backgroundColor = ext.primaryContainer,
-                                    onTrigger = {
-                                        viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
-                                        viewModel.showMessage("Moved \"${item.title}\" to Play Next.")
-                                    }
-                                )
-                            } else null,
-                            swipeLeftAction = RowSwipeAction(
-                                label = "Remove",
-                                icon = Icons.Default.Delete,
-                                tintColor = MaterialTheme.colors.onError,
-                                backgroundColor = MaterialTheme.colors.error,
+                        val swipeRightQueue = if (idx != nextTarget) {
+                            RowSwipeAction(
+                                label = "Play Next",
+                                icon = AppIcons.PlaylistPlay,
+                                tintColor = ext.onPrimaryContainer,
+                                backgroundColor = ext.primaryContainer,
                                 onTrigger = {
-                                    if (viewModel.safeRemoveQueueItem(idx)) {
-                                        viewModel.showMessage("Removed \"${item.title}\" from queue.")
-                                    }
+                                    viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
+                                    viewModel.showMessage("Moved \"${item.title}\" to Play Next.")
                                 }
                             )
-                        ) {
-                        Column(
-                            modifier = if (canDragReorder) {
-                                Modifier.dragReorderItem(queueReorderState, itemKey)
-                            } else {
-                                Modifier
+                        } else null
+                        val swipeLeftQueue = RowSwipeAction(
+                            label = "Remove",
+                            icon = Icons.Default.Delete,
+                            tintColor = MaterialTheme.colors.onError,
+                            backgroundColor = MaterialTheme.colors.error,
+                            onTrigger = {
+                                if (viewModel.safeRemoveQueueItem(idx)) {
+                                    viewModel.showMessage("Removed \"${item.title}\" from queue.")
+                                }
                             }
-                        ) {
+                        )
+                        val queueMenu: @Composable () -> Unit = {
+                            DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
+                                val queueActionTrack = resolvedTrack
+                                    ?: playback.currentTrack?.takeIf { it.id == item.trackId }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
+                                }) { Text("Play Now") }
+                                if (idx > 0) {
+                                    DropdownMenuItem(onClick = {
+                                        itemMenuOpen = false
+                                        viewModel.container.playerConnection.moveQueueItem(idx, 0)
+                                    }) { Text("Move to Top") }
+                                }
+                                if (idx != nextTarget) {
+                                    DropdownMenuItem(onClick = {
+                                        itemMenuOpen = false
+                                        viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
+                                    }) { Text("Move to Play Next") }
+                                }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    onAddTracksToPlaylist(listOf(item.trackId))
+                                }) { Text("Add to Playlist") }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    onOpenTagEditor(listOf(item.trackId))
+                                }) { Text("Edit Tags") }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    onOpenTrimmer(item.trackId, item.contentUri)
+                                }) { Text("Trim Audio") }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    onOpenMerger(item.trackId, item.contentUri)
+                                }) { Text("Merge Audio") }
+                                if (queueActionTrack != null) {
+                                    DropdownMenuItem(onClick = {
+                                        itemMenuOpen = false
+                                        onTrackMore(queueActionTrack)
+                                    }) { Text("More Track Actions...") }
+                                }
+                                val fileActionTrack = queueActionTrack ?: if (item.contentUri.isNotBlank()) rowTrack else null
+                                if (fileActionTrack != null && !WhiteNoiseEngine.isWhiteNoiseTrack(fileActionTrack)) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            itemMenuOpen = false
+                                            onRenameTrack(fileActionTrack)
+                                        },
+                                        modifier = Modifier.testTag("queue_menu_rename_${rowPos}")
+                                    ) { Text("Rename Audio File") }
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            itemMenuOpen = false
+                                            onDeleteTrack(fileActionTrack)
+                                        },
+                                        modifier = Modifier.testTag("queue_menu_delete_${rowPos}")
+                                    ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
+                                }
+                                DropdownMenuItem(onClick = {
+                                    itemMenuOpen = false
+                                    viewModel.safeRemoveQueueItem(idx)
+                                }) { Text("Remove from Queue", color = MaterialTheme.colors.error) }
+                            }
+                        }
+
+                        if (canDragReorder) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        when {
-                                            isSelected -> MaterialTheme.colors.primary.copy(alpha = 0.14f)
-                                            isCurrent -> MaterialTheme.colors.primary.copy(alpha = 0.08f)
-                                            else -> MaterialTheme.colors.surface
-                                        }
-                                    )
-                                    .combinedClickable(
+                                    .background(MaterialTheme.colors.surface)
+                                    .dragReorderItem(queueReorderState, itemKey),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DragReorderHandle(
+                                    reorderState = queueReorderState,
+                                    itemKey = itemKey,
+                                    contentDescription = "Drag to reorder ${item.title}",
+                                    modifier = Modifier
+                                        .padding(start = 4.dp)
+                                        .testTag("queue_drag_handle_${rowPos}")
+                                )
+                                Box(modifier = Modifier.weight(1f)) {
+                                    TrackListItem(
+                                        track = rowTrack,
+                                        isPlayingCurrent = isCurrent,
+                                        isSelected = isSelected,
+                                        selectionMode = selectionMode,
+                                        swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode && queueReorderState.draggingKey == null,
+                                        swipeRightActionOverride = swipeRightQueue,
+                                        swipeLeftActionOverride = swipeLeftQueue,
                                         onClick = {
                                             if (selectionMode) {
                                                 selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
@@ -3596,156 +3702,39 @@ fun QueueScreen(
                                         },
                                         onLongClick = {
                                             selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
-                                        }
-                                    )
-                                    .padding(start = CadenceSpacing.md, end = CadenceSpacing.xs, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (selectionMode) {
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = {
-                                            selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
                                         },
-                                        modifier = Modifier.padding(end = CadenceSpacing.xs)
+                                        onMoreClick = { itemMenuOpen = true },
+                                        moreMenuContent = queueMenu,
+                                        moreTestTag = "queue_more_${rowPos}",
+                                        moreContentDescription = "Queue item actions"
                                     )
-                                } else if (isCurrent) {
-                                    Icon(
-                                        AppIcons.GraphicEq,
-                                        contentDescription = "Now Playing",
-                                        tint = MaterialTheme.colors.primary,
-                                        modifier = Modifier.width(26.dp).size(18.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        "${idx + 1}",
-                                        style = MaterialTheme.typography.overline.tabular(),
-                                        color = ext.subtleText,
-                                        modifier = Modifier.width(26.dp)
-                                    )
-                                }
-                                TrackArtwork(
-                                    artworkUri = item.artworkUri,
-                                    contentUri = item.contentUri,
-                                    contentDescription = item.title,
-                                    modifier = Modifier
-                                        .size(44.dp)
-                                        .cadenceSpringBackFocusZoom(
-                                            enabled = gesturePrefs.pinchCoverFocusZoom,
-                                            hapticEnabled = gesturePrefs.hapticFeedback,
-                                            maxScale = 3.8f,
-                                            maxPanPx = 260f
-                                        )
-                                )
-                                Spacer(Modifier.width(CadenceSpacing.md))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.title,
-                                        style = MaterialTheme.typography.subtitle2,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = if (isCurrent) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
-                                    )
-                                    Text(
-                                        "${item.artist} • ${TextNormalizer.formatDuration(item.durationMs)}",
-                                        style = MaterialTheme.typography.caption.tabular(),
-                                        color = ext.subtleText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (canDragReorder) {
-                                    DragReorderHandle(
-                                        reorderState = queueReorderState,
-                                        itemKey = itemKey,
-                                        contentDescription = "Drag to reorder ${item.title}",
-                                        modifier = Modifier.testTag("queue_drag_handle_${rowPos}")
-                                    )
-                                }
-                                Box {
-                                    IconButton(
-                                        onClick = { itemMenuOpen = true },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Queue item actions", tint = ext.subtleText)
-                                    }
-                                     DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
-                                        val queueActionTrack = resolvedTrack
-                                            ?: playback.currentTrack?.takeIf { it.id == item.trackId }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
-                                        }) { Text("Play Now") }
-                                        if (idx > 0) {
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                viewModel.container.playerConnection.moveQueueItem(idx, 0)
-                                            }) { Text("Move to Top") }
-                                        }
-                                        if (idx != nextTarget) {
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
-                                            }) { Text("Move to Play Next") }
-                                        }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            onAddTracksToPlaylist(listOf(item.trackId))
-                                        }) { Text("Add to Playlist") }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            onOpenTagEditor(listOf(item.trackId))
-                                        }) { Text("Edit Tags") }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            onOpenTrimmer(item.trackId, item.contentUri)
-                                        }) { Text("Trim Audio") }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            onOpenMerger(item.trackId, item.contentUri)
-                                        }) { Text("Merge Audio") }
-                                        if (queueActionTrack != null) {
-                                            DropdownMenuItem(onClick = {
-                                                itemMenuOpen = false
-                                                onTrackMore(queueActionTrack)
-                                            }) { Text("More Track Actions...") }
-                                        }
-                                        val fileActionTrack = queueActionTrack ?: if (item.contentUri.isNotBlank()) {
-                                            TrackEntity(
-                                                id = item.trackId,
-                                                contentUri = item.contentUri,
-                                                title = item.title,
-                                                artist = item.artist,
-                                                album = item.album,
-                                                durationMs = item.durationMs
-                                            )
-                                        } else null
-                                        if (fileActionTrack != null && !WhiteNoiseEngine.isWhiteNoiseTrack(fileActionTrack)) {
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    itemMenuOpen = false
-                                                    onRenameTrack(fileActionTrack)
-                                                },
-                                                modifier = Modifier.testTag("queue_menu_rename_${rowPos}")
-                                            ) { Text("Rename Audio File") }
-                                            DropdownMenuItem(
-                                                onClick = {
-                                                    itemMenuOpen = false
-                                                    onDeleteTrack(fileActionTrack)
-                                                },
-                                                modifier = Modifier.testTag("queue_menu_delete_${rowPos}")
-                                            ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
-                                        }
-                                        DropdownMenuItem(onClick = {
-                                            itemMenuOpen = false
-                                            viewModel.safeRemoveQueueItem(idx)
-                                        }) { Text("Remove from Queue", color = MaterialTheme.colors.error) }
-                                    }
                                 }
                             }
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 74.dp))
-                        }
+                        } else {
+                            TrackListItem(
+                                track = rowTrack,
+                                isPlayingCurrent = isCurrent,
+                                isSelected = isSelected,
+                                selectionMode = selectionMode,
+                                leadingNumber = if (!selectionMode) "${idx + 1}" else null,
+                                swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode,
+                                swipeRightActionOverride = swipeRightQueue,
+                                swipeLeftActionOverride = swipeLeftQueue,
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
+                                    } else {
+                                        viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
+                                },
+                                onMoreClick = { itemMenuOpen = true },
+                                moreMenuContent = queueMenu,
+                                moreTestTag = "queue_more_${rowPos}",
+                                moreContentDescription = "Queue item actions"
+                            )
                         }
                     }
                 }
@@ -4340,6 +4329,24 @@ private fun InlineLyricsLazyList(
             }
         }
     }
+    }
+}
+
+internal data class IndexedQueueRow(
+    val uid: String,
+    val item: com.example.data.db.QueueTrackJoined
+)
+
+internal fun buildIndexedQueueRows(queue: List<com.example.data.db.QueueTrackJoined>): List<IndexedQueueRow> {
+    if (queue.isEmpty()) return emptyList()
+    val seen = HashMap<Long, Int>(queue.size)
+    return ArrayList<IndexedQueueRow>(queue.size).apply {
+        for (i in 0 until queue.size) {
+            val q = queue[i]
+            val occ = seen[q.trackId] ?: 0
+            seen[q.trackId] = occ + 1
+            add(IndexedQueueRow(uid = "q_${q.trackId}_$occ", item = q))
+        }
     }
 }
 

@@ -72,8 +72,8 @@ import com.example.core.model.SortDirection
 import com.example.core.model.SortField
 import com.example.core.util.TextNormalizer
 import com.example.data.db.TrackEntity
+import com.example.player.MusicalKeyInfo
 import com.example.player.QueueFlowOrganizer
-import com.example.player.VibeAnalyzer
 import com.example.ui.components.BatchActionBarOverlayConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceButtonDefaults
@@ -363,7 +363,7 @@ fun SmartSearchScreen(
     var showSaveDialog by remember { mutableStateOf(false) }
     var showSaveMixDialog by remember { mutableStateOf(false) }
     var playlistNameInput by rememberSaveable(harmonyMode) {
-        mutableStateOf(if (harmonyMode) "Harmonic Vibe Mix" else "Smart Search Results")
+        mutableStateOf(if (harmonyMode) "Harmonic Mix" else "Smart Search Results")
     }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
@@ -372,9 +372,9 @@ fun SmartSearchScreen(
             it.field in setOf(
                 SmartField.HARMONIC_SEED,
                 SmartField.CAMELOT_KEY,
-                SmartField.PRIMARY_VIBE,
-                SmartField.EFFECTIVE_BPM,
-                SmartField.VIBE_ENERGY
+                SmartField.MUSICAL_KEY,
+                SmartField.BPM,
+                SmartField.EFFECTIVE_BPM
             )
         }
     }
@@ -415,12 +415,12 @@ fun SmartSearchScreen(
             djFlowEnabled && explicitHarmonicSeedTrack != null -> {
                 QueueFlowOrganizer.rankForHarmonicSeed(results, explicitHarmonicSeedTrack, applyDjFlow = true)
             }
-            djFlowEnabled && !hasExplicitHarmonicSeed && recentHeardSeeds.isNotEmpty() -> {
-                val sorted = QueueFlowOrganizer.sortByRecentHeardSeeds(results, recentHeardSeeds)
-                if (sorted.size > 2) QueueFlowOrganizer.organizeMagicDjFlow(sorted, currentIndex = 0) else sorted
-            }
-            djFlowEnabled && results.size > 2 -> {
-                QueueFlowOrganizer.organizeMagicDjFlow(results, currentIndex = 0)
+            djFlowEnabled && results.size > 1 -> {
+                QueueFlowOrganizer.organizeHarmonicCamelotBpmFlow(
+                    tracks = results,
+                    currentIndex = 0,
+                    seedAnchor = recentHeardSeeds.firstOrNull()
+                )
             }
             else -> results
         }
@@ -429,12 +429,12 @@ fun SmartSearchScreen(
     val statusBadgeByTrackId = remember(displayedResults, isHarmonicContext) {
         if (!isHarmonicContext) emptyMap()
         else displayedResults.associate { tr ->
-            val profile = VibeAnalyzer.analyze(tr)
+            val keyInfo = MusicalKeyInfo.parse(tr.musicalKey)
             val badge = buildString {
-                profile.keyInfo?.let { append(it.camelotCode) }
-                if (profile.effectiveBpm > 0) {
+                keyInfo?.let { append(it.camelotCode) }
+                if (tr.bpm in 35..260) {
                     if (isNotEmpty()) append(" • ")
-                    append("${profile.effectiveBpm}")
+                    append("${tr.bpm} BPM")
                 }
             }
             tr.id to badge.takeIf { it.isNotEmpty() }
@@ -480,7 +480,7 @@ fun SmartSearchScreen(
         val suggested = remember(playlists, harmonyMode) {
             suggestDefaultPlaylistName(
                 existingNames = playlists.map { it.name },
-                baseName = if (harmonyMode) "Harmonic Vibe Mix" else "Smart Search Mix"
+                baseName = if (harmonyMode) "Harmonic Mix" else "Smart Search Mix"
             )
         }
         var mixName by remember(suggested) { mutableStateOf(suggested) }
@@ -669,7 +669,8 @@ fun SmartSearchScreen(
                 item(key = "smart_search_quick_filters", contentType = "quick_filters") {
                     SmartSearchQuickFilterStrip(
                         definition = def,
-                        onDefinitionChange = { viewModel.updateSmartSearchDefinition(it) }
+                        onDefinitionChange = { viewModel.updateSmartSearchDefinition(it) },
+                        harmonyMode = harmonyMode
                     )
                 }
 
@@ -688,7 +689,8 @@ fun SmartSearchScreen(
                         currentTrackId = currentTrackId,
                         playlists = playlists,
                         playlistCoverMap = playlistCoverMap,
-                        onLoadPlaylistTracks = { plId -> viewModel.getTracksForPlaylist(plId) }
+                        onLoadPlaylistTracks = { plId -> viewModel.getTracksForPlaylist(plId) },
+                        harmonyMode = harmonyMode
                     )
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 }

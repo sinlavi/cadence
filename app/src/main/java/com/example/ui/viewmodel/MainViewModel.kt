@@ -87,10 +87,8 @@ import com.example.player.ModelDownloadStatus
 import com.example.player.MusicalKeyInfo
 import com.example.player.NeuralSeparationState
 import com.example.player.QueueFlowOrganizer
-import com.example.player.QuickVibePreset
 import com.example.player.TrackVibeProfile
 import com.example.player.VibeAnalyzer
-import com.example.player.VibeCategory
 import com.example.player.WhiteNoiseConfig
 import com.example.player.WhiteNoiseEngine
 import com.example.player.WhiteNoisePreset
@@ -186,11 +184,20 @@ data class HomeShelvesState(
     val unfinishedAlbums: List<AlbumSummary> = emptyList()
 )
 
+data class BookmarkSearchResult(
+    val bookmark: com.example.data.db.BookmarkEntity,
+    val track: TrackEntity
+)
+
 data class SearchMatchesState(
     val artists: List<ArtistSummary> = emptyList(),
     val albums: List<AlbumSummary> = emptyList(),
     val playlists: List<PlaylistWithCount> = emptyList(),
-    val folders: List<FolderSummary> = emptyList()
+    val folders: List<FolderSummary> = emptyList(),
+    val genres: List<GenreSummary> = emptyList(),
+    val composers: List<ArtistSummary> = emptyList(),
+    val years: List<YearSummary> = emptyList(),
+    val bookmarks: List<BookmarkSearchResult> = emptyList()
 )
 
 data class InsightArtistStat(
@@ -833,49 +840,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val homeVibeTrackShelves: StateFlow<Map<QuickVibePreset, List<TrackEntity>>> = combine(
-        allTracks.distinctUntilChanged(::tracksSameMixAndStatsStructure).debounceAfterFirst(220),
-        settings.map { it.homeLayoutMode to it.lastPlayedTrackId }.distinctUntilChanged(),
-        playbackState.map { it.currentTrack }.distinctUntilChanged { a, b -> a?.id == b?.id },
-        playbackHistory.debounceAfterFirst(120)
-    ) { tracks, (layoutMode, lastPlayedId), currentTrack, history ->
-        if (!layoutMode.showsVibeTrackLists()) {
-            return@combine emptyMap()
-        }
-        val playable = tracks.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
-        if (playable.size < 4) {
-            return@combine emptyMap()
-        }
-        val recentIds = buildList {
-            history.asSequence()
-                .filter { !it.skipped }
-                .map { it.trackId }
-                .forEach { add(it) }
-            history.asSequence()
-                .filter { it.skipped }
-                .map { it.trackId }
-                .forEach { add(it) }
-            if (lastPlayedId > 0L) add(lastPlayedId)
-        }
-        val recentSeeds = QueueFlowOrganizer.resolveRecentHeardSeeds(
-            tracks = playable,
-            currentTrack = currentTrack,
-            recentTrackIds = recentIds,
-            maxSeeds = 5
-        )
-        val primarySeed = recentSeeds.firstOrNull()
-        QueueFlowOrganizer.scoreAllHomeVibeShelves(
-            tracks = playable,
-            seedTrack = primarySeed,
-            recentSeeds = recentSeeds,
-            limit = 15,
-            minTracks = if (playable.size >= 24) 5 else 4
-        )
-    }
-        .conflate()
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
-
     val insightsSummary: StateFlow<InsightsSummaryUiState> = combine(
         allTracks.distinctUntilChanged(::tracksSameMixAndStatsStructure).debounceAfterFirst(220),
         artists.debounceAfterFirst(120),
@@ -960,23 +924,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val indexedFoldersForSearch = folders.map { list ->
         list.map { it to TextNormalizer.normalizeForSearch("${it.folderName} ${it.folderPath}") }
     }
+    private val indexedGenresForSearch = genres.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch(it.genre) }
+    }
+    private val indexedComposersForSearch = composers.map { list ->
+        list.map { it to TextNormalizer.normalizeForSearch(it.artist) }
+    }
+    private val indexedYearsForSearch = years.map { list ->
+        list.map { it to it.year.toString() }
+    }
+    private val indexedBookmarksForSearch = combine(
+        db.historyAndStatsDao().observeAllBookmarks(),
+        allTracksById
+    ) { marks, tracksMap ->
+        marks.mapNotNull { bm ->
+            val track = tracksMap[bm.trackId] ?: return@mapNotNull null
+            BookmarkSearchResult(bm, track) to TextNormalizer.normalizeForSearch("${bm.label} ${track.title} ${track.artist}")
+        }
+    }
 
-    val searchCollectionMatches: StateFlow<SearchMatchesState> = combine(
-        _searchQuery.debounce(110).map { TextNormalizer.normalizeForSearch(it.trim()) }.distinctUntilChanged(),
+    private val primaryIndexedSearchCollections = combine(
         indexedArtistsForSearch,
         indexedAlbumsForSearch,
         indexedPlaylistsForSearch,
         indexedFoldersForSearch
-    ) { normQuery, artistList, albumList, playlistList, folderList ->
+    ) { artistList, albumList, playlistList, folderList ->
+        listOf(artistList, albumList, playlistList, folderList)
+    }
+
+    private val secondaryIndexedSearchCollections = combine(
+        indexedGenresForSearch,
+        indexedComposersForSearch,
+        indexedYearsForSearch,
+        indexedBookmarksForSearch
+    ) { genreList, composerList, yearList, bookmarkList ->
+        listOf(genreList, composerList, yearList, bookmarkList)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    val searchCollectionMatches: StateFlow<SearchMatchesState> = combine(
+        _searchQuery.debounce(110).map { TextNormalizer.normalizeForSearch(it.trim()) }.distinctUntilChanged(),
+        primaryIndexedSearchCollections,
+        secondaryIndexedSearchCollections
+    ) { normQuery, primary, secondary ->
         if (normQuery.isBlank()) {
             SearchMatchesState()
         } else {
             val tokens = TextNormalizer.splitSearchTokens(normQuery)
+            val artistList = primary[0] as List<Pair<ArtistSummary, String>>
+            val albumList = primary[1] as List<Pair<AlbumSummary, String>>
+            val playlistList = primary[2] as List<Pair<PlaylistWithCount, String>>
+            val folderList = primary[3] as List<Pair<FolderSummary, String>>
+            val genreList = secondary[0] as List<Pair<GenreSummary, String>>
+            val composerList = secondary[1] as List<Pair<ArtistSummary, String>>
+            val yearList = secondary[2] as List<Pair<YearSummary, String>>
+            val bookmarkList = secondary[3] as List<Pair<BookmarkSearchResult, String>>
             SearchMatchesState(
                 artists = rankCollectionSearch(artistList, normQuery, tokens, 8),
                 albums = rankCollectionSearch(albumList, normQuery, tokens, 8),
                 playlists = rankCollectionSearch(playlistList, normQuery, tokens, 6),
-                folders = rankCollectionSearch(folderList, normQuery, tokens, 6)
+                folders = rankCollectionSearch(folderList, normQuery, tokens, 6),
+                genres = rankCollectionSearch(genreList, normQuery, tokens, 6),
+                composers = rankCollectionSearch(composerList, normQuery, tokens, 6),
+                years = rankCollectionSearch(yearList, normQuery, tokens, 6),
+                bookmarks = rankCollectionSearch(bookmarkList, normQuery, tokens, 8)
             )
         }
     }
@@ -1350,12 +1361,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 value = ""
             ),
             SmartCondition(
-                id = "harmony_vibe",
-                field = SmartField.PRIMARY_VIBE,
-                operator = SmartOperator.IS_ANY_OF,
-                value = ""
-            ),
-            SmartCondition(
                 id = "harmony_key",
                 field = SmartField.CAMELOT_KEY,
                 operator = SmartOperator.IS_ANY_OF,
@@ -1363,17 +1368,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ),
             SmartCondition(
                 id = "harmony_bpm",
-                field = SmartField.EFFECTIVE_BPM,
+                field = SmartField.BPM,
                 operator = SmartOperator.BETWEEN,
                 value = "0",
                 secondValue = "220"
-            ),
-            SmartCondition(
-                id = "harmony_energy",
-                field = SmartField.VIBE_ENERGY,
-                operator = SmartOperator.BETWEEN,
-                value = "0",
-                secondValue = "100"
             )
         )
         val resolvedConditions = QueueFlowOrganizer.applyHarmonicBuilderSeedToConditions(baseConditions, seedTrack)
@@ -2193,7 +2191,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val cfg = settings.value.vibeRadioConfig
             val splitEnabled = settings.value.splitArtistNamesEnabled
-            val seedProfile = VibeAnalyzer.analyze(seed)
             val scored = QueueFlowOrganizer.buildVibeRadioTracks(
                 seed = seed,
                 tracks = pool,
@@ -2208,13 +2205,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     container.playerConnection.playTracks(radioQueue, 0)
                 }
             }
-            val cue = buildString {
-                append(seedProfile.primaryVibe.shortLabel)
-                if (seedProfile.effectiveBpm > 0) append(" • ${seedProfile.effectiveBpm} BPM")
-                seedProfile.keyInfo?.let { append(" • ${it.camelotCode}") }
-            }
             val verb = if (addToQueueOnly) "Queued" else "Playing"
-            showMessage("$verb ${radioQueue.size}-track radio ($cue) from \"${seed.title}\".")
+            val artistLabel = seed.artist.trim().ifBlank { "Artist" }
+            val msg = if (radioQueue.size <= 1) {
+                "No other tracks found for $artistLabel; ${verb.lowercase()} \"${seed.title}\"."
+            } else {
+                "$verb ${radioQueue.size}-track $artistLabel radio by mood from \"${seed.title}\"."
+            }
+            showMessage(msg)
         }
     }
 
@@ -2419,60 +2417,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun playQuickVibePreset(preset: QuickVibePreset) {
+    fun playHarmonicMixForTrack(track: TrackEntity) {
         viewModelScope.launch(Dispatchers.Default) {
             val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
             if (playable.isEmpty()) {
                 showMessage("No tracks in library yet.")
                 return@launch
             }
-            val history = playbackHistory.value.ifEmpty {
-                withContext(Dispatchers.IO) { db.historyAndStatsDao().getRecentHistoryOnce() }
-            }
-            val recentSeeds = resolveRecentHeardSeedsWithHistory(playable, history)
-            val seed = recentSeeds.firstOrNull()
-            val curated = QueueFlowOrganizer.buildQuickVibeQueue(
-                preset = preset,
-                tracks = playable,
-                seedTrack = seed,
-                recentSeeds = recentSeeds
+            val seedCond = SmartCondition(
+                id = "harmonic_mix_seed",
+                field = SmartField.HARMONIC_SEED,
+                operator = SmartOperator.EQUALS,
+                value = track.id.toString()
             )
-            if (curated.isEmpty()) {
-                showMessage("Could not build ${preset.label} queue.")
-                return@launch
-            }
-            withContext(Dispatchers.Main) {
-                container.playerConnection.playTracks(curated, 0, shuffle = false)
-            }
-            val anchorCue = if (preset == QuickVibePreset.HARMONIC_MATCH && seed != null) {
-                val p = VibeAnalyzer.analyze(seed)
-                buildString {
-                    append("Playing Harmonic Mix (${curated.size})")
-                    if (p.effectiveBpm > 0) append(" • ${p.effectiveBpm} BPM")
-                    p.keyInfo?.let { append(" • ${it.displayBadge}") }
-                }
+            val harmonicDef = SmartPlaylistDefinition(
+                rootGroup = SmartRuleGroup(
+                    id = "harmonic_mix_root",
+                    combinator = SmartCombinator.ALL,
+                    conditions = listOf(seedCond)
+                )
+            )
+            val evaluated = SmartPlaylistEvaluator.evaluateInMemory(playable, harmonicDef)
+            val filtered = if (evaluated.any { it.id == track.id }) {
+                evaluated
             } else {
-                "Playing ${preset.label} (${curated.size} tracks)"
+                listOf(track) + evaluated
             }
-            showMessage(anchorCue)
-        }
-    }
-
-    fun playVibeMixForTrack(track: TrackEntity) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val playable = allTracks.value.filter { !WhiteNoiseEngine.isWhiteNoiseTrack(it) }
-            if (playable.isEmpty()) return@launch
-            val curated = QueueFlowOrganizer.buildQuickVibeQueue(
-                preset = QuickVibePreset.HARMONIC_MATCH,
-                tracks = playable,
-                seedTrack = track
-            )
+            val pool = if (filtered.size >= 2) filtered else playable
+            val curated = QueueFlowOrganizer.rankForHarmonicSeed(
+                tracks = pool,
+                seedTrack = track,
+                applyDjFlow = true
+            ).take(45)
             if (curated.isNotEmpty()) {
                 withContext(Dispatchers.Main) {
                     container.playerConnection.playTracks(curated, 0, shuffle = false)
                 }
-                val profile = VibeAnalyzer.analyze(track)
-                showMessage("Playing ${profile.primaryVibe.label} mix (${curated.size} tracks)")
+                val keyInfo = MusicalKeyInfo.parse(track.musicalKey)
+                val bpm = track.bpm.takeIf { it in 35..260 } ?: 0
+                val cue = buildString {
+                    append("Playing Harmonic Mix (${curated.size} tracks)")
+                    keyInfo?.let { append(" • ${it.camelotCode}") }
+                    if (bpm > 0) append(" • $bpm BPM")
+                }
+                showMessage(cue)
             }
         }
     }
@@ -2962,7 +2950,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val header = if (tracks.size == 1) {
                 "${tracks.first().title} — ${tracks.first().artist}"
             } else {
-                "Cadence Demo Tracks"
+                "Octave Demo Tracks"
             }
             shareTracklistAsText(header, tracks)
             return
@@ -4877,7 +4865,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hours >= 48.0 -> "Enough audio for ${(hours / 7.5).toInt().coerceAtLeast(2)} cross-country flights"
             hours >= 12.0 -> "Equal to ${(hours / 2.0).toInt().coerceAtLeast(2)} feature films back-to-back"
             mins >= 90L -> "Like spinning ${(mins / 42L).coerceAtLeast(2)} classic vinyl LPs"
-            totalPlays > 0 -> "$totalPlays memorable sessions spinning in Cadence"
+            totalPlays > 0 -> "$totalPlays memorable sessions spinning in Octave"
             else -> "Queue up a track to start writing this chapter"
         }
     }
@@ -5023,7 +5011,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val completionRate = if (totalPlays > 0) completionCount.toFloat() / totalPlays.toFloat() else 0f
         val (personaTitle, personaSub) = when {
-            totalPlays == 0 -> "Ready to Spin" to "Play tracks in Cadence to unlock your personalized recap"
+            totalPlays == 0 -> "Ready to Spin" to "Play tracks in Octave to unlock your personalized recap"
             completionRate >= 0.85f && albumMap.size <= artistMap.size + 1 ->
                 "Deep-Dive Listener" to "You savor full tracks and stay immersed start to finish"
             artistMap.size >= 12 ->
@@ -5877,7 +5865,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = container.githubUpdateManager.checkForUpdates()
             if (userInitiated) {
                 when (next) {
-                    is GitHubUpdateState.UpToDate -> showMessage("Cadence v${next.currentVersion} is up to date.")
+                    is GitHubUpdateState.UpToDate -> showMessage("Octave v${next.currentVersion} is up to date.")
                     is GitHubUpdateState.UpdateAvailable -> showMessage("Update available: ${next.release.tagName}")
                     is GitHubUpdateState.Error -> showMessage(next.message)
                     else -> Unit
@@ -6417,12 +6405,6 @@ internal fun computePersonalizedMixesCore(
     val quickScores = DoubleArray(20)
     val rediscoverIdx = ArrayList<Int>(21)
     val rediscoverScores = DoubleArray(20)
-    val chillVibeIdx = ArrayList<Int>(26)
-    val chillVibeScores = DoubleArray(25)
-    val energyVibeIdx = ArrayList<Int>(26)
-    val energyVibeScores = DoubleArray(25)
-    val feelGoodVibeIdx = ArrayList<Int>(26)
-    val feelGoodVibeScores = DoubleArray(25)
 
     class GroupIdxBucket(val name: String) {
         var weight: Long = 0L
@@ -6488,26 +6470,6 @@ internal fun computePersonalizedMixesCore(
             val rPri = if (isStars) tr.rating.toDouble() else if (tr.isFavorite) 5.0 else 0.0
             val compScore = (rPri * 1_000_000_000_000.0) - (tr.playCount * 1_000_000_000.0) + (tr.dateAddedSec / 1_000.0)
             topKInsertDesc(rediscoverIdx, rediscoverScores, 20, i, compScore)
-        }
-
-        val vibe = VibeAnalyzer.analyze(tr)
-        val dChE = (vibe.energy - 0.28).toDouble()
-        val chillFit = (vibe.nocturnal * 54.0) + (kotlin.math.exp(-(dChE * dChE) / 0.09) * 30.0) +
-            (if (vibe.keyInfo?.isMinor == true) 14.0 else 0.0) + favBonus * 0.6
-        if (vibe.nocturnal >= 0.54f && vibe.energy <= 0.68f || vibe.primaryVibe == VibeCategory.NOCTURNAL_CHILL) {
-            topKInsertDesc(chillVibeIdx, chillVibeScores, 25, i, chillFit)
-        }
-        val energyFit = (vibe.energy * 60.0) + (vibe.groove * 24.0) +
-            (if (vibe.effectiveBpm >= 118) 14.0 else 0.0) + favBonus * 0.6
-        if ((vibe.energy >= 0.60f && vibe.nocturnal <= 0.62f) || vibe.primaryVibe == VibeCategory.HIGH_ENERGY) {
-            topKInsertDesc(energyVibeIdx, energyVibeScores, 25, i, energyFit)
-        }
-        val dFgE = (vibe.energy - 0.68).toDouble()
-        val feelGoodFit = (vibe.valence * 54.0) + (vibe.groove * 26.0) +
-            (kotlin.math.exp(-(dFgE * dFgE) / 0.11) * 16.0) +
-            (if (vibe.keyInfo != null && !vibe.keyInfo.isMinor) 16.0 else 0.0) + favBonus * 0.6
-        if ((vibe.valence >= 0.58f && vibe.energy >= 0.42f) || vibe.primaryVibe == VibeCategory.FEEL_GOOD) {
-            topKInsertDesc(feelGoodVibeIdx, feelGoodVibeScores, 25, i, feelGoodFit)
         }
     }
 
@@ -6629,33 +6591,6 @@ internal fun computePersonalizedMixesCore(
             subtitle = "${rediscoverIdx.size} tracks • Rarely played & top picks",
             badge = "REDISCOVER",
             selectedIndices = rediscoverIdx
-        )
-    }
-    if (chillVibeIdx.size >= 3) {
-        mixes += buildMixFromIndices(
-            id = "vibe_night_drive",
-            title = "Night Drive & Chill",
-            subtitle = "${chillVibeIdx.size} tracks • Downtempo BPM, minor keys & chill genres",
-            badge = "VIBE",
-            selectedIndices = chillVibeIdx
-        )
-    }
-    if (energyVibeIdx.size >= 3) {
-        mixes += buildMixFromIndices(
-            id = "vibe_high_energy",
-            title = "High-Energy Pulse",
-            subtitle = "${energyVibeIdx.size} tracks • Fast tempo & energetic genres",
-            badge = "BPM MIX",
-            selectedIndices = energyVibeIdx
-        )
-    }
-    if (feelGoodVibeIdx.size >= 3) {
-        mixes += buildMixFromIndices(
-            id = "vibe_feel_good",
-            title = "Major Groove & Glow",
-            subtitle = "${feelGoodVibeIdx.size} tracks • Bright keys & upbeat rhythm",
-            badge = "GROOVE",
-            selectedIndices = feelGoodVibeIdx
         )
     }
     return mixes
@@ -7161,14 +7096,6 @@ internal fun computeAutocompleteSuggestionsIndexedCore(
         }
         SmartField.TITLE -> for (i in 0 until tracks.size) {
             addCandidate(tracks[i].title, (tracks[i].playCount + 1).coerceAtLeast(1))
-        }
-        SmartField.PRIMARY_VIBE -> {
-            VibeCategory.entries.forEach { cat ->
-                addCandidate(cat.shortLabel, 1)
-            }
-            for (i in 0 until minOf(tracks.size, 600)) {
-                addCandidate(VibeAnalyzer.analyze(tracks[i]).primaryVibe.shortLabel, 1)
-            }
         }
         SmartField.CAMELOT_KEY -> {
             for (i in 0 until tracks.size) {

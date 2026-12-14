@@ -737,7 +737,7 @@ class TagEditorEngine(
             TagWriteOutcome.NeedsFolderWriteAccess(
                 trackId = track.id,
                 folderHint = folderHint,
-                reason = "Select the music folder containing \"${track.fileName}\" so Android allows Cadence to rename this file."
+                reason = "Select the music folder containing \"${track.fileName}\" so Android allows Octave to rename this file."
             ) to null
         }
 
@@ -939,7 +939,7 @@ class TagEditorEngine(
                         reason = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                             "Android cannot write directly to this location (such as an SD card or protected folder). Select the folder containing \"${track.fileName}\" once to save changes."
                         } else {
-                            "Select the folder containing \"${track.fileName}\" so Android grants Cadence write access."
+                            "Select the folder containing \"${track.fileName}\" so Android grants Octave write access."
                         }
                     ) to track.fileSizeBytes
                 }

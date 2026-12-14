@@ -123,6 +123,7 @@ data class AppSettingsSnapshot(
     val autoRemovePlayedFromQueue: Boolean = false,
     val preventQueueDuplicates: Boolean = false,
     val pauseOnHeadsetDisconnect: Boolean = true,
+    val pauseOnVolumeZero: Boolean = true,
     val duckOnAudioFocusLoss: Boolean = true,
     val autoScanOnLaunch: Boolean = true,
     val hasCompletedFirstSetup: Boolean = false,

@@ -169,7 +169,7 @@ import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
-import com.example.player.VibeAnalyzer
+import com.example.player.MusicalKeyInfo
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -437,6 +437,12 @@ fun TrackListItem(
     placeholderKind: ArtworkKind = ArtworkKind.TRACK,
     trailingExtraContent: (@Composable RowScope.() -> Unit)? = null,
     showMoreButton: Boolean = true,
+    swipeEnabledOverride: Boolean? = null,
+    swipeRightActionOverride: RowSwipeAction? = null,
+    swipeLeftActionOverride: RowSwipeAction? = null,
+    moreMenuContent: (@Composable () -> Unit)? = null,
+    moreTestTag: String? = null,
+    moreContentDescription: String = "Track actions",
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -465,11 +471,12 @@ fun TrackListItem(
     val dividerColor = ext.dividerColor
     val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
 
-    val trackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
+    val defaultTrackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null || onToggleFavorite != null)
+    val trackSwipeEnabled = swipeEnabledOverride ?: defaultTrackSwipeEnabled
     val primaryColor = MaterialTheme.colors.primary
     val secondaryColor = MaterialTheme.colors.secondary
-    val swipeRight = remember(trackSwipeEnabled, onSwipePlayNext, primaryColor, ext.primaryContainer) {
+    val defaultSwipeRight = remember(trackSwipeEnabled, onSwipePlayNext, primaryColor, ext.primaryContainer) {
         if (trackSwipeEnabled && onSwipePlayNext != null) {
             RowSwipeAction(
                 label = "Play Next",
@@ -480,7 +487,7 @@ fun TrackListItem(
             )
         } else null
     }
-    val swipeLeft = remember(trackSwipeEnabled, onSwipeAddToQueue, onToggleFavorite, track.isFavorite, secondaryColor, ext.secondaryContainer) {
+    val defaultSwipeLeft = remember(trackSwipeEnabled, onSwipeAddToQueue, onToggleFavorite, track.isFavorite, secondaryColor, ext.secondaryContainer) {
         when {
             trackSwipeEnabled && onSwipeAddToQueue != null -> RowSwipeAction(
                 label = "Add to Queue",
@@ -499,9 +506,11 @@ fun TrackListItem(
             else -> null
         }
     }
+    val swipeRight = swipeRightActionOverride ?: defaultSwipeRight
+    val swipeLeft = swipeLeftActionOverride ?: defaultSwipeLeft
 
     SwipeableRowContainer(
-        enabled = trackSwipeEnabled,
+        enabled = trackSwipeEnabled && (swipeRight != null || swipeLeft != null),
         hapticEnabled = gesturePrefs.hapticFeedback,
         swipeRightAction = swipeRight,
         swipeLeftAction = swipeLeft,
@@ -733,18 +742,21 @@ fun TrackListItem(
                 softWrap = false
             )
             if (showMoreButton) {
-                IconButton(
-                    onClick = onMoreClick,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("track_more_${track.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Track actions",
-                        tint = ext.subtleText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Box {
+                    IconButton(
+                        onClick = onMoreClick,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag(moreTestTag ?: "track_more_${track.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = moreContentDescription,
+                            tint = ext.subtleText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    moreMenuContent?.invoke()
                 }
             }
     }
@@ -3023,7 +3035,7 @@ fun CadenceBrandLogo(
         ) {
             Icon(
                 imageVector = AppIcons.MusicNote,
-                contentDescription = "Cadence Logo",
+                contentDescription = "Octave Logo",
                 tint = contentColor,
                 modifier = Modifier.size(size * 0.56f)
             )
@@ -3315,7 +3327,7 @@ fun TrackActionsSheet(
         SheetActionRow(AppIcons.PlaylistPlay, "Play Next") { onPlayNext(); onDismiss() }
         SheetActionRow(AppIcons.QueueMusic, "Add to Queue") { onAddToEnd(); onDismiss() }
         if (onPlaySimilarRadio != null) {
-            SheetActionRow(AppIcons.Radio, "Play Similar Radio") { onPlaySimilarRadio(); onDismiss() }
+            SheetActionRow(AppIcons.Radio, "Radio") { onPlaySimilarRadio(); onDismiss() }
         }
         if (onOpenHarmonySearch != null) {
             SheetActionRow(AppIcons.GraphicEq, "Harmony Search") { onOpenHarmonySearch(); onDismiss() }
@@ -3602,49 +3614,28 @@ fun CodecInfoDialog(
                 InfoRow("Plays / Skips", "${track.playCount} plays • ${track.skipCount} skips")
                 InfoRow("Location", track.filePath.ifBlank { track.contentUri })
 
-                val vibeProfile = remember(
-                    track.id,
-                    track.bpm,
-                    track.musicalKey,
-                    track.genre,
-                    track.grouping
-                ) {
-                    VibeAnalyzer.analyze(track)
+                val keyInfo = remember(track.id, track.musicalKey) {
+                    MusicalKeyInfo.parse(track.musicalKey)
                 }
-                Divider(modifier = Modifier.padding(vertical = CadenceSpacing.sm), color = ext.dividerColor)
-                Text(
-                    "Vibe & Musical Harmony",
-                    style = MaterialTheme.typography.subtitle2,
-                    modifier = Modifier.testTag("codec_dialog_vibe_header")
-                )
-                InfoRow(
-                    "Vibe",
-                    "${vibeProfile.primaryVibe.label} (${(vibeProfile.confidence * 100f).roundToInt()}% fit)"
-                )
-                InfoRow(
-                    "Tempo / Key",
-                    buildString {
-                        append(
-                            when {
-                                vibeProfile.hasTaggedBpm -> "${vibeProfile.effectiveBpm} BPM"
-                                vibeProfile.effectiveBpm > 0 -> "~${vibeProfile.effectiveBpm} BPM (Est.)"
-                                else -> "BPM unknown"
+                val validBpm = track.bpm.takeIf { it in 35..260 } ?: 0
+                if (validBpm > 0 || keyInfo != null) {
+                    Divider(modifier = Modifier.padding(vertical = CadenceSpacing.sm), color = ext.dividerColor)
+                    Text(
+                        "Musical Harmony & Tempo",
+                        style = MaterialTheme.typography.subtitle2,
+                        modifier = Modifier.testTag("codec_dialog_vibe_header")
+                    )
+                    InfoRow(
+                        "Tempo / Key",
+                        buildString {
+                            append(if (validBpm > 0) "$validBpm BPM" else "BPM unknown")
+                            keyInfo?.let { k ->
+                                append(" • ")
+                                append(k.displayBadge)
                             }
-                        )
-                        vibeProfile.keyInfo?.let { k ->
-                            append(" • ")
-                            append(k.displayBadge)
                         }
-                    }
-                )
-                InfoRow(
-                    "Profile",
-                    "Energy ${(vibeProfile.energy * 100f).roundToInt()}% • " +
-                        "Mood ${(vibeProfile.valence * 100f).roundToInt()}% • " +
-                        "Groove ${(vibeProfile.groove * 100f).roundToInt()}% • " +
-                        "Acoustic ${(vibeProfile.acousticness * 100f).roundToInt()}% • " +
-                        "Night ${(vibeProfile.nocturnal * 100f).roundToInt()}%"
-                )
+                    )
+                }
 
                 if (onUpdatePerTrackVolumeGain != null || onToggleMonoAudio != null || onChangeStereoBalance != null) {
                     Divider(modifier = Modifier.padding(vertical = CadenceSpacing.sm), color = ext.dividerColor)
@@ -6546,7 +6537,7 @@ fun rememberStorageWritePermissionHelper(
             title = { Text("Storage Write Permission", style = MaterialTheme.typography.h6) },
             text = {
                 Text(
-                    "Allow Storage permission in Android App Settings, or choose your music folder directly to let Cadence write tags, lyrics, artwork, or rename files.",
+                    "Allow Storage permission in Android App Settings, or choose your music folder directly to let Octave write tags, lyrics, artwork, or rename files.",
                     style = MaterialTheme.typography.body2
                 )
             },
@@ -6881,17 +6872,24 @@ class DragReorderListState(
         private set
     var dragOffsetY by mutableFloatStateOf(0f)
         private set
+    private var lastSwapLayoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo? = null
 
     fun startDrag(key: Any) {
         draggingKey = key
         dragOffsetY = 0f
+        lastSwapLayoutInfo = null
     }
 
     fun onDragBy(deltaY: Float) {
         val activeKey = draggingKey ?: return
         dragOffsetY += deltaY
+        val layoutInfo = listState.layoutInfo
+        // Wait for Compose to complete layout after the previous swap so stale item offsets
+        // never cause immediate back-and-forth oscillation.
+        if (layoutInfo === lastSwapLayoutInfo) return
+
         val keys = itemKeysProvider()
-        val visible = listState.layoutInfo.visibleItemsInfo
+        val visible = layoutInfo.visibleItemsInfo
         val currentInfo = visible.firstOrNull { it.key == activeKey } ?: return
         val currentDataIdx = keys.indexOf(activeKey)
         if (currentDataIdx !in keys.indices) return
@@ -6900,14 +6898,25 @@ class DragReorderListState(
         if (dragOffsetY > 0f && currentDataIdx < keys.lastIndex) {
             val nextKey = keys[currentDataIdx + 1]
             val nextInfo = visible.firstOrNull { it.key == nextKey }
-            if (nextInfo != null && draggedCenter > nextInfo.offset + nextInfo.size / 2f) {
+            if (nextInfo != null &&
+                nextInfo.index == currentInfo.index + 1 &&
+                nextInfo.offset > currentInfo.offset &&
+                draggedCenter > nextInfo.offset + nextInfo.size / 2f
+            ) {
+                val spacing = (nextInfo.offset - (currentInfo.offset + currentInfo.size)).coerceAtLeast(0)
+                lastSwapLayoutInfo = layoutInfo
                 onMove(currentDataIdx, currentDataIdx + 1)
-                dragOffsetY -= (nextInfo.offset - currentInfo.offset).toFloat()
+                dragOffsetY -= (nextInfo.size + spacing).toFloat()
             }
         } else if (dragOffsetY < 0f && currentDataIdx > 0) {
             val prevKey = keys[currentDataIdx - 1]
             val prevInfo = visible.firstOrNull { it.key == prevKey }
-            if (prevInfo != null && draggedCenter < prevInfo.offset + prevInfo.size / 2f) {
+            if (prevInfo != null &&
+                prevInfo.index == currentInfo.index - 1 &&
+                prevInfo.offset < currentInfo.offset &&
+                draggedCenter < prevInfo.offset + prevInfo.size / 2f
+            ) {
+                lastSwapLayoutInfo = layoutInfo
                 onMove(currentDataIdx, currentDataIdx - 1)
                 dragOffsetY -= (prevInfo.offset - currentInfo.offset).toFloat()
             }
@@ -6918,6 +6927,7 @@ class DragReorderListState(
         val hadDrag = draggingKey != null
         draggingKey = null
         dragOffsetY = 0f
+        lastSwapLayoutInfo = null
         if (hadDrag) {
             onDragEnd()
         }
@@ -6941,6 +6951,17 @@ fun rememberDragReorderListState(
             onMove = { from, to -> latestOnMove.value.invoke(from, to) },
             onDragEnd = { latestOnDragEnd.value.invoke() }
         )
+    }
+
+    // Re-evaluate pending swaps once LazyColumn finishes measuring/laying out after a swap
+    LaunchedEffect(reorderState.draggingKey) {
+        if (reorderState.draggingKey == null) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { listState.layoutInfo }
+            .collect {
+                if (reorderState.draggingKey != null) {
+                    reorderState.onDragBy(0f)
+                }
+            }
     }
 
     // Smooth edge auto-scroll when dragging near the top or bottom edge of the viewport
@@ -6987,7 +7008,7 @@ fun Modifier.dragReorderItem(
             scaleX = if (isDragging) 1.01f else 1f
             scaleY = if (isDragging) 1.01f else 1f
         }
-        .background(if (isDragging) ext.primaryContainer.copy(alpha = 0.35f) else Color.Transparent)
+        .then(if (isDragging) Modifier.background(ext.primaryContainer.copy(alpha = 0.35f)) else Modifier)
 }
 
 @Composable
@@ -7003,7 +7024,7 @@ fun DragReorderHandle(
     Box(
         modifier = modifier
             .size(48.dp)
-            .pointerInput(itemKey) {
+            .pointerInput(itemKey, reorderState) {
                 detectVerticalDragGestures(
                     onDragStart = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -7023,7 +7044,7 @@ fun DragReorderHandle(
             imageVector = AppIcons.DragHandle,
             contentDescription = contentDescription,
             tint = if (isDragging) MaterialTheme.colors.primary else ext.subtleText,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -7931,7 +7952,7 @@ fun GestureSettingsScreen(
                 item(key = "gesture_intro_band") {
                     Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Customize playback, list swipes, tab paging, lyrics zoom, slider resets, and motion haptics across Cadence.",
+                            text = "Customize playback, list swipes, tab paging, lyrics zoom, slider resets, and motion haptics across Octave.",
                             style = MaterialTheme.typography.body2,
                             color = ext.subtleText,
                             modifier = Modifier.padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md)
@@ -8532,11 +8553,14 @@ fun ChromeBookmarkShortcutChip(
         HomeShortcutKind.GENRE -> "Genre"
         HomeShortcutKind.YEAR -> "Release year"
         HomeShortcutKind.TOOL -> when (item.targetKey) {
-            "harmony", "vibe_builder" -> "Harmony builder"
+            "harmony", "vibe_builder" -> "Harmonic search"
             "trimmer" -> "Cut snippets"
             "merger" -> "Join tracks"
             "eq" -> "Audio DSP"
             "insights" -> "Listening stats"
+            "white_noise" -> "Ambient loop"
+            "smart_search" -> "Rule builder"
+            "bookmarks" -> "Saved marks"
             else -> "Audio tool"
         }
         HomeShortcutKind.ACTION -> when (item.targetKey) {
@@ -8644,6 +8668,9 @@ fun ChromeBookmarkShortcutChip(
                             "merger" -> AppIcons.MergeType
                             "eq" -> AppIcons.Equalizer
                             "insights" -> AppIcons.BarChart
+                            "white_noise" -> AppIcons.GraphicEq
+                            "smart_search" -> AppIcons.AutoAwesome
+                            "bookmarks" -> AppIcons.Bookmark
                             else -> AppIcons.Build
                         }
                         Icon(icon, contentDescription = null, tint = MaterialTheme.colors.primary, modifier = Modifier.size(18.dp))

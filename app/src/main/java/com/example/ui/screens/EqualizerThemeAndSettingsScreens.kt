@@ -147,7 +147,6 @@ import com.example.data.update.GitHubUpdateState
 import com.example.player.LockScreenPlayerActivity
 import com.example.player.SleepTimerMode
 import com.example.player.SleepTimerState
-import com.example.player.VibeRadioBlendMode
 import com.example.player.VibeRadioConfig
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceBrandLogo
@@ -892,7 +891,7 @@ internal fun suggestThemeName(cfg: ThemeConfig, existing: List<CustomThemeEntity
         .filter { it.isNotBlank() }
         .joinToString(" ")
         .trim()
-        .ifBlank { "Cadence Studio" }
+        .ifBlank { "Octave Studio" }
 
     val existingLower = existing.map { it.name.trim().lowercase() }.toSet()
     if (base.lowercase() !in existingLower) return base
@@ -1919,7 +1918,7 @@ private enum class SettingsCategory(
     val icon: ImageVector
 ) {
     APPEARANCE("Appearance & Material You", "Theme Studio, tonal style, font, FAB buttons & LiteSpeed", "font typography theme color material you dark light amoled tab bar icons rating litespeed fab floating action button play shuffle search playlist", AppIcons.Palette),
-    PLAYBACK("Playback, Radio & Gestures", "Speed, pitch, sleep timer, Vibe Radio, crossfade & balance", "crossfade speed pitch sleep timer radio vibe similarity harmonic lock tempo lock blend mode replaygain preamp skip swipe screen on live lyrics notification lock screen seek shake balance mono", Icons.Default.PlayArrow),
+    PLAYBACK("Playback, Radio & Gestures", "Speed, pitch, sleep timer, Radio, crossfade & balance", "crossfade speed pitch sleep timer radio artist mood collaborator replaygain preamp skip swipe screen on live lyrics notification lock screen seek shake balance mono", Icons.Default.PlayArrow),
     FLOATING_LYRICS("Floating Lyrics Overlay", "System-wide synchronized lyrics popup over all apps", "floating overlay window popup system lyrics lock touch opacity size", AppIcons.PictureInPictureAlt),
     AUDIO_EQ("Equalizer & Audio DSP", "Hardware Equalizer, Bass Boost, ReplayGain & Balance", "equalizer eq bass boost virtualizer loudness mono stereo balance", AppIcons.Equalizer),
     AUDIO_TOOLS("Tools", "Harmony, Smart Search, Trimmer, Merger, Deduplicator, Tag Fixer & Lyrics", "tools harmony audio trimmer merger cut join deduplicator duplicate tag fixer batch lyrics duration repair smart search", AppIcons.Build),
@@ -1935,7 +1934,7 @@ private enum class SettingsSubPage(val title: String) {
     LIBRARY_TABS_ORDER("Library Top Tabs Order"),
     FAB_ACTIONS("Floating Action Buttons"),
     NOTIFICATION_CONTROLS("Notification & Lockscreen"),
-    VIBE_RADIO("Vibe & Similarity Radio"),
+    VIBE_RADIO("Radio"),
     INDEXED_FORMATS("Indexed Audio Formats"),
     PROVIDER_KEYS_ORDER("Provider Priority & Keys"),
     DECODER_INSPECTOR("Audio Decoder & Error Logs")
@@ -2245,7 +2244,7 @@ fun SettingsScreen(
                                     is GitHubUpdateState.ReadyToInstall -> "Update ${u.release.tagName} ready to install"
                                     is GitHubUpdateState.PermissionRequired -> "Update ${u.release.tagName} awaiting permission"
                                     is GitHubUpdateState.Checking -> "Checking GitHub releases..."
-                                    else -> "Cadence v${BuildConfig.VERSION_NAME}"
+                                    else -> "Octave v${BuildConfig.VERSION_NAME}"
                                 }
                             }
                             val isSelectedInRail = twoPane && selectedCategoryForPane == cat
@@ -2511,7 +2510,7 @@ fun SettingsScreen(
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                 SettingSwitchRow(
                                     title = "Full Lock Screen Player",
-                                    subtitle = "Display Cadence cover art, synced lyrics, and controls over device lock screen while playing",
+                                    subtitle = "Display Octave cover art, synced lyrics, and controls over device lock screen while playing",
                                     checked = settings.lockScreenPlayerEnabled,
                                     horizontalPadding = hPad,
                                     icon = AppIcons.Lock
@@ -2539,7 +2538,7 @@ fun SettingsScreen(
                         Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Choose which audio container/codec extensions Cadence indexes during storage scans.",
+                                    "Choose which audio container/codec extensions Octave indexes during storage scans.",
                                     style = MaterialTheme.typography.caption,
                                     color = ext.subtleText,
                                     modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)
@@ -2723,115 +2722,20 @@ fun SettingsScreen(
                         Surface(color = MaterialTheme.colors.surface, modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    "Customize how Vibe & Similarity Radio selects and orders tracks whenever Radio starts playback or queues songs.",
+                                    "Radio plays related tracks from the seed song's artist(s), ordered by mood proximity.",
                                     style = MaterialTheme.typography.caption,
                                     color = ext.subtleText,
                                     modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)
                                 )
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
-                                FullWidthSectionHeader(
-                                    "Blend Mode",
-                                    Modifier.padding(start = hPad, end = hPad, top = CadenceSpacing.md, bottom = CadenceSpacing.xs)
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = hPad)
-                                ) {
-                                    VibeRadioBlendMode.entries.forEach { mode ->
-                                        CadenceFilterChip(
-                                            selected = radioCfg.blendMode == mode,
-                                            onClick = {
-                                                update { it.copy(vibeRadioConfig = radioCfg.copy(blendMode = mode)) }
-                                            },
-                                            label = mode.label,
-                                            modifier = Modifier.testTag("settings_radio_mode_${mode.name.lowercase()}")
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = radioCfg.blendMode.subtitle,
-                                    style = MaterialTheme.typography.caption,
-                                    color = ext.subtleText,
-                                    modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.sm)
-                                )
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                 SettingSwitchRow(
-                                    title = "Harmonic Key Lock",
-                                    subtitle = "Restrict Radio tracks to Camelot-compatible musical keys",
-                                    checked = radioCfg.lockHarmonicKey,
+                                    title = "Include Featured & Collabs",
+                                    subtitle = "Include other songs featuring or credited alongside the seed artist",
+                                    checked = radioCfg.includeCollaborators,
                                     horizontalPadding = hPad,
-                                    icon = AppIcons.Key
+                                    icon = AppIcons.Radio
                                 ) { checked ->
-                                    update { it.copy(vibeRadioConfig = radioCfg.copy(lockHarmonicKey = checked)) }
-                                }
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                                SettingSwitchRow(
-                                    title = "Tempo Lock (BPM)",
-                                    subtitle = "Keep candidate songs within BPM tolerance of the seed track",
-                                    checked = radioCfg.lockTempo,
-                                    horizontalPadding = hPad,
-                                    icon = AppIcons.Speed
-                                ) { checked ->
-                                    update { it.copy(vibeRadioConfig = radioCfg.copy(lockTempo = checked)) }
-                                }
-                                if (radioCfg.lockTempo) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.xs),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = hPad, end = hPad, bottom = CadenceSpacing.sm)
-                                    ) {
-                                        listOf(6, 12, 20).forEach { tol ->
-                                            CadenceFilterChip(
-                                                selected = radioCfg.tempoTolerancePct == tol,
-                                                onClick = {
-                                                    update { it.copy(vibeRadioConfig = radioCfg.copy(tempoTolerancePct = tol)) }
-                                                },
-                                                label = "±$tol%"
-                                            )
-                                        }
-                                        CadenceFilterChip(
-                                            selected = radioCfg.allowHalfDoubleBpm,
-                                            onClick = {
-                                                update {
-                                                    it.copy(vibeRadioConfig = radioCfg.copy(allowHalfDoubleBpm = !radioCfg.allowHalfDoubleBpm))
-                                                }
-                                            },
-                                            label = "Half/Double BPM"
-                                        )
-                                    }
-                                }
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                                SettingSwitchRow(
-                                    title = "Genre Affinity",
-                                    subtitle = "Favor tracks from the same or closely related genres",
-                                    checked = radioCfg.preferGenreAffinity,
-                                    horizontalPadding = hPad,
-                                    icon = AppIcons.Tune
-                                ) { checked ->
-                                    update { it.copy(vibeRadioConfig = radioCfg.copy(preferGenreAffinity = checked)) }
-                                }
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                                SettingSwitchRow(
-                                    title = "Era Affinity",
-                                    subtitle = "Favor tracks released around the same decade",
-                                    checked = radioCfg.preferEraAffinity,
-                                    horizontalPadding = hPad,
-                                    icon = AppIcons.Timer
-                                ) { checked ->
-                                    update { it.copy(vibeRadioConfig = radioCfg.copy(preferEraAffinity = checked)) }
-                                }
-                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
-                                SettingSwitchRow(
-                                    title = "Avoid Back-to-Back Artists",
-                                    subtitle = "Order queue with DJ flow spacing between identical artists",
-                                    checked = radioCfg.avoidSameArtistBackToBack,
-                                    horizontalPadding = hPad,
-                                    icon = AppIcons.QueueMusic
-                                ) { checked ->
-                                    update { it.copy(vibeRadioConfig = radioCfg.copy(avoidSameArtistBackToBack = checked)) }
+                                    update { it.copy(vibeRadioConfig = radioCfg.copy(includeCollaborators = checked)) }
                                 }
                                 Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                 Column(
@@ -3199,9 +3103,9 @@ fun SettingsScreen(
                                     )
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                     SettingsActionRow(
-                                        title = "Vibe & Similarity Radio",
-                                        subtitle = "Configure blend mode, harmonic key & tempo locks, artist spacing & station length",
-                                        trailingText = "${settings.vibeRadioConfig.blendMode.label} • ${settings.vibeRadioConfig.maxTracks}",
+                                        title = "Radio",
+                                        subtitle = "Configure artist collaborator inclusion and station length ordered by mood proximity",
+                                        trailingText = "${settings.vibeRadioConfig.maxTracks} tracks",
                                         icon = AppIcons.Radio,
                                         onClick = { activeSubPage = SettingsSubPage.VIBE_RADIO },
                                         modifier = Modifier.testTag("settings_open_vibe_radio")
@@ -3216,13 +3120,13 @@ fun SettingsScreen(
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                     val defaultSubtitle = when (val plan = defaultPlayerResolution.plan) {
                                         DefaultPlayerPlan.AlreadyDefault ->
-                                            "Current: Cadence (Active Default)"
+                                            "Current: Octave (Active Default)"
                                         DefaultPlayerPlan.RequestMusicRole ->
                                             "Current: ${defaultPlayerResolution.statusLabel} • Tap to assign Music role"
                                         is DefaultPlayerPlan.ClearOtherAppDefaults ->
-                                            "Current: ${plan.appLabel} • Clear its defaults to choose Cadence"
+                                            "Current: ${plan.appLabel} • Clear its defaults to choose Octave"
                                         is DefaultPlayerPlan.PromptAudioChooser ->
-                                            "Current: ${defaultPlayerResolution.statusLabel} • Tap & pick Cadence -> Always"
+                                            "Current: ${defaultPlayerResolution.statusLabel} • Tap & pick Octave -> Always"
                                         DefaultPlayerPlan.OpenDefaultAppsSettings ->
                                             "Current: ${defaultPlayerResolution.statusLabel} • Open Android Default Apps"
                                     }
@@ -3233,7 +3137,7 @@ fun SettingsScreen(
                                         onClick = {
                                             when (val plan = defaultPlayerResolution.plan) {
                                                 DefaultPlayerPlan.AlreadyDefault -> {
-                                                    viewModel.showMessage("Cadence is already your default music player.")
+                                                    viewModel.showMessage("Octave is already your default music player.")
                                                 }
                                                 DefaultPlayerPlan.RequestMusicRole -> {
                                                     val roleIntent = DefaultPlayerHelper.createMusicRoleIntent(context)
@@ -3259,7 +3163,7 @@ fun SettingsScreen(
                                                 is DefaultPlayerPlan.PromptAudioChooser -> {
                                                     runCatching {
                                                         defaultPlayerLauncher.launch(DefaultPlayerHelper.buildAudioViewIntent(plan.sampleAudioUri))
-                                                        viewModel.showMessage("Select Cadence and tap 'Always' to set it as default.")
+                                                        viewModel.showMessage("Select Octave and tap 'Always' to set it as default.")
                                                     }.onFailure {
                                                         runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) }
                                                     }
@@ -3267,7 +3171,7 @@ fun SettingsScreen(
                                                 DefaultPlayerPlan.OpenDefaultAppsSettings -> {
                                                     runCatching {
                                                         defaultPlayerLauncher.launch(DefaultPlayerHelper.buildDefaultAppsSettingsIntent())
-                                                        viewModel.showMessage("Select Cadence under Music app, or scan a song first to pick Always.")
+                                                        viewModel.showMessage("Select Octave under Music app, or scan a song first to pick Always.")
                                                     }.onFailure {
                                                         runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) }
                                                     }
@@ -3337,7 +3241,7 @@ fun SettingsScreen(
                                         Button(
                                             onClick = {
                                                 if (!BackgroundReliabilityHelper.openBatteryOptimizationSettingsSafely(context)) {
-                                                    viewModel.showMessage("Open Android Settings -> Apps -> Cadence -> Battery -> Unrestricted.")
+                                                    viewModel.showMessage("Open Android Settings -> Apps -> Octave -> Battery -> Unrestricted.")
                                                 }
                                             },
                                             elevation = ButtonDefaults.elevation(0.dp, 0.dp),
@@ -3571,6 +3475,15 @@ fun SettingsScreen(
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                                     SettingSwitchRow("Pause on Headset Disconnect", "Automatically pause when unplugging audio", settings.pauseOnHeadsetDisconnect, horizontalPadding = hPad, icon = AppIcons.Headphones) { v -> update { it.copy(pauseOnHeadsetDisconnect = v) } }
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                    SettingSwitchRow(
+                                        title = "Pause When Volume Reaches 0",
+                                        subtitle = "Automatically pause playback when media volume is turned to 0",
+                                        checked = settings.pauseOnVolumeZero,
+                                        horizontalPadding = hPad,
+                                        icon = AppIcons.VolumeOff,
+                                        modifier = Modifier.testTag("settings_pause_on_volume_zero")
+                                    ) { v -> update { it.copy(pauseOnVolumeZero = v) } }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                                     SettingSwitchRow("Duck Audio Focus", "Lower volume during navigation/notifications", settings.duckOnAudioFocusLoss, horizontalPadding = hPad, icon = AppIcons.VolumeUp) { v -> update { it.copy(duckOnAudioFocusLoss = v) } }
                                 }
                             }
@@ -3600,7 +3513,7 @@ fun SettingsScreen(
                                         )
                                         Spacer(Modifier.height(4.dp))
                                         Text(
-                                            text = "Allows Cadence to float draggable synced lyrics, seekbar, and playback controls anywhere on Android.",
+                                            text = "Allows Octave to float draggable synced lyrics, seekbar, and playback controls anywhere on Android.",
                                             style = MaterialTheme.typography.body2,
                                             color = ext.subtleText
                                         )
@@ -4192,7 +4105,7 @@ fun SettingsScreen(
                                     Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                                     SettingsActionRow(
                                         title = "Restore Backup (.ZIP)",
-                                        subtitle = "Import previously saved Cadence archive",
+                                        subtitle = "Import previously saved Octave archive",
                                         icon = AppIcons.Restore,
                                         onClick = { backupImportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }
                                     )
@@ -4614,7 +4527,7 @@ fun SettingsScreen(
                                     )
                                     Spacer(Modifier.width(CadenceSpacing.md))
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Cadence Local Music Player", style = MaterialTheme.typography.h6)
+                                        Text("Octave Local Music Player", style = MaterialTheme.typography.h6)
                                         Text(
                                             "Version ${BuildConfig.VERSION_NAME} • API ${Build.VERSION.SDK_INT}",
                                             style = MaterialTheme.typography.caption.tabular(),

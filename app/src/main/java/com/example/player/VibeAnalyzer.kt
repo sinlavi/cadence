@@ -891,6 +891,134 @@ object VibeAnalyzer {
     }
 
     /**
+     * Pure affective/mood coordinates derived strictly from emotional text cues and loudness/duration,
+     * intentionally ignoring genre, musical key/Camelot, and BPM.
+     */
+    data class MoodFeelVector(
+        val calm: Float,
+        val lift: Float,
+        val melancholy: Float,
+        val focus: Float,
+        val intensity: Float
+    )
+
+    private fun countMoodPhraseHits(
+        tokens: Array<String>,
+        s1: String,
+        s2: String,
+        s3: String,
+        s4: String,
+        s5: String
+    ): Int {
+        var count = 0
+        for (i in tokens.indices) {
+            val kw = tokens[i]
+            if (containsWholePhrase(s1, kw) ||
+                containsWholePhrase(s2, kw) ||
+                containsWholePhrase(s3, kw) ||
+                containsWholePhrase(s4, kw) ||
+                containsWholePhrase(s5, kw)
+            ) {
+                count++
+            }
+        }
+        return count
+    }
+
+    fun analyzeMoodFeelOnly(track: TrackEntity): MoodFeelVector {
+        val title = fastLowerTrim(track.title)
+        val grouping = fastLowerTrim(track.grouping)
+        val subtitle = fastLowerTrim(track.subtitle)
+        val comment = fastLowerTrim(track.comment)
+        val album = fastLowerTrim(track.album)
+
+        val slowHits = countMoodPhraseHits(SLOW_TOKENS, title, grouping, subtitle, comment, album)
+        val energyHits = countMoodPhraseHits(ENERGY_TOKENS, title, grouping, subtitle, comment, album)
+        val focusHits = countMoodPhraseHits(FOCUS_TOKENS, title, grouping, subtitle, comment, album)
+        val feelGoodHits = countMoodPhraseHits(FEEL_GOOD_TOKENS, title, grouping, subtitle, comment, album)
+        val moodyHits = countMoodPhraseHits(MOODY_TOKENS, title, grouping, subtitle, comment, album)
+
+        var calm = 0.45f
+        var lift = 0.45f
+        var melancholy = 0.30f
+        var focus = 0.35f
+        var intensity = 0.45f
+
+        if (slowHits > 0) {
+            val boost = min(0.45f, slowHits * 0.20f)
+            calm += boost
+            intensity -= min(0.32f, slowHits * 0.14f)
+            melancholy += min(0.18f, slowHits * 0.07f)
+        }
+        if (energyHits > 0) {
+            val boost = min(0.48f, energyHits * 0.22f)
+            intensity += boost
+            calm -= min(0.35f, energyHits * 0.16f)
+            lift += min(0.18f, energyHits * 0.08f)
+        }
+        if (focusHits > 0) {
+            val boost = min(0.50f, focusHits * 0.24f)
+            focus += boost
+            calm += min(0.20f, focusHits * 0.10f)
+        }
+        if (feelGoodHits > 0) {
+            val boost = min(0.48f, feelGoodHits * 0.22f)
+            lift += boost
+            melancholy -= min(0.24f, feelGoodHits * 0.12f)
+            intensity += min(0.12f, feelGoodHits * 0.05f)
+        }
+        if (moodyHits > 0) {
+            val boost = min(0.58f, moodyHits * 0.26f)
+            melancholy += boost
+            lift -= min(0.32f, moodyHits * 0.16f)
+            calm += min(0.14f, moodyHits * 0.06f)
+        }
+
+        val rg = track.replayGainTrackDb
+        if (rg != null && rg.isFinite()) {
+            when {
+                rg <= -7.5f -> {
+                    intensity += 0.18f
+                    calm -= 0.10f
+                }
+                rg >= -2.0f -> {
+                    calm += 0.18f
+                    intensity -= 0.14f
+                }
+            }
+        }
+
+        if (track.durationMs >= 270_000L) {
+            calm += 0.08f
+            focus += 0.06f
+        } else if (track.durationMs in 1L..135_000L) {
+            intensity += 0.06f
+        }
+
+        return MoodFeelVector(
+            calm = calm.coerceIn(0f, 1f),
+            lift = lift.coerceIn(0f, 1f),
+            melancholy = melancholy.coerceIn(0f, 1f),
+            focus = focus.coerceIn(0f, 1f),
+            intensity = intensity.coerceIn(0f, 1f)
+        )
+    }
+
+    fun moodProximity01(seed: TrackEntity, candidate: TrackEntity): Float {
+        val a = analyzeMoodFeelOnly(seed)
+        val b = analyzeMoodFeelOnly(candidate)
+        val dc = (a.calm - b.calm) * 1.10f
+        val dl = (a.lift - b.lift) * 1.25f
+        val dm = (a.melancholy - b.melancholy) * 1.30f
+        val df = (a.focus - b.focus) * 0.90f
+        val di = (a.intensity - b.intensity) * 1.15f
+        val maxWeighted = 2.56759f // sqrt(1.10^2 + 1.25^2 + 1.30^2 + 0.90^2 + 1.15^2)
+        val dist = (sqrt(dc * dc + dl * dl + dm * dm + df * df + di * di) / maxWeighted).coerceIn(0f, 1f)
+        val rbf = exp(-(dist * dist) / (2.0 * 0.28 * 0.28)).toFloat()
+        return ((rbf * 0.65f) + ((1f - dist) * 0.35f)).coerceIn(0f, 1f)
+    }
+
+    /**
      * Holistic musical similarity combining:
      * 1. Gaussian RBF 5D Psychoacoustic Vector proximity (heavy focus on Valence, Arousal & Acoustic texture)
      * 2. Russell's Circumplex Affective quadrant directional alignment

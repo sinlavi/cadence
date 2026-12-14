@@ -337,9 +337,9 @@ fun ListeningReviewScreen(
 
     fun shareSummary(summary: ListeningReviewSummary) {
         val titleLine = if (summary.isYearly) {
-            "My ${summary.periodLabel} Year in Music — Cadence"
+            "My ${summary.periodLabel} Year in Music — Octave"
         } else {
-            "My ${summary.periodLabel} Month in Music — Cadence"
+            "My ${summary.periodLabel} Month in Music — Octave"
         }
         val body = buildString {
             appendLine(titleLine)
@@ -455,7 +455,7 @@ fun ListeningReviewScreen(
                     putExtra(Intent.EXTRA_TITLE, titleLine)
                     putExtra(
                         Intent.EXTRA_TEXT,
-                        "$titleLine • ${TextNormalizer.formatDuration(summary.totalListenMs)} listened on Cadence"
+                        "$titleLine • ${TextNormalizer.formatDuration(summary.totalListenMs)} listened on Octave"
                     )
                     clipData = android.content.ClipData.newUri(context.contentResolver, titleLine, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -595,7 +595,7 @@ fun ListeningReviewScreen(
         if (review.totalPlays <= 0 && review.topTracks.isEmpty()) {
             EmptyStateView(
                 title = "No Listening History Yet",
-                subtitle = "Play your local music in Cadence and your personalized ${if (isYearly) "Year" else "Month"} in Music recap will appear right here.",
+                subtitle = "Play your local music in Octave and your personalized ${if (isYearly) "Year" else "Month"} in Music recap will appear right here.",
                 icon = AppIcons.Celebration,
                 actionLabel = "Go Back",
                 onAction = onBack
@@ -1449,7 +1449,7 @@ private fun ReviewTopTracksSlide(
         }
         if (review.topTracks.isEmpty()) {
             item(key = "tt_empty") {
-                EmptyStateView("No Track Plays Yet", "Play tracks in Cadence to populate your obsessions.", icon = AppIcons.MusicNote)
+                EmptyStateView("No Track Plays Yet", "Play tracks in Octave to populate your obsessions.", icon = AppIcons.MusicNote)
             }
         } else {
             items(review.topTracks.size, key = { idx -> "tt_rank_${idx}_${review.topTracks[idx].trackId}" }) { idx ->
@@ -2536,7 +2536,7 @@ private fun ReviewPosterStudioSlide(
                                                 horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
                                                 Text(
-                                                    text = "CADENCE TAPE #${review.periodKey}",
+                                                    text = "OCTAVE TAPE #${review.periodKey}",
                                                     style = MaterialTheme.typography.overline.copy(fontFamily = FontFamily.Monospace),
                                                     color = palette.accent,
                                                     fontWeight = FontWeight.Bold
@@ -2701,7 +2701,7 @@ private fun ReviewPosterStudioSlide(
                                         color = palette.subtleOnBg
                                     )
                                     Text(
-                                        text = "CADENCE",
+                                        text = "OCTAVE",
                                         style = MaterialTheme.typography.overline,
                                         fontWeight = FontWeight.Bold,
                                         color = palette.accent
@@ -3182,7 +3182,7 @@ internal fun renderRecapPosterBitmap(
             val pLeft = pad + 48f
             val pRight = w - pad - 48f
             var py = y + 72f
-            canvas.drawText("CADENCE TAPE #${summary.periodKey}", pLeft, py, accentPaint)
+            canvas.drawText("OCTAVE TAPE #${summary.periodKey}", pLeft, py, accentPaint)
             val sideW = monoPaint.measureText("SIDE A")
             canvas.drawText("SIDE A", pRight - sideW, py, monoPaint)
             py += 42f
@@ -3278,8 +3278,8 @@ internal fun renderRecapPosterBitmap(
     val footerY = h - 76f
     val footerLeft = if (summary.longestStreakDays > 1) "${summary.longestStreakDays}-day streak" else "${summary.uniqueTracksCount} unique tracks"
     canvas.drawText(footerLeft, pad, footerY, subPaint)
-    val brandWidth = accentPaint.measureText("CADENCE")
-    canvas.drawText("CADENCE", w - pad - brandWidth, footerY, accentPaint)
+    val brandWidth = accentPaint.measureText("OCTAVE")
+    canvas.drawText("OCTAVE", w - pad - brandWidth, footerY, accentPaint)
 
     return bitmap
 }

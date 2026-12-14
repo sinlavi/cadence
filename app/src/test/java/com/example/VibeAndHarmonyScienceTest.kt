@@ -11,9 +11,7 @@ import com.example.data.smart.SmartPlaylistEvaluator
 import com.example.player.AudioVibeAnalyzer
 import com.example.player.MusicalKeyInfo
 import com.example.player.QueueFlowOrganizer
-import com.example.player.QuickVibePreset
 import com.example.player.VibeAnalyzer
-import com.example.player.VibeRadioBlendMode
 import com.example.player.VibeRadioConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -187,23 +185,15 @@ class VibeAndHarmonyScienceTest {
         assertEquals(listOf(101L, 201L), flowed.take(2).map { it.id })
         assertTrue("Expected Solo Artist not repeated at index 2", flowed[2].artist != "Solo Artist")
 
-        // 4. Vibe Radio strictly excludes clashing BPM/Key
+        // 4. Artist Mood Radio picks only related tracks of seed's artist, ignoring key/BPM/genre
+        val artistMoodClose = track(105L, title = "Velvet Tears", artist = "A", genre = "Ambient", bpm = 176, musicalKey = "2A")
         val radio = QueueFlowOrganizer.buildVibeRadioTracks(
             seed = seed,
-            tracks = library,
-            config = VibeRadioConfig(
-                blendMode = VibeRadioBlendMode.STRICT_VIBE,
-                lockHarmonicKey = true,
-                lockTempo = true,
-                tempoTolerancePct = 10
-            )
+            tracks = library + artistMoodClose,
+            config = VibeRadioConfig(includeCollaborators = true, maxTracks = 10)
         )
-        assertEquals(101L, radio.first().track.id)
+        assertEquals(listOf(101L, 105L), radio.map { it.track.id })
         assertFalse(radio.any { it.track.id == 104L })
-
-        // 5. All home shelves return cohesive picks
-        val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(library, seedTrack = seed, limit = 4)
-        assertTrue(shelves.containsKey(QuickVibePreset.CLUB_GROOVE))
     }
 
     @Test
@@ -287,15 +277,12 @@ class VibeAndHarmonyScienceTest {
         assertFalse("Unscanned same-album sibling 303 must not leak into strict HARMONIC_SEED", 303L in smartIds)
         assertTrue(401L in smartIds && 402L in smartIds && 403L in smartIds && 404L in smartIds)
 
-        // 2. HARMONIC_MATCH top 5 prioritizes cross-album twins over same-album flooding
-        val harmonicMix = QueueFlowOrganizer.scoreQuickVibeCandidates(
-            preset = QuickVibePreset.HARMONIC_MATCH,
-            tracks = library,
-            seedTrack = seed,
-            limit = 5
-        )
-        val top5Ids = harmonicMix.map { it.track.id }.toSet()
-        val sameAlbumOthersInTop5 = harmonicMix.drop(1).count { it.track.album == "Shared LP" }
+        // 2. rankForHarmonicSeed top 5 prioritizes cross-album twins over same-album flooding
+        val harmonicTop5 = QueueFlowOrganizer.rankForHarmonicSeed(library, seed, applyDjFlow = false)
+            .filter { it.id != seed.id }
+            .take(5)
+        val top5Ids = harmonicTop5.map { it.id }.toSet()
+        val sameAlbumOthersInTop5 = harmonicTop5.count { it.album == "Shared LP" }
         assertTrue("Expected cross-album matches to dominate top 5 (sameAlbumOthers=$sameAlbumOthersInTop5)", sameAlbumOthersInTop5 <= 1)
         assertTrue(403L in top5Ids && 401L in top5Ids)
 
@@ -307,41 +294,7 @@ class VibeAndHarmonyScienceTest {
     }
 
     @Test
-    fun homeVibeShelves_omitSparseOrUnqualifiedShelvesWhenMinTracksNotMet() {
-        val electronicTracks = (1L..6L).map { id ->
-            track(
-                id = id,
-                title = "Club Pulse $id",
-                artist = "DJ $id",
-                genre = "House",
-                year = 2024,
-                bpm = 124,
-                musicalKey = "8A"
-            ).copy(format = "MP3", bitrateKbps = 192, playCount = 12)
-        }
-        val singleThrowbackAcoustic = track(
-            id = 50L,
-            title = "Old Acoustic Memory",
-            artist = "Folk Singer",
-            genre = "Acoustic",
-            year = 1998,
-            bpm = 82,
-            musicalKey = "5A"
-        ).copy(format = "FLAC", bitDepth = 24, sampleRateHz = 96_000, playCount = 1)
-
-        val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(
-            tracks = electronicTracks + singleThrowbackAcoustic,
-            limit = 15,
-            minTracks = 4
-        )
-        assertTrue(QuickVibePreset.CLUB_GROOVE in shelves)
-        assertFalse(QuickVibePreset.HI_RES_AUDIOPHILE in shelves)
-        assertFalse(QuickVibePreset.THROWBACK_CLASSICS in shelves)
-        assertFalse(QuickVibePreset.ACOUSTIC_UNPLUGGED in shelves)
-    }
-
-    @Test
-    fun harmonySearch_builderMatchesMoodTwinsAcrossDifferentKeysAndTempos() {
+    fun harmonySearch_builderMatchesCamelotAndBpmStrictlyWithoutVibe() {
         val seed = track(
             id = 600L,
             title = "Midnight Rain",
@@ -351,41 +304,48 @@ class VibeAndHarmonyScienceTest {
             bpm = 86,
             musicalKey = "5A" // Cm
         )
-        val moodTwinDiffKeyHalfTime = track(
+        val compatAdjacent = track(
             id = 601L,
-            title = "Velvet Tears",
+            title = "Sunrise Carnival",
             artist = "Artist 2",
-            genre = "Soul",
+            genre = "Pop",
             year = 2022,
-            bpm = 172, // double-time feel, Cm -> Dm (7A)
-            musicalKey = "7A"
+            bpm = 90, // within +-16% BPM & adjacent Camelot 6A
+            musicalKey = "6A"
         )
-        val moodTwinCloseBpmDiffKey = track(
+        val compatHalfDouble = track(
             id = 602L,
-            title = "Lonely Dusk",
+            title = "Double Time Energy",
             artist = "Artist 3",
-            genre = "Neo Soul",
+            genre = "Rock",
             year = 2020,
-            bpm = 96,
-            musicalKey = "1A" // Abm (non-adjacent key but shared nocturnal melancholic mood)
+            bpm = 172, // exact 2:1 double-time BPM & relative major 5B
+            musicalKey = "5B"
         )
-        val clash = track(
+        val badKeySameMood = track(
             id = 603L,
-            title = "Festival Banger",
+            title = "Dark Rain Tears",
             artist = "Artist 4",
-            genre = "Hardstyle",
-            year = 2023,
-            bpm = 150,
-            musicalKey = "8B"
+            genre = "R&B",
+            year = 2021,
+            bpm = 86, // matches BPM & mood, but non-compatible Camelot key 1A
+            musicalKey = "1A"
         )
-        val library = listOf(seed, moodTwinDiffKeyHalfTime, moodTwinCloseBpmDiffKey, clash)
+        val badBpmSameKey = track(
+            id = 604L,
+            title = "Fast Sprint",
+            artist = "Artist 5",
+            genre = "EDM",
+            year = 2023,
+            bpm = 135, // matches Camelot 5A, but incompatible BPM
+            musicalKey = "5A"
+        )
+        val library = listOf(seed, compatAdjacent, compatHalfDouble, badKeySameMood, badBpmSameKey)
 
         val baseRules = listOf(
             SmartCondition(id = "harmony_seed", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = ""),
-            SmartCondition(id = "harmony_vibe", field = SmartField.PRIMARY_VIBE, operator = SmartOperator.IS_ANY_OF, value = ""),
             SmartCondition(id = "harmony_key", field = SmartField.CAMELOT_KEY, operator = SmartOperator.IS_ANY_OF, value = ""),
-            SmartCondition(id = "harmony_bpm", field = SmartField.EFFECTIVE_BPM, operator = SmartOperator.BETWEEN, value = "0", secondValue = "220"),
-            SmartCondition(id = "harmony_energy", field = SmartField.VIBE_ENERGY, operator = SmartOperator.BETWEEN, value = "0", secondValue = "100")
+            SmartCondition(id = "harmony_bpm", field = SmartField.BPM, operator = SmartOperator.BETWEEN, value = "0", secondValue = "220")
         )
         val def = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
@@ -396,9 +356,10 @@ class VibeAndHarmonyScienceTest {
         )
         val matchedIds = SmartPlaylistEvaluator.evaluateInMemory(library, def).map { it.id }.toSet()
         assertTrue(600L in matchedIds)
-        assertTrue("Expected mood twin 601 in Harmony Search results", 601L in matchedIds)
-        assertTrue("Expected mood twin 602 in Harmony Search results", 602L in matchedIds)
-        assertFalse("Expected high-energy clash 603 excluded", 603L in matchedIds)
+        assertTrue("Expected adjacent Camelot & BPM match 601", 601L in matchedIds)
+        assertTrue("Expected relative Camelot & double-time BPM match 602", 602L in matchedIds)
+        assertFalse("Expected non-compatible key 603 excluded despite shared mood/genre", 603L in matchedIds)
+        assertFalse("Expected incompatible BPM 604 excluded despite shared key", 604L in matchedIds)
     }
 
     @Test

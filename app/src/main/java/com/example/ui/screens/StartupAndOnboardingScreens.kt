@@ -185,7 +185,7 @@ fun CadenceStartupLandingScreen(
                 Spacer(Modifier.height(CadenceSpacing.lg))
 
                 Text(
-                    text = "Cadence",
+                    text = "Octave",
                     style = MaterialTheme.typography.h4,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colors.onBackground
@@ -302,7 +302,7 @@ fun FirstTimeSetupScreen(
 
     val batteryStepIndex = 2
     val stepTitles = listOf(
-        "Welcome to Cadence",
+        "Welcome to Octave",
         "Music Locations & Storage",
         "Battery Optimization",
         "Home Layout",
@@ -418,7 +418,7 @@ fun FirstTimeSetupScreen(
                                     )
                                     Spacer(Modifier.height(CadenceSpacing.sm))
                                     Text(
-                                        text = "Let's configure which folders Cadence should scan, match your visual theme, and set up playback defaults in under a minute.",
+                                        text = "Let's configure which folders Octave should scan, match your visual theme, and set up playback defaults in under a minute.",
                                         style = MaterialTheme.typography.body2,
                                         color = ext.subtleText,
                                         textAlign = TextAlign.Center
@@ -476,7 +476,7 @@ fun FirstTimeSetupScreen(
                                     text = if (storageStatus.hasMediaReadPermission) {
                                         "Audio permission is granted (${storageStatus.summaryLabel})."
                                     } else {
-                                        "Grant audio storage permission so Cadence can play and tag tracks smoothly."
+                                        "Grant audio storage permission so Octave can play and tag tracks smoothly."
                                     },
                                     style = MaterialTheme.typography.body2,
                                     color = if (storageStatus.hasMediaReadPermission) MaterialTheme.colors.primary else ext.subtleText
@@ -523,9 +523,9 @@ fun FirstTimeSetupScreen(
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text = if (scanOnlyUserFolders) {
-                                            "Enabled: Cadence will only index the music folders you add below."
+                                            "Enabled: Octave will only index the music folders you add below."
                                         } else {
-                                            "Disabled: Cadence scans all audio folders on your device."
+                                            "Disabled: Octave scans all audio folders on your device."
                                         },
                                         style = MaterialTheme.typography.body2,
                                         color = ext.subtleText
@@ -735,9 +735,9 @@ fun FirstTimeSetupScreen(
 
                                     Text(
                                         text = if (batteryUnrestricted) {
-                                            "Cadence is exempt from battery throttling and background restrictions. Playback, crossfade, widgets, and library scans can run reliably with the screen off."
+                                            "Octave is exempt from battery throttling and background restrictions. Playback, crossfade, widgets, and library scans can run reliably with the screen off."
                                         } else {
-                                            "Android battery optimization can pause audio between tracks or kill background playback when the screen turns off. Set Cadence to Unrestricted before continuing."
+                                            "Android battery optimization can pause audio between tracks or kill background playback when the screen turns off. Set Octave to Unrestricted before continuing."
                                         },
                                         style = MaterialTheme.typography.body2,
                                         color = ext.subtleText
@@ -776,7 +776,7 @@ fun FirstTimeSetupScreen(
                                                 openedBatterySettingsOnce = true
                                                 if (!BackgroundReliabilityHelper.openBatteryOptimizationSettingsSafely(context)) {
                                                     batteryConfirmedByUser = true
-                                                    viewModel.showMessage("Open Android Settings -> Apps -> Cadence -> Battery -> Unrestricted.")
+                                                    viewModel.showMessage("Open Android Settings -> Apps -> Octave -> Battery -> Unrestricted.")
                                                 }
                                             },
                                             shape = setupButtonShape,
@@ -1153,7 +1153,7 @@ fun FirstTimeSetupScreen(
                         item {
                             SetupSwitchItem(
                                 title = "Auto-Scan Library on Launch",
-                                subtitle = "Automatically detect newly added audio files when opening Cadence",
+                                subtitle = "Automatically detect newly added audio files when opening Octave",
                                 checked = settings.autoScanOnLaunch,
                                 hPad = hPad,
                                 onCheckedChange = { v -> updateSettingsNow { it.copy(autoScanOnLaunch = v) } }

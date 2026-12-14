@@ -130,8 +130,7 @@ import com.example.data.metadata.MetadataLookupResult
 import com.example.data.tagger.BatchFieldSelection
 import com.example.data.tagger.ReadTagResult
 import com.example.data.tagger.TagWriteOutcome
-import com.example.player.VibeAnalyzer
-import com.example.player.TrackVibeProfile
+import com.example.player.MusicalKeyInfo
 import com.example.ui.components.CadenceAdaptiveTopBar
 import com.example.ui.components.CadenceAutocompleteDropdown
 import com.example.ui.components.CadenceButtonDefaults
@@ -958,7 +957,7 @@ fun TagEditorScreen(
                     },
                     onOpenVibeRadio = onOpenVibeRadio?.let { cb -> { cb(singleTrack.id) } },
                     onPlayHarmonicMix = {
-                        viewModel.playVibeMixForTrack(singleTrack)
+                        viewModel.playHarmonicMixForTrack(singleTrack)
                     },
                     onCopyText = { label, text ->
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -1657,24 +1656,11 @@ private fun TrackDetailsTabContent(
     var showRawContainerTags by remember { mutableStateOf(false) }
     var expandLyricsPreview by remember { mutableStateOf(false) }
 
-    val vibeProfile: TrackVibeProfile = remember(
-        track.id,
-        track.bpm,
-        track.musicalKey,
-        track.genre,
-        track.grouping,
-        tags.bpm,
-        tags.musicalKey,
-        tags.genre,
-        tags.grouping
-    ) {
-        val mergedTrack = track.copy(
-            bpm = tags.bpm.toIntOrNull()?.takeIf { it > 0 } ?: track.bpm,
-            musicalKey = tags.musicalKey.ifBlank { track.musicalKey },
-            genre = tags.genre.ifBlank { track.genre },
-            grouping = tags.grouping.ifBlank { track.grouping }
-        )
-        VibeAnalyzer.analyze(mergedTrack)
+    val effectiveTaggedBpm = remember(track.bpm, tags.bpm) {
+        (tags.bpm.toIntOrNull()?.takeIf { it > 0 } ?: track.bpm).takeIf { it in 35..260 } ?: 0
+    }
+    val effectiveTaggedKeyInfo = remember(track.musicalKey, tags.musicalKey) {
+        MusicalKeyInfo.parse(tags.musicalKey.ifBlank { track.musicalKey })
     }
 
     val displayBitrate = readResult?.bitrateKbps?.takeIf { it > 0 } ?: track.bitrateKbps
@@ -1830,15 +1816,13 @@ private fun TrackDetailsTabContent(
         Divider(color = ext.dividerColor, thickness = 0.6.dp)
         Spacer(Modifier.height(CadenceSpacing.sm))
 
-        // Full-Width Vibe & Musical Harmony Band
+        // Full-Width Musical Harmony & Tempo Band
         DetailGroupCard(
-            title = "Vibe & Musical Harmony",
-            icon = AppIcons.AutoAwesome,
+            title = "Musical Harmony & Tempo",
+            icon = AppIcons.Tune,
             horizontalPadding = hPad,
             trailingAction = {
-                val effectiveTaggedBpm = tags.bpm.toIntOrNull()?.takeIf { it > 0 } ?: track.bpm
-                val effectiveTaggedKey = tags.musicalKey.ifBlank { track.musicalKey }
-                if (effectiveTaggedBpm <= 0 || effectiveTaggedKey.isBlank()) {
+                if (effectiveTaggedBpm <= 0 || effectiveTaggedKeyInfo == null) {
                     TextButton(
                         onClick = onDetectVibe,
                         enabled = !isDetectingVibe,
@@ -1860,96 +1844,16 @@ private fun TrackDetailsTabContent(
                     .testTag("details_vibe_section"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Surface(
-                        color = MaterialTheme.colors.primary.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text(
-                            text = vibeProfile.primaryVibe.label,
-                            style = MaterialTheme.typography.caption,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colors.primary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (vibeProfile.genreFamily.isNotBlank() && vibeProfile.genreFamily != "general") {
-                        DetailSpecPill(
-                            text = vibeProfile.genreFamily.replace('_', ' ').replaceFirstChar { it.uppercase() }
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "${(vibeProfile.confidence * 100f).toInt()}% fit",
-                        style = MaterialTheme.typography.caption.tabular(),
-                        color = ext.subtleText
-                    )
-                }
-                Text(
-                    text = vibeProfile.primaryVibe.description,
-                    style = MaterialTheme.typography.caption,
-                    color = ext.subtleText
-                )
-
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val bpmDisplay = when {
-                        vibeProfile.hasTaggedBpm -> "${vibeProfile.effectiveBpm} BPM (Tagged)"
-                        vibeProfile.effectiveBpm > 0 -> "~${vibeProfile.effectiveBpm} BPM (Est.)"
-                        else -> "BPM Unknown"
-                    }
-                    DetailSpecPill(bpmDisplay, highlighted = vibeProfile.hasTaggedBpm)
+                    val bpmDisplay = if (effectiveTaggedBpm > 0) "$effectiveTaggedBpm BPM" else "BPM Unknown"
+                    DetailSpecPill(bpmDisplay, highlighted = effectiveTaggedBpm > 0)
                     DetailSpecPill(
-                        text = vibeProfile.keyInfo?.displayBadge ?: "Key Unknown",
-                        highlighted = vibeProfile.keyInfo != null
+                        text = effectiveTaggedKeyInfo?.displayBadge ?: "Key Unknown",
+                        highlighted = effectiveTaggedKeyInfo != null
                     )
-                }
-
-                val dimensions = listOf(
-                    "Energy" to vibeProfile.energy,
-                    "Mood (Valence)" to vibeProfile.valence,
-                    "Groove" to vibeProfile.groove,
-                    "Acousticness" to vibeProfile.acousticness,
-                    "Late Night" to vibeProfile.nocturnal
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    dimensions.forEach { (dimLabel, dimVal) ->
-                        val clamped = dimVal.coerceIn(0f, 1f)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = dimLabel,
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                modifier = Modifier.width(104.dp)
-                            )
-                            LinearProgressIndicator(
-                                progress = clamped,
-                                color = MaterialTheme.colors.primary,
-                                backgroundColor = ext.dividerColor.copy(alpha = 0.45f),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
-                            Text(
-                                text = "${(clamped * 100f).toInt()}%",
-                                style = MaterialTheme.typography.overline.tabular(),
-                                color = MaterialTheme.colors.onSurface,
-                                modifier = Modifier.width(34.dp)
-                            )
-                        }
-                    }
                 }
 
                 Row(
@@ -1981,7 +1885,7 @@ private fun TrackDetailsTabContent(
                         ) {
                             Icon(AppIcons.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel("VIBE RADIO")
+                            SingleLineButtonLabel("RADIO")
                         }
                     }
                 }

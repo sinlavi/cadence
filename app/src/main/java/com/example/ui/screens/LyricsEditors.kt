@@ -69,7 +69,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
@@ -928,17 +930,20 @@ internal fun TimelineSyncEditorContent(
         onShowMessage(sectionLabel ?: "Duplicated verse below.")
     }
 
+    var localLines by remember(trackId) { mutableStateOf(lines) }
+    var dragInitialLines by remember(trackId) { mutableStateOf<List<LrcLine>?>(null) }
+    var pendingCommitIds by remember(trackId) { mutableStateOf<List<String>?>(null) }
     val syncedCount = remember(lines) { lines.count { it.timeMs != null } }
-    val stanzaIndices = remember(lines) {
+    val stanzaIndices = remember(localLines) {
         val map = HashMap<Int, Pair<Int, Int>>()
         var sec = 0
         var i = 0
-        while (i < lines.size) {
-            if (lines[i].text.isNotBlank()) {
+        while (i < localLines.size) {
+            if (localLines[i].text.isNotBlank()) {
                 sec++
                 val start = i
                 var count = 0
-                while (i < lines.size && lines[i].text.isNotBlank()) {
+                while (i < localLines.size && localLines[i].text.isNotBlank()) {
                     count++
                     i++
                 }
@@ -949,19 +954,21 @@ internal fun TimelineSyncEditorContent(
         }
         map
     }
-
-    var dragUndoRecorded by remember(trackId) { mutableStateOf(false) }
+    LaunchedEffect(pendingCommitIds) {
+        if (pendingCommitIds != null) {
+            delay(600L)
+            pendingCommitIds = null
+        }
+    }
     val dragReorderState = rememberDragReorderListState(
         listState = syncListState,
-        itemKeys = { lines.map { it.id } },
+        itemKeys = { localLines.map { it.id } },
         onMove = { from, to ->
-            if (from in lines.indices && to in lines.indices && from != to) {
-                if (!dragUndoRecorded) {
-                    history.push(lines)
-                    lastTextEditLineId = null
-                    dragUndoRecorded = true
+            if (from in localLines.indices && to in localLines.indices && from != to) {
+                if (dragInitialLines == null) {
+                    dragInitialLines = localLines
                 }
-                val mutable = lines.toMutableList()
+                val mutable = localLines.toMutableList()
                 val moved = mutable.removeAt(from)
                 mutable.add(to, moved)
                 val nextFocus = when (selectedLineIdx) {
@@ -970,16 +977,32 @@ internal fun TimelineSyncEditorContent(
                     in to until from -> selectedLineIdx + 1
                     else -> selectedLineIdx
                 }
-                onUpdateLines(mutable)
+                localLines = mutable
                 if (mutable.isNotEmpty()) {
                     onSelectedLineIdxChange(nextFocus.coerceIn(0, mutable.lastIndex))
                 }
             }
         },
         onDragEnd = {
-            dragUndoRecorded = false
+            val initial = dragInitialLines
+            dragInitialLines = null
+            if (initial != null && localLines != initial) {
+                history.push(initial)
+                lastTextEditLineId = null
+                pendingCommitIds = localLines.map { it.id }
+                onUpdateLines(localLines)
+            }
         }
     )
+    LaunchedEffect(lines, dragReorderState.draggingKey) {
+        if (dragReorderState.draggingKey == null) {
+            val expectedIds = pendingCommitIds
+            if (expectedIds == null || lines.map { it.id } == expectedIds) {
+                pendingCommitIds = null
+                localLines = lines
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Single Sleek Status & Essential Actions Strip
@@ -1133,7 +1156,7 @@ internal fun TimelineSyncEditorContent(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = CadenceSpacing.xxl)
                 ) {
-                    itemsIndexed(lines, key = { _, l -> l.id }, contentType = { _, _ -> "lyric_sync_row" }) { idx, line ->
+                    itemsIndexed(localLines, key = { _, l -> l.id }, contentType = { _, _ -> "lyric_sync_row" }) { idx, line ->
                         val isFocused = idx == selectedLineIdx
                         val isLive = idx == activeLineIdx
                         val stanzaInfo = stanzaIndices[idx]
@@ -1145,10 +1168,10 @@ internal fun TimelineSyncEditorContent(
                                 .fillMaxWidth()
                                 .dragReorderItem(dragReorderState, line.id)
                         ) {
-                            if (stanzaInfo != null) {
+                            if (stanzaInfo != null && dragReorderState.draggingKey == null) {
                                 val (secNum, secCount) = stanzaInfo
-                                val verseRange = remember(lines, idx) {
-                                    LyricsEditorOps.findVerseRange(lines, idx)
+                                val verseRange = remember(localLines, idx) {
+                                    LyricsEditorOps.findVerseRange(localLines, idx)
                                 }
                                 Row(
                                     modifier = Modifier
@@ -1184,14 +1207,16 @@ internal fun TimelineSyncEditorContent(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { onSelectedLineIdxChange(idx) }
-                                        .padding(horizontal = CadenceSpacing.sm, vertical = 4.dp),
+                                        .padding(end = CadenceSpacing.sm, top = 4.dp, bottom = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     DragReorderHandle(
                                         reorderState = dragReorderState,
                                         itemKey = line.id,
                                         contentDescription = "Drag to move section break",
-                                        modifier = Modifier.testTag("sync_drag_handle_$idx")
+                                        modifier = Modifier
+                                            .padding(start = 4.dp)
+                                            .testTag("sync_drag_handle_$idx")
                                     )
                                     Divider(modifier = Modifier.weight(1f), color = ext.dividerColor)
                                     Text(
@@ -1202,7 +1227,7 @@ internal fun TimelineSyncEditorContent(
                                     Divider(modifier = Modifier.weight(1f), color = ext.dividerColor)
                                     IconButton(
                                         onClick = {
-                                            val (next, focus) = LyricsEditorOps.deleteSelectedLines(lines, setOf(idx))
+                                            val (next, focus) = LyricsEditorOps.deleteSelectedLines(localLines, setOf(idx))
                                             mutateLines(next, nextSelectedFocus = focus)
                                         },
                                         modifier = Modifier.size(34.dp)
@@ -1232,7 +1257,7 @@ internal fun TimelineSyncEditorContent(
                                     label = "sync_focus_bar_width"
                                 )
                                 val rowFocusScale by animateFloatAsState(
-                                    targetValue = if (isFocused || isLive) 1.012f else 1f,
+                                    targetValue = if (dragReorderState.draggingKey == null && (isFocused || isLive)) 1.012f else 1f,
                                     animationSpec = if (reduceMotion) snap() else CadenceMotion.crispSpring(),
                                     label = "sync_row_scale"
                                 )
@@ -1241,30 +1266,39 @@ internal fun TimelineSyncEditorContent(
                                     animationSpec = if (reduceMotion) snap() else tween(200, easing = CadenceMotion.DecelCurve),
                                     label = "sync_line_text_color"
                                 )
+                                val stripeColor = if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.secondary
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(IntrinsicSize.Min)
                                         .graphicsLayer {
                                             scaleX = rowFocusScale
                                             scaleY = rowFocusScale
                                             transformOrigin = TransformOrigin(0f, 0.5f)
                                         }
                                         .background(rowBgColor)
+                                        .drawBehind {
+                                            val w = focusBarWidth.toPx()
+                                            if (w > 0f) {
+                                                drawRect(color = stripeColor, size = Size(w, size.height))
+                                            }
+                                        }
                                         .clickable { onSelectedLineIdxChange(idx) }
-                                        .testTag("sync_line_row_$idx")
+                                        .testTag("sync_line_row_$idx"),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
+                                    DragReorderHandle(
+                                        reorderState = dragReorderState,
+                                        itemKey = line.id,
+                                        contentDescription = "Drag to reorder line ${idx + 1}",
                                         modifier = Modifier
-                                            .width(focusBarWidth)
-                                            .fillMaxHeight()
-                                            .background(if (isLive) MaterialTheme.colors.primary else MaterialTheme.colors.secondary)
+                                            .padding(start = 4.dp)
+                                            .testTag("sync_drag_handle_$idx")
                                     )
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(
-                                                start = CadenceSpacing.xs,
+                                                start = 4.dp,
                                                 end = CadenceSpacing.sm,
                                                 top = if (isFocused) 10.dp else 8.dp,
                                                 bottom = if (isFocused) 10.dp else 8.dp
@@ -1274,15 +1308,6 @@ internal fun TimelineSyncEditorContent(
                                             verticalAlignment = Alignment.Top,
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            DragReorderHandle(
-                                                reorderState = dragReorderState,
-                                                itemKey = line.id,
-                                                contentDescription = "Drag to reorder line ${idx + 1}",
-                                                modifier = Modifier
-                                                    .padding(top = 2.dp)
-                                                    .testTag("sync_drag_handle_$idx")
-                                            )
-
                                             Column(
                                                 modifier = Modifier
                                                     .weight(1f)

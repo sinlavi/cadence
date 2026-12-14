@@ -290,7 +290,7 @@ class LyricsOverlayService : Service() {
         }
 
         trackMetaView = TextView(this).apply {
-            text = "Cadence Lyrics"
+            text = "Octave Lyrics"
             setTextColor(resolvedSubtleArgb)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setTypeface(Typeface.DEFAULT, Typeface.BOLD)
@@ -815,7 +815,7 @@ class LyricsOverlayService : Service() {
         val desiredMeta = if (track != null) {
             if (track.artist.isNotBlank()) "${track.title} — ${track.artist}" else track.title
         } else {
-            "Cadence Lyrics"
+            "Octave Lyrics"
         }
         if (lastAppliedTrackMeta != desiredMeta) {
             lastAppliedTrackMeta = desiredMeta

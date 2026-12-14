@@ -758,10 +758,16 @@ fun resolveCadenceTonalPalette(
 
     val isCuratedPreset = themeConfig.presetId in CuratedThemePresetIds
 
+    val effectiveTonalStyle = if (useArt && themeConfig.tonalStyle == ThemeTonalStyle.MONOCHROME) {
+        ThemeTonalStyle.TONAL_SPOT
+    } else {
+        themeConfig.tonalStyle
+    }
+
     return buildMaterialYouPalette(
         seedPrimary = rawPrimary,
         seedSecondary = rawSecondary,
-        tonalStyle = themeConfig.tonalStyle,
+        tonalStyle = effectiveTonalStyle,
         effectiveDark = effectiveDark,
         isAmoled = isAmoled,
         customBackgroundHex = themeConfig.customBackgroundHex,

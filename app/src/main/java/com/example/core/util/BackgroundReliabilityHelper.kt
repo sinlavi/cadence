@@ -126,7 +126,7 @@ object BackgroundReliabilityHelper {
             "xiaomi", "redmi", "poco" ->
                 "On MIUI/HyperOS: Open App Info -> Battery saver -> choose 'No restrictions', and enable Autostart if playback stops when swiping recents."
             "samsung" ->
-                "On Samsung One UI: Open App Info -> Battery -> select 'Unrestricted', and ensure Cadence is not in Sleeping or Deep Sleeping apps."
+                "On Samsung One UI: Open App Info -> Battery -> select 'Unrestricted', and ensure Octave is not in Sleeping or Deep Sleeping apps."
             "oppo", "realme", "oneplus" ->
                 "On ColorOS/OxygenOS: Open App Info -> Battery usage -> allow 'Background activity' and 'Auto-launch'."
             "vivo", "iqoo" ->
@@ -134,7 +134,7 @@ object BackgroundReliabilityHelper {
             "huawei", "honor" ->
                 "On EMUI/MagicOS: Open App Info -> Battery -> App launch -> set to 'Manage manually' with Auto-launch & Run in background enabled."
             else ->
-                "Open Battery Settings or App Info -> Battery and choose 'Unrestricted' so Android does not pause Cadence during screen-off or Battery Saver mode."
+                "Open Battery Settings or App Info -> Battery and choose 'Unrestricted' so Android does not pause Octave during screen-off or Battery Saver mode."
         }
     }
 }

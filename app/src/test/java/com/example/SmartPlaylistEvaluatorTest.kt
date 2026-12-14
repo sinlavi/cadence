@@ -236,7 +236,7 @@ class SmartPlaylistEvaluatorTest {
     }
 
     @Test
-    fun evaluateInMemory_supportsVibeSmartFieldsAndFlagsInMemoryRequirement() {
+    fun evaluateInMemory_supportsHarmonicSmartFieldsAndFlagsInMemoryRequirement() {
         val nowMs = 1_750_000_000_000L
         val clubTrack = com.example.data.db.TrackEntity(
             id = 10L,
@@ -245,49 +245,46 @@ class SmartPlaylistEvaluatorTest {
             artist = "DJ Pulse",
             genre = "Techno",
             bpm = 136,
-            musicalKey = "F#m",
+            musicalKey = "F#m", // 11A
             durationMs = 240_000L
         )
-        val lateNightTrack = com.example.data.db.TrackEntity(
+        val doubleTimeTrack = com.example.data.db.TrackEntity(
             id = 11L,
             contentUri = "content://media/11",
             title = "Midnight Rain",
             artist = "Chill Artist",
             genre = "Lo-Fi",
-            bpm = 78,
-            musicalKey = "Am",
+            bpm = 68, // half-time of 136 -> effective BPM or half/double match
+            musicalKey = "Am", // 8A
             durationMs = 200_000L
         )
 
-        val vibeDef = SmartPlaylistDefinition(
+        val harmonicDef = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
-                id = "vibe_group",
+                id = "harmonic_group",
                 combinator = SmartCombinator.ALL,
                 conditions = listOf(
-                    SmartCondition("v1", SmartField.PRIMARY_VIBE, SmartOperator.EQUALS, "High Energy"),
                     SmartCondition("v2", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, "11A, 12A"),
                     SmartCondition("v3", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "130", "142"),
-                    SmartCondition("v4", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "70"),
-                    SmartCondition("v5", SmartField.VIBE_GROOVE, SmartOperator.GREATER_EQUAL, "60"),
-                    SmartCondition("v6", SmartField.VIBE_NOCTURNAL, SmartOperator.LESS_EQUAL, "70")
+                    SmartCondition("v4", SmartField.GENRE, SmartOperator.EQUALS, "Techno")
                 )
             )
         )
-        assertTrue(SmartPlaylistEvaluator.requiresInMemoryEvaluation(vibeDef))
-        val matches = SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, lateNightTrack), vibeDef, nowMs)
+        assertTrue(SmartPlaylistEvaluator.requiresInMemoryEvaluation(harmonicDef))
+        val matches = SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, doubleTimeTrack), harmonicDef, nowMs)
         assertEquals(listOf(10L), matches.map { it.id })
 
         val nightDef = SmartPlaylistDefinition(
             rootGroup = SmartRuleGroup(
                 id = "night_group",
                 conditions = listOf(
-                    SmartCondition("n1", SmartField.PRIMARY_VIBE, SmartOperator.CONTAINS, "Late Night"),
+                    SmartCondition("n1", SmartField.GENRE, SmartOperator.CONTAINS, "Lo-Fi"),
                     SmartCondition("n2", SmartField.CAMELOT_KEY, SmartOperator.EQUALS, "8A"),
-                    SmartCondition("n3", SmartField.VIBE_NOCTURNAL, SmartOperator.GREATER_EQUAL, "70")
+                    SmartCondition("n3", SmartField.BPM, SmartOperator.BETWEEN, "60", "85")
                 )
             )
         )
-        assertEquals(listOf(11L), SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, lateNightTrack), nightDef, nowMs).map { it.id })
+        assertEquals(listOf(11L), SmartPlaylistEvaluator.evaluateInMemory(listOf(clubTrack, doubleTimeTrack), nightDef, nowMs).map { it.id })
     }
 
     @Test
@@ -318,10 +315,9 @@ class SmartPlaylistEvaluatorTest {
                 id = "smart_search_root",
                 combinator = SmartCombinator.ALL,
                 conditions = listOf(
-                    SmartCondition("harmony_vibe", SmartField.PRIMARY_VIBE, SmartOperator.IS_ANY_OF, ""),
+                    SmartCondition("harmony_seed", SmartField.HARMONIC_SEED, SmartOperator.EQUALS, ""),
                     SmartCondition("harmony_key", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, ""),
-                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.GREATER_EQUAL, "0"),
-                    SmartCondition("harmony_energy", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "0")
+                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "0", "220")
                 )
             )
         )
@@ -332,10 +328,9 @@ class SmartPlaylistEvaluatorTest {
         val narrowedDef = defaultHarmonyDef.copy(
             rootGroup = defaultHarmonyDef.rootGroup.copy(
                 conditions = listOf(
-                    SmartCondition("harmony_vibe", SmartField.PRIMARY_VIBE, SmartOperator.IS_ANY_OF, ""),
+                    SmartCondition("harmony_seed", SmartField.HARMONIC_SEED, SmartOperator.EQUALS, ""),
                     SmartCondition("harmony_key", SmartField.CAMELOT_KEY, SmartOperator.IS_ANY_OF, "8A, 7A, 9A, 8B"),
-                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "120", "130"),
-                    SmartCondition("harmony_energy", SmartField.VIBE_ENERGY, SmartOperator.GREATER_EQUAL, "0")
+                    SmartCondition("harmony_bpm", SmartField.EFFECTIVE_BPM, SmartOperator.BETWEEN, "120", "130")
                 )
             )
         )

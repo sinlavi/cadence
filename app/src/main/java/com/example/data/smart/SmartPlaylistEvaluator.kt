@@ -59,14 +59,8 @@ object SmartPlaylistEvaluator {
 
     private val COMPUTED_VIBE_FIELDS = setOf(
         SmartField.HARMONIC_SEED,
-        SmartField.PRIMARY_VIBE,
         SmartField.CAMELOT_KEY,
-        SmartField.EFFECTIVE_BPM,
-        SmartField.VIBE_ENERGY,
-        SmartField.VIBE_VALENCE,
-        SmartField.VIBE_GROOVE,
-        SmartField.VIBE_ACOUSTICNESS,
-        SmartField.VIBE_NOCTURNAL
+        SmartField.EFFECTIVE_BPM
     )
 
     fun requiresInMemoryEvaluation(definition: SmartPlaylistDefinition): Boolean =
@@ -322,114 +316,36 @@ object SmartPlaylistEvaluator {
                     val seedId = cc.needle.toLongOrNull() ?: return true
                     val seedTrack = trackById?.get(seedId) ?: return false
                     if (track.id == seedTrack.id) return true
-                    val seedProfile = resolveVibeProfile(seedTrack, vibeCache)
-                    val candProfile = resolveVibeProfile(track, vibeCache)
-                    val keyCompat = MusicalKeyInfo.harmonicCompatibility(seedProfile.keyInfo, candProfile.keyInfo)
-                    val bpmCompat = VibeAnalyzer.tempoCompatibility(seedProfile.effectiveBpm, candProfile.effectiveBpm)
-                    val vibeDist = VibeAnalyzer.vibeVectorDistance(seedProfile, candProfile)
-                    val cohesion = VibeAnalyzer.cohesionScore(seedProfile, candProfile)
-                    val sameAlbum = seedTrack.album.isNotBlank() &&
-                        track.album.isNotBlank() &&
-                        !seedTrack.album.equals("Unknown Album", ignoreCase = true) &&
-                        seedTrack.album.equals(track.album, ignoreCase = true)
-                    val sameAlbumUnverified = sameAlbum &&
-                        candProfile.keyInfo == null &&
-                        !candProfile.hasTaggedBpm
-                    if (sameAlbumUnverified && (seedProfile.keyInfo != null || seedProfile.hasTaggedBpm)) {
-                        return false
+
+                    val seedKey = MusicalKeyInfo.parse(seedTrack.musicalKey)
+                    val candKey = MusicalKeyInfo.parse(track.musicalKey)
+                    val seedBpm = seedTrack.bpm.takeIf { it in 35..260 } ?: 0
+                    val candBpm = track.bpm.takeIf { it in 35..260 } ?: 0
+
+                    if ((seedKey == null && seedBpm == 0) || (candKey == null && candBpm == 0)) return false
+                    val hasKeyPair = seedKey != null && candKey != null
+                    val hasBpmPair = seedBpm > 0 && candBpm > 0
+                    if (!hasKeyPair && !hasBpmPair) return false
+
+                    val broadMode = cond.operator == SmartOperator.IS_ANY_OF
+                    if (hasKeyPair) {
+                        val compat = MusicalKeyInfo.harmonicCompatibility(seedKey, candKey)
+                        val minCompat = if (broadMode) -6.0 else 12.0
+                        if (compat < minCompat) return false
                     }
-
-                    val dEnergy = kotlin.math.abs(seedProfile.energy - candProfile.energy)
-                    val dValence = kotlin.math.abs(seedProfile.valence - candProfile.valence)
-                    val dNocturnal = kotlin.math.abs(seedProfile.nocturnal - candProfile.nocturnal)
-                    val dAcoustic = kotlin.math.abs(seedProfile.acousticness - candProfile.acousticness)
-
-                    return if (cond.operator == SmartOperator.IS_ANY_OF) {
-                        val keyOk = when {
-                            seedProfile.keyInfo == null -> true
-                            candProfile.keyInfo != null -> keyCompat >= 12.0
-                            sameAlbum -> false
-                            else -> cohesion >= 0.58f
-                        }
-                        val bpmOk = seedProfile.effectiveBpm <= 0 || candProfile.effectiveBpm <= 0 || bpmCompat >= 6.0
-                        val vibeOk = cohesion >= 0.54f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.35f)
-                        val harmonicPath = keyOk && bpmOk && vibeOk
-
-                        val noTempoExplosion = !seedProfile.hasTaggedBpm || !candProfile.hasTaggedBpm || bpmCompat >= -8.0
-                        val moodTwinPath = !sameAlbumUnverified &&
-                            vibeDist <= 0.27f &&
-                            dEnergy <= 0.25f &&
-                            dValence <= 0.28f &&
-                            dNocturnal <= 0.32f &&
-                            noTempoExplosion
-
-                        harmonicPath || moodTwinPath
-                    } else {
-                        val keyOk = when {
-                            seedProfile.keyInfo == null -> true
-                            candProfile.keyInfo != null -> keyCompat >= 16.0
-                            sameAlbum -> false
-                            else -> candProfile.hasTaggedBpm && bpmCompat >= 16.0 && cohesion >= 0.70f
-                        }
-                        val bpmOk = when {
-                            seedProfile.effectiveBpm <= 0 -> true
-                            candProfile.hasTaggedBpm -> bpmCompat >= 12.0
-                            seedProfile.hasTaggedBpm && sameAlbum -> false
-                            candProfile.effectiveBpm > 0 -> bpmCompat >= 14.0 && cohesion >= 0.64f
-                            else -> cohesion >= 0.70f
-                        }
-                        val vibeOk = cohesion >= 0.60f && (seedProfile.primaryVibe == candProfile.primaryVibe || vibeDist <= 0.30f)
-                        val harmonicPath = keyOk && bpmOk && vibeOk
-
-                        // Psychoacoustic Feel Twin path: surfaces tracks with virtually identical emotional feel
-                        // even when their tonal key isn't strictly adjacent or tempo sits slightly outside DJ beatmatch range.
-                        val noTempoClash = !seedProfile.hasTaggedBpm || !candProfile.hasTaggedBpm || bpmCompat >= -8.0
-                        val noExtremeTritoneGap = seedProfile.keyInfo == null ||
-                            candProfile.keyInfo == null ||
-                            keyCompat > -14.0 ||
-                            vibeDist <= 0.14f
-                        val moodTwinPath = !sameAlbumUnverified &&
-                            vibeDist <= 0.22f &&
-                            dEnergy <= 0.22f &&
-                            dValence <= 0.24f &&
-                            dNocturnal <= 0.28f &&
-                            dAcoustic <= 0.34f &&
-                            noTempoClash &&
-                            noExtremeTritoneGap
-
-                        harmonicPath || moodTwinPath
+                    if (hasBpmPair) {
+                        val directDiff = kotlin.math.abs(seedBpm - candBpm).toDouble() / seedBpm
+                        val halfDiff = kotlin.math.abs(seedBpm - candBpm * 2).toDouble() / seedBpm
+                        val dblDiff = kotlin.math.abs(seedBpm * 2 - candBpm).toDouble() / (seedBpm * 2)
+                        val directTol = if (broadMode) 0.25 else 0.18
+                        val halfDblTol = if (broadMode) 0.16 else 0.12
+                        val bpmOk = directDiff <= directTol || halfDiff <= halfDblTol || dblDiff <= halfDblTol
+                        if (!bpmOk) return false
                     }
-                }
-                if (cond.field == SmartField.PRIMARY_VIBE) {
-                    val profile = resolveVibeProfile(track, vibeCache)
-                    val needle = cc.needle
-                    val candidates = listOf(
-                        profile.primaryVibe.shortLabel,
-                        profile.primaryVibe.label,
-                        profile.primaryVibe.name
-                    )
-                    return when (cond.operator) {
-                        SmartOperator.CONTAINS -> needle.isEmpty() || candidates.any { it.contains(needle, ignoreCase = true) }
-                        SmartOperator.NOT_CONTAINS -> needle.isNotEmpty() && candidates.none { it.contains(needle, ignoreCase = true) }
-                        SmartOperator.EQUALS -> candidates.any { it.equals(needle, ignoreCase = true) }
-                        SmartOperator.NOT_EQUALS -> candidates.none { it.equals(needle, ignoreCase = true) }
-                        SmartOperator.STARTS_WITH -> candidates.any { it.startsWith(needle, ignoreCase = true) }
-                        SmartOperator.ENDS_WITH -> candidates.any { it.endsWith(needle, ignoreCase = true) }
-                        SmartOperator.IS_ANY_OF -> {
-                            val tokens = cc.tokenList
-                            tokens.isEmpty() || tokens.any { tok -> candidates.any { it.equals(tok, ignoreCase = true) } }
-                        }
-                        SmartOperator.IS_NONE_OF -> {
-                            val tokens = cc.tokenList
-                            tokens.isEmpty() || tokens.none { tok -> candidates.any { it.equals(tok, ignoreCase = true) } }
-                        }
-                        SmartOperator.IS_EMPTY -> false
-                        SmartOperator.IS_NOT_EMPTY -> true
-                        else -> candidates.any { it.contains(needle, ignoreCase = true) }
-                    }
+                    return true
                 }
                 if (cond.field == SmartField.CAMELOT_KEY) {
-                    val keyInfo = resolveVibeProfile(track, vibeCache).keyInfo
+                    val keyInfo = MusicalKeyInfo.parse(track.musicalKey)
                     val hay = keyInfo?.camelotCode.orEmpty()
                     val needle = cc.needle
                     val normalizedNeedle = MusicalKeyInfo.parse(needle)?.camelotCode ?: needle.uppercase()
@@ -583,11 +499,6 @@ object SmartPlaylistEvaluator {
                 else (nowMs - track.lastPlayedAt) / 86_400_000.0
             }
             SmartField.EFFECTIVE_BPM -> resolveVibeProfile(track, vibeCache).effectiveBpm.toDouble()
-            SmartField.VIBE_ENERGY -> (resolveVibeProfile(track, vibeCache).energy * 100f).roundToInt().toDouble()
-            SmartField.VIBE_VALENCE -> (resolveVibeProfile(track, vibeCache).valence * 100f).roundToInt().toDouble()
-            SmartField.VIBE_GROOVE -> (resolveVibeProfile(track, vibeCache).groove * 100f).roundToInt().toDouble()
-            SmartField.VIBE_ACOUSTICNESS -> (resolveVibeProfile(track, vibeCache).acousticness * 100f).roundToInt().toDouble()
-            SmartField.VIBE_NOCTURNAL -> (resolveVibeProfile(track, vibeCache).nocturnal * 100f).roundToInt().toDouble()
             else -> 0.0
         }
     }
@@ -1046,14 +957,8 @@ object SmartPlaylistEvaluator {
             SmartField.DATE_MODIFIED_DAYS_AGO -> "(($nowSec - dateModifiedSec) / 86400.0)"
             SmartField.LAST_PLAYED_DAYS_AGO -> "(CASE WHEN lastPlayedAt = 0 THEN 999999.0 ELSE (($nowMs - lastPlayedAt) / 86400000.0) END)"
             SmartField.HARMONIC_SEED -> "id"
-            SmartField.PRIMARY_VIBE -> "grouping"
             SmartField.CAMELOT_KEY -> "musicalKey"
             SmartField.EFFECTIVE_BPM -> "bpm"
-            SmartField.VIBE_ENERGY,
-            SmartField.VIBE_VALENCE,
-            SmartField.VIBE_GROOVE,
-            SmartField.VIBE_ACOUSTICNESS,
-            SmartField.VIBE_NOCTURNAL -> "0"
         }
     }
 

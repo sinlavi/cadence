@@ -536,7 +536,7 @@ class PerformanceBenchmarkTest {
 
         // Warmup JIT
         repeat(100) { VibeAnalyzer.analyze(tracks[it]) }
-        QueueFlowOrganizer.scoreAllHomeVibeShelves(tracks.take(300), seedTrack = seed, recentSeeds = recent, limit = 15)
+        QueueFlowOrganizer.rankForHarmonicSeed(tracks.take(300), seedTrack = seed, applyDjFlow = false)
         QueueFlowOrganizer.buildVibeRadioTracks(seed, tracks.take(300), VibeRadioConfig(maxTracks = 40))
 
         VibeAnalyzer.clearCaches()
@@ -554,8 +554,8 @@ class PerformanceBenchmarkTest {
         val warm4kMs = (System.nanoTime() - t0) / 1_000_000.0
 
         t0 = System.nanoTime()
-        val shelves = QueueFlowOrganizer.scoreAllHomeVibeShelves(tracks, seedTrack = seed, recentSeeds = recent, limit = 15)
-        val shelves12Ms = (System.nanoTime() - t0) / 1_000_000.0
+        val harmonicRanked = QueueFlowOrganizer.rankForHarmonicSeed(tracks, seedTrack = seed, applyDjFlow = false)
+        val harmonicRankMs = (System.nanoTime() - t0) / 1_000_000.0
 
         t0 = System.nanoTime()
         val radio = QueueFlowOrganizer.buildVibeRadioTracks(seed, tracks, VibeRadioConfig(maxTracks = 40))
@@ -585,15 +585,15 @@ class PerformanceBenchmarkTest {
         val audioFftMs = (System.nanoTime() - t0) / 1_000_000.0
 
         println(
-            "[BENCHMARK_VIBE] analyze4kCold=${"%.2f".format(cold4kMs)}ms | " +
+            "[BENCHMARK_HARMONY] analyze4kCold=${"%.2f".format(cold4kMs)}ms | " +
                 "analyze4kWarm=${"%.2f".format(warm4kMs)}ms | " +
-                "all12HomeShelves4k=${"%.2f".format(shelves12Ms)}ms | " +
-                "vibeRadio4k=${"%.2f".format(radioMs)}ms | " +
+                "harmonicRank4k=${"%.2f".format(harmonicRankMs)}ms | " +
+                "radio4k=${"%.2f".format(radioMs)}ms | " +
                 "djFlow100=${"%.2f".format(djFlow100Ms)}ms | " +
                 "audioFft10s=${"%.2f".format(audioFftMs)}ms " +
-                "(guards=shelves:${shelves.size},radio:${radio.size},flow:${flowed.size},bpm:${audioSig.bpm},key:${audioSig.musicalKey},sum:${"%.1f".format(vibeSum)})"
+                "(guards=ranked:${harmonicRanked.size},radio:${radio.size},flow:${flowed.size},bpm:${audioSig.bpm},key:${audioSig.musicalKey},sum:${"%.1f".format(vibeSum)})"
         )
-        assertTrue(shelves.isNotEmpty() && radio.isNotEmpty() && flowed.size == 100 && audioSig.bpm in 116..124)
+        assertTrue(harmonicRanked.isNotEmpty() && radio.isNotEmpty() && flowed.size == 100 && audioSig.bpm in 116..124)
     }
 }
 

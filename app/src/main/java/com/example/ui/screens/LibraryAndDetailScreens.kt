@@ -3363,6 +3363,7 @@ fun TrackCollectionDetailScreen(
                                                     Row(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
+                                                            .background(MaterialTheme.colors.surface)
                                                             .dragReorderItem(reorderState, row.uid),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {

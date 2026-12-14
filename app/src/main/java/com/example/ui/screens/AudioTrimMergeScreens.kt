@@ -1233,14 +1233,16 @@ fun AudioMergerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = hPad, vertical = 8.dp),
+                                    .padding(end = hPad, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                             DragReorderHandle(
                                 reorderState = reorderState,
                                 itemKey = item.uid,
                                 contentDescription = "Drag to reorder ${item.track.title}",
-                                modifier = Modifier.testTag("merger_drag_${idx}")
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("merger_drag_${idx}")
                             )
                             Text(
                                 text = "${idx + 1}",

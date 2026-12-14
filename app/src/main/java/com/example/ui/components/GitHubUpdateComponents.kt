@@ -83,7 +83,7 @@ fun rememberGitHubApkInstallerActions(viewModel: MainViewModel): Pair<(File) -> 
                     viewModel.container.githubUpdateManager.buildUnknownSourcesSettingsIntent()
                 )
             }.onFailure {
-                viewModel.showMessage("Enable 'Install unknown apps' for Cadence in system settings.")
+                viewModel.showMessage("Enable 'Install unknown apps' for Octave in system settings.")
             }
         } else {
             runCatching {
@@ -358,7 +358,7 @@ fun GitHubUpdateStatusSection(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "APK downloaded. Enable 'Allow from this source' in Android Settings so Cadence can launch the installer.",
+                            text = "APK downloaded. Enable 'Allow from this source' in Android Settings so Octave can launch the installer.",
                             style = MaterialTheme.typography.body2,
                             color = ext.subtleText
                         )
@@ -637,7 +637,7 @@ fun AppUpdateStatusDialog(
                         is GitHubUpdateState.Downloading -> "Downloading Update"
                         is GitHubUpdateState.ReadyToInstall -> "Ready to Install"
                         is GitHubUpdateState.PermissionRequired -> "Permission Needed"
-                        is GitHubUpdateState.UpToDate -> "Cadence Is Up to Date"
+                        is GitHubUpdateState.UpToDate -> "Octave Is Up to Date"
                         is GitHubUpdateState.Checking -> "Checking GitHub..."
                         is GitHubUpdateState.Error -> "Update Check Failed"
                         is GitHubUpdateState.Idle -> "GitHub Updates"
@@ -724,7 +724,7 @@ fun AppUpdateStatusDialog(
                     }
                     is GitHubUpdateState.PermissionRequired -> {
                         Text(
-                            "Allow 'Install unknown apps' for Cadence to install ${updateState.release.tagName}.",
+                            "Allow 'Install unknown apps' for Octave to install ${updateState.release.tagName}.",
                             style = MaterialTheme.typography.body2
                         )
                     }

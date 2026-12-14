@@ -83,7 +83,7 @@ object DefaultPlayerHelper {
         )
 
         val statusLabel = when {
-            roleHeld || resolvedPackage == ownPackage -> "Cadence (Active Default)"
+            roleHeld || resolvedPackage == ownPackage -> "Octave (Active Default)"
             plan is DefaultPlayerPlan.ClearOtherAppDefaults -> plan.appLabel
             else -> "Not set (System picker)"
         }

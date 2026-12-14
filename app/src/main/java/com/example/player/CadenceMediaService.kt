@@ -130,6 +130,11 @@ class CadenceMediaService : MediaLibraryService() {
     private var noisyReceiverRegistered = false
     private var widgetSyncReceiverRegistered = false
     private var screenStateReceiverRegistered = false
+    private var volumeReceiverRegistered = false
+    private var volumeObserverRegistered = false
+    private var audioManager: AudioManager? = null
+    private var lastObservedMusicVolume: Int = -1
+    private var lastObservedMusicMuted: Boolean = false
     private var notificationProvider: CadenceMediaNotificationProvider? = null
 
     private fun isAiBufferingActive(): Boolean =
@@ -450,6 +455,69 @@ class CadenceMediaService : MediaLibraryService() {
         }
     }
 
+    private val volumeChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == VOLUME_CHANGED_ACTION) {
+                val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, AudioManager.STREAM_MUSIC)
+                if (streamType == AudioManager.STREAM_MUSIC) {
+                    handleMediaVolumeChanged()
+                }
+            }
+        }
+    }
+
+    private val volumeContentObserver = object : android.database.ContentObserver(
+        android.os.Handler(android.os.Looper.getMainLooper())
+    ) {
+        override fun onChange(selfChange: Boolean) {
+            super.onChange(selfChange)
+            handleMediaVolumeChanged()
+        }
+    }
+
+    private fun readCurrentMusicVolumeAndMute(): Pair<Int, Boolean> {
+        val am = audioManager ?: return 1 to false
+        val vol = runCatching { am.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(1)
+        val muted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { am.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(vol <= 0)
+        } else {
+            vol <= 0
+        }
+        return vol to muted
+    }
+
+    private fun syncObservedMusicVolume() {
+        val (vol, muted) = readCurrentMusicVolumeAndMute()
+        lastObservedMusicVolume = vol
+        lastObservedMusicMuted = muted
+    }
+
+    private fun handleMediaVolumeChanged() {
+        val (newVol, newMuted) = readCurrentMusicVolumeAndMute()
+        val prevVol = lastObservedMusicVolume
+        val prevMuted = lastObservedMusicMuted
+        lastObservedMusicVolume = newVol
+        lastObservedMusicMuted = newMuted
+
+        if (!::player.isInitialized) return
+        val isActive = player.isPlaying || isAiBufferingActive()
+        if (!VolumeZeroAutoPausePolicy.shouldPauseOnVolumeDrop(
+                enabled = latestSettings.pauseOnVolumeZero,
+                isPlayingOrBuffering = isActive,
+                prevVolume = prevVol,
+                prevMuted = prevMuted,
+                newVolume = newVol,
+                newMuted = newMuted
+            )
+        ) {
+            return
+        }
+        clearAiBufferingState()
+        player.pause()
+        sessionPlayer?.notifyBufferingStateChanged()
+        pushWidgetSnapshot()
+    }
+
     private val widgetSyncReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != CadenceWidgetUpdater.ACTION_SERVICE_WIDGET_SYNC) return
@@ -748,6 +816,7 @@ class CadenceMediaService : MediaLibraryService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    syncObservedMusicVolume()
                     startWidgetTickerLoop()
                     startPositionCheckpointLoop()
                 } else {
@@ -757,6 +826,10 @@ class CadenceMediaService : MediaLibraryService() {
                     container.realtimeSpectrumAudioProcessor.clearSpectrum()
                 }
                 pushWidgetSnapshot()
+            }
+
+            override fun onDeviceVolumeChanged(volume: Int, muted: Boolean) {
+                handleMediaVolumeChanged()
             }
 
             override fun onPositionDiscontinuity(
@@ -877,6 +950,25 @@ class CadenceMediaService : MediaLibraryService() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         isScreenInteractive = pm?.isInteractive ?: true
         syncScreenStateReceiver()
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        syncObservedMusicVolume()
+        val volumeFilter = IntentFilter(VOLUME_CHANGED_ACTION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(volumeChangeReceiver, volumeFilter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(volumeChangeReceiver, volumeFilter)
+        }
+        volumeReceiverRegistered = true
+        runCatching {
+            contentResolver.registerContentObserver(
+                Settings.System.CONTENT_URI,
+                true,
+                volumeContentObserver
+            )
+            volumeObserverRegistered = true
+        }
 
         observeSettingsAndRestoreQueue()
         observeLiveNeuralStemSession()
@@ -1745,6 +1837,12 @@ class CadenceMediaService : MediaLibraryService() {
         if (screenStateReceiverRegistered) {
             runCatching { unregisterReceiver(screenStateReceiver) }
         }
+        if (volumeReceiverRegistered) {
+            runCatching { unregisterReceiver(volumeChangeReceiver) }
+        }
+        if (volumeObserverRegistered) {
+            runCatching { contentResolver.unregisterContentObserver(volumeContentObserver) }
+        }
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -1972,7 +2070,7 @@ class CadenceMediaService : MediaLibraryService() {
                 .setMediaId(ROOT_ID)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle("Cadence Library")
+                        .setTitle("Octave Library")
                         .setIsBrowsable(true)
                         .setIsPlayable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED)
@@ -2112,6 +2210,22 @@ class CadenceMediaService : MediaLibraryService() {
         const val CMD_CANCEL_AI_BUFFERING = "com.example.CMD_CANCEL_AI_BUFFERING"
         const val CMD_NOTIFY_SEEK_TARGET = "com.example.CMD_NOTIFY_SEEK_TARGET"
         const val CMD_NOTIF_CLOSE = "com.example.CMD_NOTIF_CLOSE"
+        const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+    }
+}
+
+internal object VolumeZeroAutoPausePolicy {
+    fun shouldPauseOnVolumeDrop(
+        enabled: Boolean,
+        isPlayingOrBuffering: Boolean,
+        prevVolume: Int,
+        prevMuted: Boolean,
+        newVolume: Int,
+        newMuted: Boolean
+    ): Boolean {
+        if (!enabled || !isPlayingOrBuffering) return false
+        return (newVolume <= 0 && prevVolume > 0) || (newMuted && !prevMuted)
     }
 }
 

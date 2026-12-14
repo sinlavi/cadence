@@ -1,12 +1,22 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -24,6 +34,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.model.HomeShortcutItem
@@ -44,6 +56,9 @@ import com.example.data.db.TrackEntity
 import com.example.data.preferences.AppSettingsSnapshot
 import com.example.data.scanner.LibraryScanner
 import com.example.ui.components.CadenceLibraryPickerScreen
+import com.example.ui.components.DragReorderHandle
+import com.example.ui.components.dragReorderItem
+import com.example.ui.components.rememberDragReorderListState
 import com.example.ui.screens.LyricsScreen
 import com.example.ui.screens.NowPlayingScreen
 import com.example.ui.screens.QueueScreen
@@ -510,10 +525,8 @@ class UserRequestedFixesTest {
                             conditions = listOf(
                                 SmartCondition(id = "seed", field = SmartField.HARMONIC_SEED, operator = SmartOperator.EQUALS, value = ""),
                                 SmartCondition(id = "artist", field = SmartField.ARTIST, operator = SmartOperator.CONTAINS, value = ""),
-                                SmartCondition(id = "vibe", field = SmartField.PRIMARY_VIBE, operator = SmartOperator.EQUALS, value = ""),
                                 SmartCondition(id = "key", field = SmartField.CAMELOT_KEY, operator = SmartOperator.EQUALS, value = ""),
-                                SmartCondition(id = "bpm", field = SmartField.EFFECTIVE_BPM, operator = SmartOperator.BETWEEN, value = ""),
-                                SmartCondition(id = "energy", field = SmartField.VIBE_ENERGY, operator = SmartOperator.BETWEEN, value = "")
+                                SmartCondition(id = "bpm", field = SmartField.BPM, operator = SmartOperator.BETWEEN, value = "")
                             )
                         )
                     )
@@ -559,8 +572,8 @@ class UserRequestedFixesTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("harmony_filters_accordion_content").assertDoesNotExist()
         assertEquals("8A", latestGroup?.conditions?.first { it.field == SmartField.CAMELOT_KEY }?.value)
-        assertEquals("115", latestGroup?.conditions?.first { it.field == SmartField.EFFECTIVE_BPM }?.value)
-        assertEquals("141", latestGroup?.conditions?.first { it.field == SmartField.EFFECTIVE_BPM }?.secondValue)
+        assertEquals("118", latestGroup?.conditions?.first { it.field == SmartField.BPM }?.value)
+        assertEquals("138", latestGroup?.conditions?.first { it.field == SmartField.BPM }?.secondValue)
 
         // User can manually expand the accordion again via header click
         composeRule.onNodeWithTag("harmony_filters_accordion_header").performScrollTo().performClick()
@@ -624,5 +637,77 @@ class UserRequestedFixesTest {
         composeRule.onNodeWithTag("lyrics_line_ab_loop_btn_1").assertDoesNotExist()
         assertNull(vm.playbackState.value.abLoopStartMs)
         assertNull(vm.playbackState.value.abLoopEndMs)
+    }
+
+    @Test
+    fun `drag reorder variable height list swaps down and up without oscillating or snapback`() {
+        val itemsState = mutableStateOf(
+            listOf(
+                1L to 48,   // short item (e.g., break row)
+                2L to 120,  // tall multi-line item
+                3L to 72    // medium item
+            )
+        )
+        var latestKeys: List<Long> = emptyList()
+        var commitCount = 0
+
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig()) {
+                val items by remember { itemsState }
+                val listState = rememberLazyListState()
+                val reorderState = rememberDragReorderListState(
+                    listState = listState,
+                    itemKeys = { items.map { it.first } },
+                    onMove = { from, to ->
+                        val mutable = itemsState.value.toMutableList()
+                        val moved = mutable.removeAt(from)
+                        mutable.add(to, moved)
+                        itemsState.value = mutable
+                        latestKeys = mutable.map { it.first }
+                    },
+                    onDragEnd = {
+                        commitCount++
+                    }
+                )
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(
+                        items,
+                        key = { _, item -> item.first }
+                    ) { _, (id, heightDp) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(heightDp.dp)
+                                .dragReorderItem(reorderState, id),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DragReorderHandle(
+                                reorderState = reorderState,
+                                itemKey = id,
+                                contentDescription = "Drag $id",
+                                modifier = Modifier.testTag("drag_handle_$id")
+                            )
+                            androidx.compose.material.Text("Item $id")
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drag_handle_1").performTouchInput {
+            down(center)
+            repeat(8) {
+                moveBy(Offset(0f, 36f))
+            }
+            up()
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("Expected item 1 to move past item 2 without oscillating back (order=$latestKeys)", itemsState.value.map { it.first }.indexOf(1L) >= 1)
+        assertEquals("Expected single commit on drag release", 1, commitCount)
     }
 }

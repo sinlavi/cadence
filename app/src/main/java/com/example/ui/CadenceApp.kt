@@ -229,7 +229,6 @@ import com.example.ui.screens.ThemeGeneratorScreen
 import com.example.ui.screens.ToolsHubScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.TrackCollectionDetailScreen
-import com.example.ui.screens.VibeDetailScreen
 import com.example.ui.screens.VocalRemoverScreen
 import com.example.ui.screens.WhiteNoiseScreen
 import com.example.ui.theme.AdaptivePerformanceMonitor
@@ -1104,11 +1103,6 @@ fun CadenceApp(
                 val r = entry.toRoute<CadenceRoute.SmartSearch>()
                 if (r.harmonyMode) "tools::vibe_builder" to "Harmony Search"
                 else "search::smart" to "Smart Search"
-            }
-            dest.hasRoute<CadenceRoute.VibeDetail>() -> {
-                val r = entry.toRoute<CadenceRoute.VibeDetail>()
-                val presetTitle = com.example.player.QuickVibePreset.entries.firstOrNull { it.id == r.presetId }?.label ?: "Vibe Mix"
-                "vibe::${r.presetId}" to presetTitle
             }
             dest.hasRoute<CadenceRoute.Search>() -> "search::search" to "Search"
             dest.hasRoute<CadenceRoute.Settings>() -> "settings::settings" to "Settings"
@@ -2046,7 +2040,6 @@ fun CadenceApp(
                                     "vibe_builder" -> navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
                                     else -> navController.navigate(CadenceRoute.ToolsHub)
                                 }
-                                "vibe" -> navController.navigate(CadenceRoute.VibeDetail(payload))
                                 "search" -> if (payload == "smart") {
                                     navController.navigate(CadenceRoute.SmartSearch())
                                 } else {
@@ -2109,6 +2102,13 @@ fun CadenceApp(
                                 }
                                 HomeShortcutKind.TOOL -> when (item.targetKey) {
                                     "harmony", "vibe_builder" -> navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
+                                    "smart_search" -> navController.navigate(
+                                        CadenceRoute.SmartSearch(
+                                            initialFieldName = SmartField.TITLE.name,
+                                            autoFocusValue = true
+                                        )
+                                    )
+                                    "bookmarks" -> navigateToLibraryTab(LibraryTabKey.BOOKMARKS)
                                     "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
                                     "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
                                     "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
@@ -2245,7 +2245,7 @@ fun CadenceApp(
                                                 isNavSelected(NavDestinationKey.BOOKMARKS) -> "Bookmarks"
                                                 isNavSelected(NavDestinationKey.TOOLS) -> "Tools"
                                                 isNavSelected(NavDestinationKey.SEARCH) -> "Search"
-                                                else -> "Cadence"
+                                                else -> "Octave"
                                             }
                                             val topBg = ext.elevatedSurface
                                             var appBarOverflow by remember { mutableStateOf(false) }
@@ -2919,10 +2919,7 @@ fun CadenceApp(
                                                 onTrackMore = { tr -> openTrackSheet(tr) },
                                                 onAlbumMore = { alb -> openCollectionSheet(CollectionSheetTarget.Album(alb)) },
                                                 onPlaylistMore = { pl -> openCollectionSheet(CollectionSheetTarget.Playlist(pl)) },
-                                                onCollectionMore = ::openCollectionSheet,
-                                                onOpenVibePreset = { preset ->
-                                                    navController.navigate(CadenceRoute.VibeDetail(preset.id))
-                                                }
+                                                onCollectionMore = ::openCollectionSheet
                                             )
                                         }
 
@@ -2979,6 +2976,45 @@ fun CadenceApp(
                                                 onCloseToHome = {
                                                     viewModel.updateSearchQuery("")
                                                     navigateToTopLevel(NavDestinationKey.HOME)
+                                                },
+                                                onOpenGenre = { genre ->
+                                                    navController.navigate(CadenceRoute.GenreDetail(genre))
+                                                },
+                                                onOpenComposer = { composer ->
+                                                    openArtistOrChooser(composer, false)
+                                                },
+                                                onOpenYear = { year ->
+                                                    navController.navigate(CadenceRoute.YearDetail(year))
+                                                },
+                                                onOpenBookmark = { track, posMs ->
+                                                    viewModel.playTrackAtPosition(track, posMs)
+                                                },
+                                                onOpenTool = { key ->
+                                                    when (key) {
+                                                        "harmony", "vibe_builder" -> navController.navigate(CadenceRoute.SmartSearch(harmonyMode = true))
+                                                        "smart_search" -> navController.navigate(
+                                                            CadenceRoute.SmartSearch(
+                                                                initialFieldName = SmartField.TITLE.name,
+                                                                autoFocusValue = true
+                                                            )
+                                                        )
+                                                        "bookmarks" -> navigateToLibraryTab(LibraryTabKey.BOOKMARKS)
+                                                        "eq" -> navController.navigate(CadenceRoute.Equalizer())
+                                                        "vocal_remover" -> navController.navigate(CadenceRoute.ToolVocalRemover(liveMode = false))
+                                                        "trimmer" -> navController.navigate(CadenceRoute.ToolTrimmer(-1L))
+                                                        "merger" -> navController.navigate(CadenceRoute.ToolMerger(""))
+                                                        "white_noise" -> navController.navigate(CadenceRoute.ToolWhiteNoise)
+                                                        "tag_fixer" -> navController.navigate(CadenceRoute.ToolTagFixer)
+                                                        "lyric_fetcher" -> navController.navigate(CadenceRoute.ToolLyricFetcher)
+                                                        "dedup" -> navController.navigate(CadenceRoute.ToolDeduplicator)
+                                                        "insights" -> navController.navigate(CadenceRoute.Insights)
+                                                        "tools_hub" -> navigateToLibraryTab(LibraryTabKey.TOOLS)
+                                                        "theme" -> navController.navigate(CadenceRoute.ThemeGenerator)
+                                                        "playback_speed" -> navController.navigate(CadenceRoute.PlaybackSpeed)
+                                                        "sleep_timer" -> navController.navigate(CadenceRoute.SleepTimer)
+                                                        "settings" -> navController.navigate(CadenceRoute.Settings())
+                                                        else -> navigateToLibraryTab(LibraryTabKey.TOOLS)
+                                                    }
                                                 }
                                             )
                                         }
@@ -3309,25 +3345,6 @@ fun CadenceApp(
                                                 onOpenEqualizer = { navController.navigate(CadenceRoute.Equalizer()) },
                                                 onOpenSettings = { navController.navigate(CadenceRoute.Settings()) },
                                                 onOpenGestureSettings = { navController.navigate(CadenceRoute.GestureSettings) { launchSingleTop = true } }
-                                            )
-                                        }
-
-                                        composable<CadenceRoute.VibeDetail> { entry ->
-                                            val route = entry.toRoute<CadenceRoute.VibeDetail>()
-                                            VibeDetailScreen(
-                                                presetId = route.presetId,
-                                                viewModel = viewModel,
-                                                currentTrackId = playback.currentTrack?.id,
-                                                onBack = { navController.popBackStack() },
-                                                onTrackMore = { tr -> openTrackSheet(tr) },
-                                                onAddToPlaylist = { ids -> playlistTargetIds = ids },
-                                                onBatchTagEdit = { ids ->
-                                                    navController.navigate(CadenceRoute.TagEditor(ids.joinToString(",")))
-                                                },
-                                                onOpenArtist = { artist -> openArtistOrChooser(artist, false) },
-                                                onOpenAlbum = { albName, albArt ->
-                                                    navController.navigate(CadenceRoute.AlbumDetail(albName, albArt))
-                                                }
                                             )
                                         }
 

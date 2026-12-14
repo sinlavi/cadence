@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 
 data class WidgetSnapshot(
     val trackId: Long = -1L,
-    val title: String = "Cadence Player",
+    val title: String = "Octave Player",
     val artist: String = "Tap to open library",
     val album: String = "",
     val artworkUri: String? = null,
@@ -254,7 +254,7 @@ object CadenceWidgetUpdater {
             Player.REPEAT_MODE_ONE -> RepeatModeOption.ONE
             else -> RepeatModeOption.OFF
         }
-        val title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Cadence Player"
+        val title = meta?.title?.toString()?.takeIf { it.isNotBlank() } ?: "Octave Player"
         val artist = meta?.artist?.toString()?.takeIf { it.isNotBlank() } ?: "Offline Library"
         val album = meta?.albumTitle?.toString().orEmpty()
         val resolvedArtUri = artworkUri ?: meta?.artworkUri?.toString()

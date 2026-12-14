@@ -251,8 +251,6 @@ enum class HomeLayoutMode(val label: String, val description: String) {
     MINIMAL("Minimal Focus", "Clean distraction-free spotlight, shortcuts & continue listening"),
     COMPACT_FEED("Compact Feed", "Streamlined high-density track lists & instant discovery feed"),
     CURATED_STACK("Curated Stack", "Playlists, mixes & artist shelves stacked upfront");
-
-    fun showsVibeTrackLists(): Boolean = this !in setOf(MINIMAL, DASHBOARD)
 }
 
 @Serializable
@@ -582,14 +580,8 @@ enum class SmartField(val label: String, val kind: SmartFieldKind) {
     DATE_MODIFIED_DAYS_AGO("Days Since Modified", SmartFieldKind.NUMBER),
     LAST_PLAYED_DAYS_AGO("Days Since Last Played", SmartFieldKind.NUMBER),
     HARMONIC_SEED("Harmonic Seed Track", SmartFieldKind.TEXT),
-    PRIMARY_VIBE("Vibe Category", SmartFieldKind.TEXT),
     CAMELOT_KEY("Camelot Key", SmartFieldKind.TEXT),
-    EFFECTIVE_BPM("Effective BPM (Est.)", SmartFieldKind.NUMBER),
-    VIBE_ENERGY("Vibe Energy % (0-100)", SmartFieldKind.NUMBER),
-    VIBE_VALENCE("Mood / Positivity % (0-100)", SmartFieldKind.NUMBER),
-    VIBE_GROOVE("Groove % (0-100)", SmartFieldKind.NUMBER),
-    VIBE_ACOUSTICNESS("Acousticness % (0-100)", SmartFieldKind.NUMBER),
-    VIBE_NOCTURNAL("Late Night % (0-100)", SmartFieldKind.NUMBER)
+    EFFECTIVE_BPM("Effective BPM (Est.)", SmartFieldKind.NUMBER)
 }
 
 @Serializable

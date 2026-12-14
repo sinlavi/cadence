@@ -63,16 +63,17 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.minimumInteractiveComponentSize
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
 import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
-import com.example.player.QuickVibePreset
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -120,9 +121,12 @@ import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.ArtistSummary
 import com.example.data.db.FolderSummary
+import com.example.data.db.GenreSummary
 import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.TrackEntity
+import com.example.data.db.YearSummary
+import com.example.ui.viewmodel.BookmarkSearchResult
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
 import com.example.ui.components.ArtworkKind
@@ -162,6 +166,7 @@ import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.rememberAvailableStorageBytes
+import com.example.ui.theme.AdaptivePerformanceMonitor
 import com.example.ui.theme.CadenceRadius
 import com.example.ui.theme.CadenceSpacing
 import com.example.ui.theme.LocalCadenceTheme
@@ -173,92 +178,6 @@ import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
 private val HOME_LOSSLESS_FORMATS = setOf("FLAC", "ALAC", "WAV", "AIFF", "APE")
-
-private fun androidx.compose.foundation.lazy.LazyListScope.homeQuickVibesItem(
-    hPad: Dp,
-    onSelectPreset: (QuickVibePreset) -> Unit
-) {
-    item(key = "home_quick_vibes") {
-        val ext = LocalCadenceTheme.current
-        val quickVibePresets = remember {
-            QuickVibePreset.entries.filter { it != QuickVibePreset.HARMONIC_MATCH }
-        }
-        CadenceSectionHeader(
-            title = "Quick Vibes & Roulette",
-            hPad = hPad,
-            actionText = "Surprise Me",
-            onAction = { onSelectPreset(QuickVibePreset.ROULETTE) }
-        )
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.sm),
-            contentPadding = PaddingValues(horizontal = hPad, vertical = CadenceSpacing.xs),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("home_quick_vibes_row")
-        ) {
-            items(quickVibePresets, key = { it.id }, contentType = { "quick_vibe" }) { preset ->
-                val vibeIcon = when (preset) {
-                    QuickVibePreset.HARMONIC_MATCH -> AppIcons.Tune
-                    QuickVibePreset.LATE_NIGHT -> AppIcons.NightsStay
-                    QuickVibePreset.HIGH_ENERGY -> AppIcons.Bolt
-                    QuickVibePreset.FEEL_GOOD -> AppIcons.Celebration
-                    QuickVibePreset.MOODY_SOUL -> AppIcons.Waves
-                    QuickVibePreset.CLUB_GROOVE -> AppIcons.GraphicEq
-                    QuickVibePreset.DEEP_FOCUS -> AppIcons.Spa
-                    QuickVibePreset.ACOUSTIC_UNPLUGGED -> AppIcons.MusicNote
-                    QuickVibePreset.MORNING_WARMUP -> AppIcons.BrightnessMedium
-                    QuickVibePreset.THROWBACK_CLASSICS -> AppIcons.History
-                    QuickVibePreset.HI_RES_AUDIOPHILE -> AppIcons.HighQuality
-                    QuickVibePreset.HIDDEN_GEMS -> AppIcons.AutoAwesome
-                    QuickVibePreset.ROULETTE -> AppIcons.Shuffle
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colors.surface,
-                    border = BorderStroke(0.6.dp, ext.subtleBorder),
-                    elevation = 0.dp,
-                    modifier = Modifier
-                        .widthIn(min = 138.dp, max = 216.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onSelectPreset(preset) }
-                        .testTag("quick_vibe_${preset.id}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = vibeIcon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colors.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.subtitle2,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = preset.subtitle,
-                                style = MaterialTheme.typography.caption,
-                                color = ext.subtleText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(CadenceSpacing.sm))
-    }
-}
 
 @OptIn(ExperimentalMaterialApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -303,7 +222,6 @@ fun HomeScreen(
     onAlbumMore: (AlbumSummary) -> Unit,
     onPlaylistMore: (PlaylistWithCount) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit,
-    onOpenVibePreset: (QuickVibePreset) -> Unit = {},
     onOpenHarmony: () -> Unit = {}
 ) {
     val shelves by viewModel.homeShelves.collectAsStateWithLifecycle()
@@ -337,7 +255,6 @@ fun HomeScreen(
     val unfinishedAlbums = shelves.unfinishedAlbums
     val totalTrackCount = stats?.totalTracks ?: 0
     val topHomeArtists by viewModel.homeTopArtists.collectAsStateWithLifecycle()
-    val homeVibeTrackShelves by viewModel.homeVibeTrackShelves.collectAsStateWithLifecycle()
 
     val visibleSections = remember(settings.homeSectionOrder, settings.hiddenHomeSections) {
         settings.homeSectionOrder.filter { it !in settings.hiddenHomeSections }
@@ -501,6 +418,8 @@ fun HomeScreen(
             }
             HomeShortcutKind.TOOL -> when (item.targetKey) {
                 "harmony", "vibe_builder" -> onOpenHarmony()
+                "smart_search" -> onOpenSmartSearch()
+                "bookmarks" -> onOpenBookmarks()
                 "trimmer" -> onOpenTrimmer()
                 "merger" -> onOpenMerger()
                 "white_noise" -> onOpenWhiteNoise()
@@ -757,7 +676,7 @@ fun HomeScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Allow local audio access so Cadence can automatically index your device songs, albums, folders, and embedded tags.",
+                            "Allow local audio access so Octave can automatically index your device songs, albums, folders, and embedded tags.",
                             style = MaterialTheme.typography.body2,
                             color = ext.subtleText
                         )
@@ -1258,12 +1177,6 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            if (totalTrackCount >= 3) {
-                                homeQuickVibesItem(
-                                    hPad = hPad,
-                                    onSelectPreset = onOpenVibePreset
-                                )
-                            }
                         }
                         HomeSectionKey.TOP_ARTISTS -> if (topHomeArtists.isNotEmpty()) {
                             item(key = "sec_top_artists") {
@@ -1474,38 +1387,6 @@ fun HomeScreen(
                             }
                         }
                     }
-                }
-
-                if (totalTrackCount >= 3 && HomeSectionKey.CONTINUE_LISTENING !in sectionsToRender) {
-                    homeQuickVibesItem(
-                        hPad = hPad,
-                        onSelectPreset = onOpenVibePreset
-                    )
-                }
-
-                if (layoutMode.showsVibeTrackLists() && totalTrackCount >= 3 && homeVibeTrackShelves.isNotEmpty()) {
-                    QuickVibePreset.entries
-                        .filter { it != QuickVibePreset.HARMONIC_MATCH }
-                        .forEach { preset ->
-                            val vibeTracks = homeVibeTrackShelves[preset].orEmpty()
-                            if (vibeTracks.size >= 4) {
-                                item(key = "home_vibe_shelf_${preset.id}") {
-                                    HorizontalTrackShelf(
-                                        title = preset.label,
-                                        tracks = vibeTracks,
-                                        currentTrackId = playback.currentTrack?.id,
-                                        onTrackClick = { idx ->
-                                            viewModel.container.playerConnection.playTracks(vibeTracks, idx)
-                                        },
-                                        onArtistClick = onOpenArtist,
-                                        onTrackMore = onTrackMore,
-                                        actionText = "Open Mix",
-                                        onHeaderAction = { onOpenVibePreset(preset) },
-                                        sectionTestTag = "home_vibe_shelf_${preset.id}"
-                                    )
-                                }
-                            }
-                        }
                 }
 
                 // Full-Width Library Insights Row (Clickable -> InsightsScreen)
@@ -2206,6 +2087,14 @@ private fun PlaylistQuickTile(
     }
 }
 
+private data class SearchToolEntry(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val searchKey: String
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(
@@ -2219,7 +2108,12 @@ fun SearchScreen(
     onOpenSmartSearch: (SmartField) -> Unit = {},
     onOpenBatchTagEditor: (List<Long>) -> Unit = {},
     onAddTracksToPlaylist: (List<Long>) -> Unit = {},
-    onCloseToHome: () -> Unit = {}
+    onCloseToHome: () -> Unit = {},
+    onOpenGenre: (String) -> Unit = {},
+    onOpenComposer: (String) -> Unit = {},
+    onOpenYear: (Int) -> Unit = {},
+    onOpenBookmark: (TrackEntity, Long) -> Unit = { _, _ -> },
+    onOpenTool: (String) -> Unit = {}
 ) {
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val results by viewModel.searchResults.collectAsStateWithLifecycle()
@@ -2237,14 +2131,69 @@ fun SearchScreen(
     val scope = rememberCoroutineScope()
     val historyListState = rememberLazyListState()
     val resultsListState = rememberLazyListState()
+    val searchContext = LocalContext.current
+    val devOverridesVersion by AdaptivePerformanceMonitor.developerOverridesVersion.collectAsStateWithLifecycle()
+    val vocalRemoverSupported = remember(searchContext, devOverridesVersion) {
+        isVocalRemoverSupportedDevice(searchContext)
+    }
 
     var selectedScope by rememberSaveable { mutableIntStateOf(0) }
-    val scopeLabels = listOf("All", "Songs", "Albums", "Artists", "Playlists", "Folders")
+    val scopeLabels = listOf(
+        "All",
+        "Tools",
+        "Bookmarks",
+        "Songs",
+        "Albums",
+        "Artists",
+        "Playlists",
+        "Folders",
+        "Genres",
+        "Composers",
+        "Years"
+    )
     val defaultSmartField = when (selectedScope) {
-        2 -> SmartField.ALBUM
-        3 -> SmartField.ARTIST
-        5 -> SmartField.FOLDER_PATH
+        4 -> SmartField.ALBUM
+        5 -> SmartField.ARTIST
+        7 -> SmartField.FOLDER_PATH
+        8 -> SmartField.GENRE
+        9 -> SmartField.COMPOSER
+        10 -> SmartField.YEAR
         else -> SmartField.TITLE
+    }
+
+    val searchToolEntries = remember(vocalRemoverSupported) {
+        buildList {
+            fun tool(key: String, title: String, subtitle: String, icon: ImageVector, keywords: String = "") {
+                add(
+                    SearchToolEntry(
+                        key = key,
+                        title = title,
+                        subtitle = subtitle,
+                        icon = icon,
+                        searchKey = TextNormalizer.normalizeForSearch("$title $subtitle $keywords tool")
+                    )
+                )
+            }
+            tool("harmony", "Harmony Search", "Find Camelot key & BPM compatible tracks", AppIcons.Tune, "dj camelot bpm tempo key mix")
+            tool("smart_search", "Smart Rule Search", "Build multi-field library search rules", AppIcons.AutoAwesome, "filter rules query")
+            tool("bookmarks", "Bookmarks", "Saved playback positions & notes", AppIcons.Bookmark, "saved timestamps")
+            tool("eq", "Equalizer & Audio Effects", "10-band EQ, bass boost & balance", AppIcons.Equalizer, "sound fx equalizer")
+            if (vocalRemoverSupported) {
+                tool("vocal_remover", "Vocal Remover", "Real-time AI & spectral vocal removal", AppIcons.Mic, "karaoke stems instrumental")
+            }
+            tool("trimmer", "Audio Trimmer", "Cut lossless clips & ringtones", AppIcons.ContentCut, "cut crop ringtone")
+            tool("merger", "Audio Merger", "Join multiple audio tracks into one", AppIcons.MergeType, "join combine")
+            tool("white_noise", "White Noise & Focus", "Ambient noisescapes & sleep timer", AppIcons.NightsStay, "rain ambient focus")
+            tool("tag_fixer", "Auto Tag Fixer", "Batch match & repair metadata & art", Icons.Default.Edit, "metadata tags cover")
+            tool("lyric_fetcher", "Auto Lyric Fetcher", "Fetch synced .lrc & plain lyrics", AppIcons.Lyrics, "lyrics lrc sync")
+            tool("dedup", "Duplicate Finder", "Scan & review duplicate tracks", AppIcons.ContentCopy, "deduplicator duplicates cleanup")
+            tool("insights", "Listening Insights", "Listening habits, streaks & charts", AppIcons.BarChart, "stats review wrapped")
+            tool("tools_hub", "All Tools", "Open full library utilities hub", AppIcons.Build, "utilities hub")
+            tool("theme", "Theme Studio", "Colors, palette & appearance", AppIcons.Palette, "dark light colors")
+            tool("playback_speed", "Playback Speed & Pitch", "Adjust speed & pitch without distortion", AppIcons.Speed, "tempo pitch")
+            tool("sleep_timer", "Sleep Timer", "Pause playback after a timer", AppIcons.Timer, "sleep countdown")
+            tool("settings", "Settings", "App preferences & library options", Icons.Default.Settings, "preferences config")
+        }
     }
 
     var selectedTrackIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -2257,11 +2206,30 @@ fun SearchScreen(
         selectedCollectionKeys = emptySet()
     }
 
-    val matchedArtists = if (selectedScope == 0 || selectedScope == 3) matches.artists else emptyList()
-    val matchedAlbums = if (selectedScope == 0 || selectedScope == 2) matches.albums else emptyList()
-    val matchedPlaylists = if (selectedScope == 0 || selectedScope == 4) matches.playlists else emptyList()
-    val matchedFolders = if (selectedScope == 0 || selectedScope == 5) matches.folders else emptyList()
-    val matchedSongs = if (selectedScope == 0 || selectedScope == 1) results else emptyList()
+    val normQuery = remember(query) { TextNormalizer.normalizeForSearch(query) }
+    val queryTokens = remember(normQuery) { TextNormalizer.splitSearchTokens(normQuery) }
+    val matchedTools = remember(searchToolEntries, normQuery, queryTokens, selectedScope) {
+        if (normQuery.isBlank() || (selectedScope != 0 && selectedScope != 1)) {
+            emptyList()
+        } else {
+            searchToolEntries
+                .mapNotNull { entry ->
+                    val score = TextNormalizer.scoreSearchCandidate(entry.searchKey, normQuery, queryTokens)
+                    if (score > 0) entry to score else null
+                }
+                .sortedByDescending { it.second }
+                .map { it.first }
+        }
+    }
+    val matchedBookmarks = if (selectedScope == 0 || selectedScope == 2) matches.bookmarks else emptyList()
+    val matchedSongs = if (selectedScope == 0 || selectedScope == 3) results else emptyList()
+    val matchedAlbums = if (selectedScope == 0 || selectedScope == 4) matches.albums else emptyList()
+    val matchedArtists = if (selectedScope == 0 || selectedScope == 5) matches.artists else emptyList()
+    val matchedPlaylists = if (selectedScope == 0 || selectedScope == 6) matches.playlists else emptyList()
+    val matchedFolders = if (selectedScope == 0 || selectedScope == 7) matches.folders else emptyList()
+    val matchedGenres = if (selectedScope == 0 || selectedScope == 8) matches.genres else emptyList()
+    val matchedComposers = if (selectedScope == 0 || selectedScope == 9) matches.composers else emptyList()
+    val matchedYears = if (selectedScope == 0 || selectedScope == 10) matches.years else emptyList()
 
     suspend fun resolveSelectedSearchTracks(): List<TrackEntity> {
         val list = mutableListOf<TrackEntity>()
@@ -2281,27 +2249,54 @@ fun SearchScreen(
         matchedFolders.filter { "fld:${it.folderPath}" in selectedCollectionKeys }.forEach {
             list.addAll(viewModel.getTracksForFolder(it.folderPath))
         }
+        matchedGenres.filter { "gen:${it.genre}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForGenre(it.genre))
+        }
+        matchedComposers.filter { "cmp:${it.artist}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForArtist(it.artist, false))
+        }
+        matchedYears.filter { "yr:${it.year}" in selectedCollectionKeys }.forEach {
+            list.addAll(viewModel.getTracksForYear(it.year))
+        }
         return list.distinctBy { it.id }
     }
 
     val totalMatchCount = remember(
         query,
+        matchedTools,
+        matchedBookmarks,
         matchedArtists,
         matchedAlbums,
         matchedPlaylists,
         matchedFolders,
+        matchedGenres,
+        matchedComposers,
+        matchedYears,
         matchedSongs
     ) {
         if (query.isBlank()) null
-        else matchedArtists.size + matchedAlbums.size + matchedPlaylists.size + matchedFolders.size + matchedSongs.size
+        else matchedTools.size + matchedBookmarks.size + matchedArtists.size + matchedAlbums.size +
+            matchedPlaylists.size + matchedFolders.size + matchedGenres.size +
+            matchedComposers.size + matchedYears.size + matchedSongs.size
     }
 
     val selectableTrackIds = matchedSongs.map { it.id }
-    val selectableCollectionKeys = remember(matchedArtists, matchedAlbums, matchedPlaylists, matchedFolders) {
+    val selectableCollectionKeys = remember(
+        matchedArtists,
+        matchedAlbums,
+        matchedPlaylists,
+        matchedFolders,
+        matchedGenres,
+        matchedComposers,
+        matchedYears
+    ) {
         matchedArtists.map { "art:${it.artist}" } +
             matchedAlbums.map { "alb:${it.album}::${it.albumArtist}" } +
             matchedPlaylists.map { "pl:${it.id}" } +
-            matchedFolders.map { "fld:${it.folderPath}" }
+            matchedFolders.map { "fld:${it.folderPath}" } +
+            matchedGenres.map { "gen:${it.genre}" } +
+            matchedComposers.map { "cmp:${it.artist}" } +
+            matchedYears.map { "yr:${it.year}" }
     }
     val hasSelectableResults = query.isNotBlank() &&
         (selectableTrackIds.isNotEmpty() || selectableCollectionKeys.isNotEmpty())
@@ -2487,7 +2482,7 @@ fun SearchScreen(
         CadenceInlineSearchBar(
             query = query,
             onQueryChange = { viewModel.updateSearchQuery(it) },
-            placeholder = "Search songs, artists, albums, lyrics...",
+            placeholder = "Search songs, tools, bookmarks, artists...",
             resultCount = totalMatchCount,
             onClose = onCloseToHome,
             autoFocus = true,
@@ -2502,7 +2497,27 @@ fun SearchScreen(
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
         if (query.isBlank()) {
-            if (history.isNotEmpty()) {
+            if (selectedScope == 1) {
+                LazyColumn(
+                    state = resultsListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = searchBottomPad)
+                ) {
+                    item(contentType = "header") {
+                        SearchSectionLabel("Tools & Utilities (${searchToolEntries.size})", hPad)
+                    }
+                    items(searchToolEntries, key = { "st_all_${it.key}" }, contentType = { "tool" }) { tool ->
+                        CollectionListRow(
+                            title = tool.title,
+                            subtitle = tool.subtitle,
+                            leadingIcon = tool.icon,
+                            onClick = { onOpenTool(tool.key) },
+                            showMoreButton = false,
+                            modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                        )
+                    }
+                }
+            } else if (history.isNotEmpty()) {
                 LazyColumn(
                     state = historyListState,
                     modifier = Modifier.fillMaxSize(),
@@ -2575,7 +2590,7 @@ fun SearchScreen(
             } else {
                 EmptyStateView(
                     title = "Instant Local Search",
-                    subtitle = "Search titles, artists, albums, playlists, folders, and normalized Persian/Arabic/Latin text.",
+                    subtitle = "Search tools, bookmarks, songs, artists, albums, genres, composers, years, and folders.",
                     actionLabel = "Smart Search",
                     onAction = { onOpenSmartSearch(defaultSmartField) },
                     icon = Icons.Default.Search,
@@ -2593,10 +2608,15 @@ fun SearchScreen(
                 searchResultsItems(
                     query = query,
                     selectedScope = selectedScope,
+                    matchedTools = matchedTools,
+                    matchedBookmarks = matchedBookmarks,
                     matchedArtists = matchedArtists,
                     matchedAlbums = matchedAlbums,
                     matchedPlaylists = matchedPlaylists,
                     matchedFolders = matchedFolders,
+                    matchedGenres = matchedGenres,
+                    matchedComposers = matchedComposers,
+                    matchedYears = matchedYears,
                     matchedSongs = matchedSongs,
                     playlistCoverMap = playlistCoverMap,
                     currentTrackId = playback.currentTrack?.id,
@@ -2631,10 +2651,15 @@ fun SearchScreen(
                             else resultsListState.animateScrollToItem(0)
                         }
                     },
+                    onOpenTool = onOpenTool,
+                    onOpenBookmark = onOpenBookmark,
                     onOpenArtist = onOpenArtist,
                     onOpenAlbum = onOpenAlbum,
                     onOpenPlaylist = onOpenPlaylist,
                     onOpenFolder = onOpenFolder,
+                    onOpenGenre = onOpenGenre,
+                    onOpenComposer = onOpenComposer,
+                    onOpenYear = onOpenYear,
                     onTrackMore = onTrackMore,
                     onCollectionMore = onCollectionMore
                 )
@@ -2693,10 +2718,15 @@ fun SearchScreen(
 private fun LazyListScope.searchResultsItems(
     query: String,
     selectedScope: Int,
+    matchedTools: List<SearchToolEntry> = emptyList(),
+    matchedBookmarks: List<BookmarkSearchResult> = emptyList(),
     matchedArtists: List<com.example.data.db.ArtistSummary>,
     matchedAlbums: List<AlbumSummary>,
     matchedPlaylists: List<PlaylistWithCount>,
     matchedFolders: List<FolderSummary>,
+    matchedGenres: List<GenreSummary> = emptyList(),
+    matchedComposers: List<com.example.data.db.ArtistSummary> = emptyList(),
+    matchedYears: List<YearSummary> = emptyList(),
     matchedSongs: List<TrackEntity>,
     playlistCoverMap: Map<Long, List<PlaylistCoverTuple>> = emptyMap(),
     currentTrackId: Long?,
@@ -2714,13 +2744,68 @@ private fun LazyListScope.searchResultsItems(
     onSwipePlayNext: (TrackEntity) -> Unit,
     onSwipeAddToQueue: (TrackEntity) -> Unit,
     onScrollToTop: () -> Unit,
+    onOpenTool: (String) -> Unit = {},
+    onOpenBookmark: (TrackEntity, Long) -> Unit = { _, _ -> },
     onOpenArtist: (String) -> Unit,
     onOpenAlbum: (AlbumSummary) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenFolder: (FolderSummary) -> Unit,
+    onOpenGenre: (String) -> Unit = {},
+    onOpenComposer: (String) -> Unit = {},
+    onOpenYear: (Int) -> Unit = {},
     onTrackMore: (TrackEntity) -> Unit,
     onCollectionMore: (CollectionSheetTarget) -> Unit
 ) {
+    if (matchedTools.isNotEmpty()) {
+        item(contentType = "header") {
+            SearchSectionLabel("Tools (${matchedTools.size})", hPad, onScrollToTop)
+        }
+        items(matchedTools, key = { "st_${it.key}" }, contentType = { "tool" }) { tool ->
+            CollectionListRow(
+                title = tool.title,
+                subtitle = tool.subtitle,
+                leadingIcon = tool.icon,
+                onClick = {
+                    onCommitSearch()
+                    onOpenTool(tool.key)
+                },
+                showMoreButton = false,
+                modifier = cadenceAnimateItem(animateItems)
+            )
+        }
+    }
+
+    if (matchedBookmarks.isNotEmpty()) {
+        item(contentType = "header") {
+            SearchSectionLabel("Bookmarks (${matchedBookmarks.size})", hPad, onScrollToTop)
+        }
+        items(matchedBookmarks, key = { "sbm_${it.bookmark.id}" }, contentType = { "bookmark" }) { bm ->
+            val timeLabel = TextNormalizer.formatDuration(bm.bookmark.positionMs)
+            val bmTitle = bm.bookmark.label.ifBlank { cleanUiTag(bm.track.title) }
+            val bmSubtitle = buildString {
+                append(timeLabel)
+                append(" • ")
+                append(cleanUiTag(bm.track.title))
+                val artistDisplay = cleanUiTag(bm.track.artist)
+                if (artistDisplay.isNotBlank()) {
+                    append(" • ")
+                    append(artistDisplay)
+                }
+            }
+            CollectionListRow(
+                title = bmTitle,
+                subtitle = bmSubtitle,
+                leadingIcon = AppIcons.Bookmark,
+                onClick = {
+                    onCommitSearch()
+                    onOpenBookmark(bm.track, bm.bookmark.positionMs)
+                },
+                onMoreClick = { onTrackMore(bm.track) },
+                modifier = cadenceAnimateItem(animateItems)
+            )
+        }
+    }
+
     if (matchedArtists.isNotEmpty()) {
         item(contentType = "header") {
             SearchSectionLabel("Artists (${matchedArtists.size})", hPad, onScrollToTop)
@@ -2841,8 +2926,93 @@ private fun LazyListScope.searchResultsItems(
         }
     }
 
-    if (matchedSongs.isEmpty() && matchedArtists.isEmpty() && matchedAlbums.isEmpty() &&
-        matchedPlaylists.isEmpty() && matchedFolders.isEmpty()
+    if (matchedGenres.isNotEmpty()) {
+        item(contentType = "header") {
+            SearchSectionLabel("Genres (${matchedGenres.size})", hPad, onScrollToTop)
+        }
+        items(matchedGenres, key = { "sgen_${it.genre}" }, contentType = { "collection" }) { g ->
+            val key = "gen:${g.genre}"
+            val isSelected = key in selectedCollectionKeys
+            CollectionListRow(
+                title = g.genre,
+                subtitle = "${g.trackCount} tracks",
+                trailingMeta = TextNormalizer.formatDuration(g.totalDurationMs),
+                leadingIcon = AppIcons.Category,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
+                onClick = {
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenGenre(g.genre)
+                    }
+                },
+                onLongClick = { onToggleCollectionSelect(key) },
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Genre(g)) },
+                modifier = cadenceAnimateItem(animateItems)
+            )
+        }
+    }
+
+    if (matchedComposers.isNotEmpty()) {
+        item(contentType = "header") {
+            SearchSectionLabel("Composers (${matchedComposers.size})", hPad, onScrollToTop)
+        }
+        items(matchedComposers, key = { "scmp_${it.artist}" }, contentType = { "collection" }) { c ->
+            val key = "cmp:${c.artist}"
+            val isSelected = key in selectedCollectionKeys
+            ArtistRowItem(
+                artist = c,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
+                onClick = {
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenComposer(c.artist)
+                    }
+                },
+                onLongClick = { onToggleCollectionSelect(key) },
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Artist(c, false)) },
+                modifier = cadenceAnimateItem(animateItems)
+            )
+        }
+    }
+
+    if (matchedYears.isNotEmpty()) {
+        item(contentType = "header") {
+            SearchSectionLabel("Years (${matchedYears.size})", hPad, onScrollToTop)
+        }
+        items(matchedYears, key = { "syr_${it.year}" }, contentType = { "collection" }) { y ->
+            val key = "yr:${y.year}"
+            val isSelected = key in selectedCollectionKeys
+            CollectionListRow(
+                title = y.year.toString(),
+                subtitle = "${y.trackCount} tracks",
+                leadingIcon = AppIcons.CalendarToday,
+                isSelected = isSelected,
+                selectionMode = selectionActive,
+                onClick = {
+                    if (selectionActive) {
+                        onToggleCollectionSelect(key)
+                    } else {
+                        onCommitSearch()
+                        onOpenYear(y.year)
+                    }
+                },
+                onLongClick = { onToggleCollectionSelect(key) },
+                onMoreClick = { onCollectionMore(CollectionSheetTarget.Year(y)) },
+                modifier = cadenceAnimateItem(animateItems)
+            )
+        }
+    }
+
+    if (matchedTools.isEmpty() && matchedBookmarks.isEmpty() && matchedSongs.isEmpty() &&
+        matchedArtists.isEmpty() && matchedAlbums.isEmpty() && matchedPlaylists.isEmpty() &&
+        matchedFolders.isEmpty() && matchedGenres.isEmpty() && matchedComposers.isEmpty() &&
+        matchedYears.isEmpty()
     ) {
         item(contentType = "empty") {
             EmptyStateView(
@@ -2853,7 +3023,7 @@ private fun LazyListScope.searchResultsItems(
                 icon = Icons.Default.Search
             )
         }
-    } else if (selectedScope == 0 || selectedScope == 1) {
+    } else if ((selectedScope == 0 && matchedSongs.isNotEmpty()) || selectedScope == 3) {
         searchTracksResultItems(
             tracks = matchedSongs,
             currentTrackId = currentTrackId,

@@ -857,7 +857,7 @@ fun ShortcutsSettingsScreen(
         if (normalizedFilter.isBlank()) activeShortcuts
         else activeShortcuts.filter {
             TextNormalizer.normalizeForSearch("${it.title} ${it.kind.name}").contains(normalizedFilter)
-        }
+        }.sortedBy { if (it.kind == HomeShortcutKind.TOOL) 0 else 1 }
     }
 
     var showAddPicker by remember { mutableStateOf(false) }
@@ -1104,8 +1104,12 @@ private fun ShortcutLeadingVisual(
                 HomeShortcutKind.YEAR -> AppIcons.CalendarToday
                 HomeShortcutKind.TOOL -> when (item.targetKey) {
                     "harmony", "vibe_builder" -> AppIcons.Tune
+                    "smart_search" -> AppIcons.AutoAwesome
+                    "bookmarks" -> AppIcons.Bookmark
+                    "vocal_remover" -> AppIcons.Mic
                     "trimmer" -> AppIcons.ContentCut
                     "merger" -> AppIcons.MergeType
+                    "white_noise" -> AppIcons.NightsStay
                     "eq" -> AppIcons.Equalizer
                     "insights" -> AppIcons.BarChart
                     "tag_fixer" -> Icons.Default.Edit
@@ -1310,12 +1314,15 @@ internal fun ShortcutPickerDialog(
             )
         }
         byTab[ShortcutPickerTab.TOOLS] = buildList {
-            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Harmony", "harmony", "Vibe mood, Camelot key & BPM builder"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Harmony", "harmony", "Camelot key & BPM harmonic mix builder"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Smart Rule Search", "smart_search", "Build multi-field library filters"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Bookmarks", "bookmarks", "Saved playback positions & notes"))
             if (vocalRemoverSupported) {
                 add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Vocal Remover", "vocal_remover", "Real-time AI & spectral vocal removal"))
             }
             add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Audio Trimmer", "trimmer", "Cut lossless clips & ringtones"))
             add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Audio Merger", "merger", "Join multiple audio tracks"))
+            add(buildCandidate("Tool", HomeShortcutKind.TOOL, "White Noise & Focus", "white_noise", "Ambient noisescapes & sleep timer"))
             add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Equalizer", "eq", "10-band EQ & bass boost"))
             add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Stats & Insights", "insights", "Listening habits & trends"))
             add(buildCandidate("Tool", HomeShortcutKind.TOOL, "Tag Fixer", "tag_fixer", "Batch match & repair metadata"))
@@ -1352,7 +1359,9 @@ internal fun ShortcutPickerDialog(
         if (normalizedQuery.isBlank()) {
             baseCandidatesForView
         } else {
-            baseCandidatesForView.filter { cand -> cand.searchKey.contains(normalizedQuery) }
+            baseCandidatesForView
+                .filter { cand -> cand.searchKey.contains(normalizedQuery) }
+                .sortedBy { if (it.item.kind == HomeShortcutKind.TOOL) 0 else 1 }
         }
     }
 
