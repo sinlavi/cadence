@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.model.ThemeConfig
@@ -124,8 +126,12 @@ class UserEnhancementsVerificationTest {
         composeRule.onNodeWithText("Synced opening verse").assertIsDisplayed()
         composeRule.onNodeWithText("Plain-only chorus line should stay hidden").assertDoesNotExist()
 
+        val editBtn = composeRule.onNodeWithTag("np_inline_lyrics_edit").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Edit lyrics").assertIsDisplayed()
+        composeRule.onNodeWithText("EDIT").assertDoesNotExist()
         val fullscreenBtn = composeRule.onNodeWithTag("np_inline_lyrics_fullscreen").assertIsDisplayed()
         val moreBtn = composeRule.onNodeWithTag("np_inline_lyrics_more").assertIsDisplayed()
+        assertTrue(editBtn.getUnclippedBoundsInRoot().right <= fullscreenBtn.getUnclippedBoundsInRoot().left + 8.dp)
         assertTrue(fullscreenBtn.getUnclippedBoundsInRoot().right <= moreBtn.getUnclippedBoundsInRoot().left + 8.dp)
 
         fullscreenBtn.performClick()
@@ -168,6 +174,8 @@ class UserEnhancementsVerificationTest {
 
         composeRule.waitForIdle()
         val startPos = vm.playbackProgress.value.positionMs
+        val idleTimeRowSize = composeRule.onNodeWithTag("np_seek_time_row").fetchSemanticsNode().size
+        val idleSeekbarSize = composeRule.onNodeWithTag("np_seekbar").fetchSemanticsNode().size
 
         composeRule.onNodeWithTag("np_next").performTouchInput {
             down(center)
@@ -176,6 +184,10 @@ class UserEnhancementsVerificationTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("np_scrub_speed_badge").assertIsDisplayed()
+        val scrubTimeRowSize = composeRule.onNodeWithTag("np_seek_time_row").fetchSemanticsNode().size
+        val scrubSeekbarSize = composeRule.onNodeWithTag("np_seekbar").fetchSemanticsNode().size
+        assertEquals(idleTimeRowSize, scrubTimeRowSize)
+        assertEquals(idleSeekbarSize, scrubSeekbarSize)
 
         composeRule.onNodeWithTag("np_next").performTouchInput {
             up()
@@ -271,7 +283,23 @@ class UserEnhancementsVerificationTest {
         composeRule.onNodeWithText("1").assertDoesNotExist()
         val normalHeightPx = composeRule.onNodeWithTag("track_row_101").fetchSemanticsNode().size.height
 
-        // Toggle reorder mode and verify row height remains identical
+        // Long-pressing starts multi-select and also reveals grab icons in sortable lists
+        composeRule.onNodeWithTag("track_row_101").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1 selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_drag_handle_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_drag_handle_1").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("track_row_102").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("2 selected").assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_drag_handle_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("playlist_drag_handle_1").assertIsDisplayed()
+
+        // Deselecting returns to non-reorder state; toggling reorder mode still keeps exact row height
+        composeRule.onNodeWithTag("track_row_102").performClick()
+        composeRule.onNodeWithTag("track_row_101").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("playlist_reorder_toggle").performClick()
         composeRule.waitForIdle()
         val handleNode = composeRule.onNodeWithTag("playlist_drag_handle_0").fetchSemanticsNode()
@@ -287,17 +315,49 @@ class UserEnhancementsVerificationTest {
             normalHeightPx,
             reorderHeightPx
         )
+    }
 
-        // Multi-selecting works while reorder mode stays active
-        composeRule.onNodeWithTag("track_row_101").performTouchInput { longClick() }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("1 selected").assertIsDisplayed()
-        composeRule.onNodeWithTag("playlist_drag_handle_0").assertIsDisplayed()
+    @Test
+    fun nowPlayingSwipingCoverArtSkipsBetweenTracks() {
+        val app = ApplicationProvider.getApplicationContext<CadenceApplication>()
+        val vm = MainViewModel(app)
+        val tracks = listOf(
+            TrackEntity(id = 801L, contentUri = "${DEMO_URI_PREFIX}swipe_801", title = "First Horizon", artist = "Sky", album = "Arc", durationMs = 180_000L),
+            TrackEntity(id = 802L, contentUri = "${DEMO_URI_PREFIX}swipe_802", title = "Second Horizon", artist = "Sky", album = "Arc", durationMs = 180_000L)
+        )
+        vm.container.playerConnection.playTracks(tracks, 0)
 
-        composeRule.onNodeWithTag("track_row_102").performClick()
+        composeRule.setContent {
+            CadenceTheme(themeConfig = ThemeConfig(useDynamicSystemColors = false)) {
+                NowPlayingScreen(
+                    viewModel = vm,
+                    artworkPalette = null,
+                    onBack = {},
+                    onOpenQueue = {},
+                    onOpenLyrics = {},
+                    onOpenEqualizer = {},
+                    onOpenTagEditor = {},
+                    onOpenAlbum = { _, _ -> },
+                    onOpenArtist = {},
+                    onAddToPlaylist = {},
+                    onRenameTrack = {},
+                    onDeleteTrack = {}
+                )
+            }
+        }
+
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("2 selected").assertIsDisplayed()
-        composeRule.onNodeWithTag("playlist_drag_handle_1").assertIsDisplayed()
+        assertEquals(801L, vm.playbackState.value.currentTrack?.id)
+
+        composeRule.onNodeWithTag("np_cover_art").performTouchInput { swipeLeft() }
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        assertEquals(802L, vm.playbackState.value.currentTrack?.id)
+
+        composeRule.onNodeWithTag("np_cover_art").performTouchInput { swipeRight() }
+        composeRule.mainClock.advanceTimeBy(450L)
+        composeRule.waitForIdle()
+        assertEquals(801L, vm.playbackState.value.currentTrack?.id)
     }
 }
 

@@ -3327,7 +3327,7 @@ fun TrackCollectionDetailScreen(
                                                 val track = row.track
                                                 val originalIdx = originalTrackIndexById[track.id] ?: idx
                                                 val isSelected = track.id in selectedIds
-                                                val isReorderingRow = reorderMode && supportsReorder
+                                                val isReorderingRow = (reorderMode || selectedIds.isNotEmpty()) && supportsReorder
                                                 TrackListItem(
                                                     track = track,
                                                     isPlayingCurrent = currentTrackId == track.id,

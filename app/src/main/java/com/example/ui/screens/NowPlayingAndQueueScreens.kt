@@ -768,7 +768,16 @@ fun NowPlayingScreen(
 
         @Composable
         fun SquareCoverBlock(artSize: Dp, fullWidthForLyrics: Boolean = false) {
-            var swipeX by remember(track.id) { mutableFloatStateOf(0f) }
+            val coverDragOffset = remember { Animatable(0f) }
+            var lastCoverSwipeDir by remember { mutableIntStateOf(0) }
+            val coverSwipeScope = rememberCoroutineScope()
+
+            LaunchedEffect(track.id, lastCoverSwipeDir) {
+                if (lastCoverSwipeDir != 0) {
+                    delay(380L)
+                    lastCoverSwipeDir = 0
+                }
+            }
 
             val gesturePrefs = LocalGesturePrefs.current
             val coverMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
@@ -806,6 +815,12 @@ fun NowPlayingScreen(
                     elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
                     modifier = Modifier
                         .size(artSize)
+                        .graphicsLayer {
+                            val dx = coverDragOffset.value
+                            translationX = dx
+                            rotationZ = (dx / 220f) * 3.5f
+                            alpha = (1f - (abs(dx) / 420f)).coerceIn(0.65f, 1f)
+                        }
                         .cadenceSpringBackFocusZoom(
                             enabled = gesturePrefs.pinchCoverFocusZoom,
                             hapticEnabled = gesturePrefs.hapticFeedback,
@@ -841,19 +856,58 @@ fun NowPlayingScreen(
                                 }
                             )
                         }
-                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
+                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion) {
                             if (settings.swipeArtworkToSkip && canSkipTrack) {
+                                var dragAccum = 0f
                                 detectHorizontalDragGestures(
-                                    onDragStart = { swipeX = 0f },
-                                    onHorizontalDrag = { _, delta -> swipeX += delta },
-                                    onDragEnd = {
-                                        if (abs(swipeX) > 90f) {
-                                            if (swipeX < 0f) viewModel.container.playerConnection.next()
-                                            else viewModel.container.playerConnection.previous()
-                                        }
-                                        swipeX = 0f
+                                    onDragStart = {
+                                        dragAccum = 0f
+                                        coverSwipeScope.launch { coverDragOffset.snapTo(0f) }
                                     },
-                                    onDragCancel = { swipeX = 0f }
+                                    onHorizontalDrag = { _, delta ->
+                                        dragAccum += delta
+                                        if (!reduceInlineMotion) {
+                                            val clamped = dragAccum.coerceIn(-220f, 220f)
+                                            coverSwipeScope.launch {
+                                                coverDragOffset.snapTo(clamped)
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        val finalDx = dragAccum
+                                        dragAccum = 0f
+                                        if (abs(finalDx) > 90f) {
+                                            lastCoverSwipeDir = if (finalDx < 0f) 1 else -1
+                                            if (gesturePrefs.hapticFeedback) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            if (finalDx < 0f) viewModel.container.playerConnection.next()
+                                            else viewModel.container.playerConnection.previous()
+                                            coverSwipeScope.launch { coverDragOffset.snapTo(0f) }
+                                        } else {
+                                            coverSwipeScope.launch {
+                                                coverDragOffset.animateTo(
+                                                    0f,
+                                                    animationSpec = if (reduceInlineMotion) snap() else spring(
+                                                        stiffness = Spring.StiffnessMediumLow,
+                                                        dampingRatio = 0.78f
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragAccum = 0f
+                                        coverSwipeScope.launch {
+                                            coverDragOffset.animateTo(
+                                                0f,
+                                                animationSpec = if (reduceInlineMotion) snap() else spring(
+                                                    stiffness = Spring.StiffnessMediumLow,
+                                                    dampingRatio = 0.78f
+                                                )
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -865,39 +919,53 @@ fun NowPlayingScreen(
                     )
                     val coverDecodePx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1080) }
                     Box(modifier = Modifier.fillMaxSize()) {
-                        if (artworkMotionTier != com.example.ui.theme.MotionTier.FULL) {
+                        AnimatedContent(
+                            targetState = track,
+                            contentKey = { "${it.id}_${it.artworkUri.orEmpty()}_${it.hasEmbeddedArtwork}_${it.dateModifiedSec}" },
+                            transitionSpec = {
+                                val dir = lastCoverSwipeDir
+                                when {
+                                    reduceInlineMotion -> {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
+                                    dir > 0 -> {
+                                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { (it * 0.55f).toInt() } +
+                                            fadeIn(tween(200)))
+                                            .togetherWith(
+                                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -(it * 0.55f).toInt() } +
+                                                    fadeOut(tween(180))
+                                            )
+                                    }
+                                    dir < 0 -> {
+                                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -(it * 0.55f).toInt() } +
+                                            fadeIn(tween(200)))
+                                            .togetherWith(
+                                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { (it * 0.55f).toInt() } +
+                                                    fadeOut(tween(180))
+                                            )
+                                    }
+                                    artworkMotionTier != com.example.ui.theme.MotionTier.FULL -> {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
+                                    else -> {
+                                        com.example.ui.theme.CadenceMotion.artworkCrossfadeIn(artworkMotionTier)
+                                            .togetherWith(com.example.ui.theme.CadenceMotion.artworkCrossfadeOut(artworkMotionTier))
+                                    }
+                                }
+                            },
+                            label = "np_artwork_transition",
+                            modifier = Modifier.fillMaxSize()
+                        ) { displayedTrack ->
                             TrackArtwork(
-                                artworkUri = track.artworkUri,
-                                contentUri = track.contentUri,
-                                contentDescription = "${track.title} artwork",
+                                artworkUri = displayedTrack.artworkUri,
+                                contentUri = displayedTrack.contentUri,
+                                contentDescription = "${displayedTrack.title} artwork",
                                 cornerRadius = 8.dp,
                                 isCircular = false,
                                 highRes = true,
                                 maxDecodeSizePx = coverDecodePx,
                                 modifier = Modifier.fillMaxSize()
                             )
-                        } else {
-                            AnimatedContent(
-                                targetState = track,
-                                contentKey = { "${it.id}_${it.artworkUri.orEmpty()}_${it.hasEmbeddedArtwork}_${it.dateModifiedSec}" },
-                                transitionSpec = {
-                                    com.example.ui.theme.CadenceMotion.artworkCrossfadeIn(artworkMotionTier)
-                                        .togetherWith(com.example.ui.theme.CadenceMotion.artworkCrossfadeOut(artworkMotionTier))
-                                },
-                                label = "np_artwork_transition",
-                                modifier = Modifier.fillMaxSize()
-                            ) { displayedTrack ->
-                                TrackArtwork(
-                                    artworkUri = displayedTrack.artworkUri,
-                                    contentUri = displayedTrack.contentUri,
-                                    contentDescription = "${displayedTrack.title} artwork",
-                                    cornerRadius = 8.dp,
-                                    isCircular = false,
-                                    highRes = true,
-                                    maxDecodeSizePx = coverDecodePx,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
                         }
                         coverMenuSlot()
                     }
@@ -992,21 +1060,23 @@ fun NowPlayingScreen(
                 }
 
                 val lyricsBoxModifier = Modifier.fillMaxSize()
+                var inlineSwipeX by remember(track.id) { mutableFloatStateOf(0f) }
                 Box(
                     modifier = lyricsBoxModifier
                         .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
                             if (settings.swipeArtworkToSkip && canSkipTrack) {
                                 detectHorizontalDragGestures(
-                                    onDragStart = { swipeX = 0f },
-                                    onHorizontalDrag = { _, delta -> swipeX += delta },
+                                    onDragStart = { inlineSwipeX = 0f },
+                                    onHorizontalDrag = { _, delta -> inlineSwipeX += delta },
                                     onDragEnd = {
-                                        if (abs(swipeX) > 90f) {
-                                            if (swipeX < 0f) viewModel.container.playerConnection.next()
+                                        if (abs(inlineSwipeX) > 90f) {
+                                            lastCoverSwipeDir = if (inlineSwipeX < 0f) 1 else -1
+                                            if (inlineSwipeX < 0f) viewModel.container.playerConnection.next()
                                             else viewModel.container.playerConnection.previous()
                                         }
-                                        swipeX = 0f
+                                        inlineSwipeX = 0f
                                     },
-                                    onDragCancel = { swipeX = 0f }
+                                    onDragCancel = { inlineSwipeX = 0f }
                                 )
                             }
                         }
@@ -1089,12 +1159,18 @@ fun NowPlayingScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
-                                TextButton(
+                                IconButton(
                                     onClick = { onOpenLyrics(track.id) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.testTag("np_inline_lyrics_edit")
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("np_inline_lyrics_edit")
                                 ) {
-                                    SingleLineButtonLabel("EDIT", style = MaterialTheme.typography.overline, color = accentColor)
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit lyrics",
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                             IconButton(
@@ -2542,13 +2618,17 @@ internal fun NowPlayingSeekSection(
         }
         val gesturePrefs = LocalGesturePrefs.current
         Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .padding(horizontal = 4.dp)
+                .testTag("np_seek_time_row")
         ) {
             Text(
                 text = TextNormalizer.formatDuration(displayPosMs),
                 style = MaterialTheme.typography.overline.tabular(),
                 color = if (externalScrubDir != 0) accent else ext.subtleText,
-                fontWeight = if (externalScrubDir != 0) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -2558,7 +2638,7 @@ internal fun NowPlayingSeekSection(
                     ) {
                         viewModel.container.playerConnection.seekBy(-10_000L)
                     }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp)
             )
             if (externalScrubDir != 0 && externalScrubRateX > 0) {
                 Surface(
@@ -2566,21 +2646,29 @@ internal fun NowPlayingSeekSection(
                     shape = RoundedCornerShape(CadenceRadius.pill),
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .height(22.dp)
+                        .widthIn(min = 68.dp)
                         .testTag("np_scrub_speed_badge")
                 ) {
-                    Text(
-                        text = if (externalScrubDir < 0) "<< ${externalScrubRateX}x" else "${externalScrubRateX}x >>",
-                        style = MaterialTheme.typography.overline.tabular(),
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    ) {
+                        Text(
+                            text = if (externalScrubDir < 0) "<< ${externalScrubRateX}x" else "${externalScrubRateX}x >>",
+                            style = MaterialTheme.typography.overline.tabular(),
+                            color = accent,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
             } else if (onOpenBookmarks != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .align(Alignment.Center)
+                        .height(22.dp)
                         .clip(CircleShape)
                         .combinedClickable(
                             onClick = onOpenBookmarks,
@@ -2591,7 +2679,7 @@ internal fun NowPlayingSeekSection(
                                 onQuickAddBookmark?.invoke(displayPosMs)
                             }
                         )
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .padding(horizontal = 8.dp)
                         .testTag("np_bookmark_btn")
                 ) {
                     Icon(
@@ -2623,7 +2711,7 @@ internal fun NowPlayingSeekSection(
                 text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
                 style = MaterialTheme.typography.overline.tabular(),
                 color = if (externalScrubDir != 0) accent else ext.subtleText,
-                fontWeight = if (externalScrubDir != 0) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -2633,7 +2721,7 @@ internal fun NowPlayingSeekSection(
                     ) {
                         viewModel.container.playerConnection.seekBy(10_000L)
                     }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp)
             )
         }
     }
