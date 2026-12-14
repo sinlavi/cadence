@@ -109,4 +109,23 @@ class LrcParserTest {
         assertEquals(15_500L, parsed.lines[2].timeMs)
         assertEquals("Prefix  middle  suffix", parsed.lines[2].text)
     }
+
+    @Test
+    fun resolvePreferredParsed_usesStrictlySyncedWhenBothSyncedAndPlainExist() {
+        val synced = "[00:05.00]Synced line one\n[00:12.00]Synced line two"
+        val plain = "Plain fallback A\nPlain fallback B\nPlain fallback C"
+
+        val (chosenRaw, parsed) = LrcParser.resolvePreferredParsed(synced, plain)
+        assertEquals(synced, chosenRaw)
+        assertTrue(parsed.isSynced)
+        assertEquals(listOf("Synced line one", "Synced line two"), parsed.lines.map { it.text })
+    }
+
+    @Test
+    fun resolvePreferredParsed_fallsBackToPlainWhenNoSyncedTimestampsExist() {
+        val (chosenRaw, parsed) = LrcParser.resolvePreferredParsed("Unformatted line", "Plain A\nPlain B")
+        assertEquals("Plain A\nPlain B", chosenRaw)
+        assertFalse(parsed.isSynced)
+        assertEquals(listOf("Plain A", "Plain B"), parsed.lines.map { it.text })
+    }
 }

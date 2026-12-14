@@ -722,7 +722,8 @@ fun generateRandomStartupThemeConfig(
         baseMode = ThemeBaseMode.SYSTEM,
         primaryHex = primaryInt.toLong() and 0xFFFFFFFFL,
         secondaryHex = secondaryInt.toLong() and 0xFFFFFFFFL,
-        tonalStyle = ThemeTonalStyle.TONAL_SPOT
+        tonalStyle = ThemeTonalStyle.TONAL_SPOT,
+        useDynamicSystemColors = false
     )
 }
 
@@ -758,7 +759,7 @@ fun resolveCadenceTonalPalette(
 
     val isCuratedPreset = themeConfig.presetId in CuratedThemePresetIds
 
-    val effectiveTonalStyle = if (useArt && themeConfig.tonalStyle == ThemeTonalStyle.MONOCHROME) {
+    val effectiveTonalStyle = if ((useArt || systemSeeds != null) && themeConfig.tonalStyle == ThemeTonalStyle.MONOCHROME) {
         ThemeTonalStyle.TONAL_SPOT
     } else {
         themeConfig.tonalStyle
@@ -773,7 +774,7 @@ fun resolveCadenceTonalPalette(
         customBackgroundHex = themeConfig.customBackgroundHex,
         customSurfaceHex = themeConfig.customSurfaceHex,
         artworkIntensity = if (isCoverTheme) themeConfig.artworkThemeIntensity else ArtworkThemeIntensity.BALANCED,
-        calibrateContrast = isCoverTheme || themeConfig.presetId == "adaptive" || isCuratedPreset,
+        calibrateContrast = isCoverTheme || systemSeeds != null || themeConfig.presetId == "adaptive" || isCuratedPreset,
         isCoverArtTheme = isCoverTheme
     )
 }

@@ -9,6 +9,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -133,6 +134,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -154,9 +156,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -260,6 +267,7 @@ import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.theme.CadenceMotion
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -900,8 +908,7 @@ fun NowPlayingScreen(
                     viewModel.container.database.lyricsDao().observeLyricsForTrack(track.id)
                 }.collectAsStateWithLifecycle(initialValue = null)
                 val parsedInlineLyrics = remember(trackLyrics) {
-                    val raw = trackLyrics?.syncedLrc?.takeIf { it.isNotBlank() } ?: trackLyrics?.plainLyrics.orEmpty()
-                    LrcParser.parse(raw)
+                    LrcParser.resolvePreferredParsed(trackLyrics?.syncedLrc, trackLyrics?.plainLyrics).second
                 }
                 val lines = parsedInlineLyrics.lines
                 var inlineSelectionMode by remember(track.id) { mutableStateOf(false) }
@@ -1089,6 +1096,19 @@ fun NowPlayingScreen(
                                 ) {
                                     SingleLineButtonLabel("EDIT", style = MaterialTheme.typography.overline, color = accentColor)
                                 }
+                            }
+                            IconButton(
+                                onClick = { onOpenLyrics(track.id) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("np_inline_lyrics_fullscreen")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Fullscreen,
+                                    contentDescription = "Open fullscreen lyrics",
+                                    tint = MaterialTheme.colors.onBackground,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                             Box {
                                 IconButton(
@@ -1570,6 +1590,10 @@ fun NowPlayingScreen(
                     }
                 }
 
+                var continuousScrubPosMs by remember(track.id) { mutableStateOf<Long?>(null) }
+                var continuousScrubDir by remember(track.id) { mutableIntStateOf(0) }
+                var continuousScrubRateX by remember(track.id) { mutableIntStateOf(0) }
+
                 Spacer(Modifier.height(if (compactVertical) 2.dp else 4.dp))
 
                 // Isolated high-frequency progress slider
@@ -1585,6 +1609,9 @@ fun NowPlayingScreen(
                         isPlaying = playback.isPlaying,
                         hasBookmarks = trackBookmarks.isNotEmpty(),
                         bookmarks = trackBookmarks,
+                        externalScrubPosMs = continuousScrubPosMs,
+                        externalScrubDir = continuousScrubDir,
+                        externalScrubRateX = continuousScrubRateX,
                         onOpenBookmarks = { showBookmarksDialog = true },
                         onQuickAddBookmark = { posMs ->
                             viewModel.addBookmark(track.id, "Mark ${trackBookmarks.size + 1}", posMs)
@@ -1666,33 +1693,35 @@ fun NowPlayingScreen(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                enabled = canSkipTrack,
-                                onClick = { viewModel.container.playerConnection.previous() },
-                                onLongClick = if (!isWhiteNoiseLoop) {
-                                    {
-                                        if (metaGesturePrefs.playerMetadataGestures) {
-                                            if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.container.playerConnection.seekBy(-settings.seekIntervalSec * 1000L)
-                                        }
-                                    }
-                                } else null
-                            )
-                            .padding(8.dp)
-                            .testTag("np_prev"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            AppIcons.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = if (canSkipTrack) MaterialTheme.colors.onBackground else disabledControlTint,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
+                    HoldScrubTransportButton(
+                        icon = AppIcons.SkipPrevious,
+                        contentDescription = "Previous (Hold to rewind quickly)",
+                        enabled = canSkipTrack,
+                        isWhiteNoiseLoop = isWhiteNoiseLoop,
+                        direction = -1,
+                        trackId = track.id,
+                        accent = accentColor,
+                        enabledTint = MaterialTheme.colors.onBackground,
+                        disabledTint = disabledControlTint,
+                        progressFlow = viewModel.playbackProgress,
+                        hapticEnabled = metaGesturePrefs.hapticFeedback,
+                        onTapSkip = { viewModel.container.playerConnection.previous() },
+                        onSeekTo = { targetMs -> viewModel.container.playerConnection.seekTo(targetMs) },
+                        onScrubUpdate = { posMs, dir, rateX ->
+                            continuousScrubPosMs = posMs
+                            continuousScrubDir = dir
+                            continuousScrubRateX = rateX
+                        },
+                        onScrubEnd = { finalMs ->
+                            if (finalMs != null) {
+                                viewModel.container.playerConnection.seekTo(finalMs)
+                            }
+                            continuousScrubPosMs = null
+                            continuousScrubDir = 0
+                            continuousScrubRateX = 0
+                        },
+                        modifier = Modifier.testTag("np_prev")
+                    )
                     val fabAnimEnabled = !(ext.isLiteSpeed || ext.config.reducedMotion)
                     val fabScale = if (fabAnimEnabled) {
                         animateFloatAsState(
@@ -1735,33 +1764,35 @@ fun NowPlayingScreen(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                enabled = canSkipTrack,
-                                onClick = { viewModel.container.playerConnection.next() },
-                                onLongClick = if (!isWhiteNoiseLoop) {
-                                    {
-                                        if (metaGesturePrefs.playerMetadataGestures) {
-                                            if (metaGesturePrefs.hapticFeedback) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.container.playerConnection.seekBy(settings.seekIntervalSec * 1000L)
-                                        }
-                                    }
-                                } else null
-                            )
-                            .padding(8.dp)
-                            .testTag("np_next"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            AppIcons.SkipNext,
-                            contentDescription = "Next",
-                            tint = if (canSkipTrack) MaterialTheme.colors.onBackground else disabledControlTint,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
+                    HoldScrubTransportButton(
+                        icon = AppIcons.SkipNext,
+                        contentDescription = "Next (Hold to fast-forward quickly)",
+                        enabled = canSkipTrack,
+                        isWhiteNoiseLoop = isWhiteNoiseLoop,
+                        direction = 1,
+                        trackId = track.id,
+                        accent = accentColor,
+                        enabledTint = MaterialTheme.colors.onBackground,
+                        disabledTint = disabledControlTint,
+                        progressFlow = viewModel.playbackProgress,
+                        hapticEnabled = metaGesturePrefs.hapticFeedback,
+                        onTapSkip = { viewModel.container.playerConnection.next() },
+                        onSeekTo = { targetMs -> viewModel.container.playerConnection.seekTo(targetMs) },
+                        onScrubUpdate = { posMs, dir, rateX ->
+                            continuousScrubPosMs = posMs
+                            continuousScrubDir = dir
+                            continuousScrubRateX = rateX
+                        },
+                        onScrubEnd = { finalMs ->
+                            if (finalMs != null) {
+                                viewModel.container.playerConnection.seekTo(finalMs)
+                            }
+                            continuousScrubPosMs = null
+                            continuousScrubDir = 0
+                            continuousScrubRateX = 0
+                        },
+                        modifier = Modifier.testTag("np_next")
+                    )
                     IconButton(
                         onClick = { viewModel.container.playerConnection.cycleRepeatMode() },
                         enabled = !isWhiteNoiseLoop,
@@ -2250,6 +2281,176 @@ fun NowPlayingScreen(
     }
 }
 
+@Composable
+private fun HoldScrubTransportButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    isWhiteNoiseLoop: Boolean,
+    direction: Int,
+    trackId: Long,
+    accent: Color,
+    enabledTint: Color,
+    disabledTint: Color,
+    progressFlow: kotlinx.coroutines.flow.StateFlow<PlaybackProgressState>,
+    hapticEnabled: Boolean,
+    onTapSkip: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onScrubUpdate: (posMs: Long, direction: Int, rateX: Int) -> Unit,
+    onScrubEnd: (finalMs: Long?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalCadenceTheme.current
+    val haptic = LocalHapticFeedback.current
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestWhiteNoise by rememberUpdatedState(isWhiteNoiseLoop)
+    val latestHaptic by rememberUpdatedState(hapticEnabled)
+    val latestOnTapSkip by rememberUpdatedState(onTapSkip)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+    val latestOnScrubUpdate by rememberUpdatedState(onScrubUpdate)
+    val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
+
+    var isScrubbingActive by remember(trackId) { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isScrubbingActive) 1.12f else 1f,
+        animationSpec = if (ext.isLiteSpeed || ext.config.reducedMotion) snap() else CadenceMotion.interactiveSpring(),
+        label = "transport_hold_scale"
+    )
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(
+                if (isScrubbingActive) accent.copy(alpha = 0.16f) else Color.Transparent
+            )
+            .semantics(mergeDescendants = true) {
+                this.contentDescription = contentDescription
+                onClick {
+                    if (latestEnabled) {
+                        latestOnTapSkip()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            .pointerInput(trackId, enabled, isWhiteNoiseLoop) {
+                if (!enabled) return@pointerInput
+                val slop = viewConfiguration.touchSlop * 1.6f
+                val holdTimeoutMs = viewConfiguration.longPressTimeoutMillis.coerceIn(260L, 420L)
+                coroutineScope {
+                    val gestureScope = this
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        var tappedBeforeTimeout = false
+                        var canceledBeforeTimeout = false
+
+                        val preHoldCompleted = this@awaitEachGesture.withTimeoutOrNull(holdTimeoutMs) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null) {
+                                    canceledBeforeTimeout = true
+                                    return@withTimeoutOrNull true
+                                }
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    change.consume()
+                                    tappedBeforeTimeout = true
+                                    return@withTimeoutOrNull true
+                                }
+                                if ((change.position - downPos).getDistance() > slop) {
+                                    canceledBeforeTimeout = true
+                                    return@withTimeoutOrNull true
+                                }
+                            }
+                            false
+                        }
+
+                        if (preHoldCompleted != null) {
+                            if (tappedBeforeTimeout && !canceledBeforeTimeout && latestEnabled) {
+                                latestOnTapSkip()
+                            }
+                            return@awaitEachGesture
+                        }
+
+                        if (latestWhiteNoise || !latestEnabled) {
+                            return@awaitEachGesture
+                        }
+
+                        if (latestHaptic) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        isScrubbingActive = true
+                        var lastScrubbedMs = progressFlow.value.positionMs.coerceAtLeast(0L)
+                        val scrubJob = gestureScope.launch {
+                            val startMs = SystemClock.elapsedRealtime()
+                            val snapshotDur = progressFlow.value.durationMs.coerceAtLeast(1L)
+                            var curPosMs = lastScrubbedMs.coerceIn(0L, snapshotDur)
+                            var tickIndex = 0
+                            while (true) {
+                                val elapsedHold = maxOf(
+                                    SystemClock.elapsedRealtime() - startMs,
+                                    tickIndex * 50L
+                                )
+                                val rateX = when {
+                                    elapsedHold < 900L -> 12
+                                    elapsedHold < 2200L -> 24
+                                    else -> 45
+                                }
+                                val dur = progressFlow.value.durationMs.coerceAtLeast(snapshotDur)
+                                val rawStep = (50L * rateX)
+                                val maxStepForShortTrack = (dur / 22L).coerceAtLeast(250L)
+                                val stepMs = rawStep.coerceAtMost(maxStepForShortTrack)
+                                curPosMs = (curPosMs + direction * stepMs).coerceIn(0L, dur)
+                                lastScrubbedMs = curPosMs
+                                latestOnScrubUpdate(curPosMs, direction, rateX)
+                                if (tickIndex % 2 == 0) {
+                                    latestOnSeekTo(curPosMs)
+                                }
+                                tickIndex++
+                                delay(50L)
+                            }
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.any { it.pressed }
+                                if (!active) {
+                                    event.changes.forEach { it.consume() }
+                                    break
+                                }
+                            }
+                        } finally {
+                            scrubJob.cancel()
+                            isScrubbingActive = false
+                            latestOnScrubEnd(lastScrubbedMs)
+                        }
+                    }
+                }
+            }
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = when {
+                !enabled -> disabledTint
+                isScrubbingActive -> accent
+                else -> enabledTint
+            },
+            modifier = Modifier.size(32.dp)
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun NowPlayingSeekSection(
@@ -2259,6 +2460,9 @@ internal fun NowPlayingSeekSection(
     isPlaying: Boolean = false,
     hasBookmarks: Boolean = false,
     bookmarks: List<BookmarkEntity> = emptyList(),
+    externalScrubPosMs: Long? = null,
+    externalScrubDir: Int = 0,
+    externalScrubRateX: Int = 0,
     onOpenBookmarks: (() -> Unit)? = null,
     onQuickAddBookmark: ((Long) -> Unit)? = null
 ) {
@@ -2270,8 +2474,12 @@ internal fun NowPlayingSeekSection(
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
     val duration = progress.durationMs.coerceAtLeast(1L)
-    val sliderPos = if (isDragging) dragFraction else (progress.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
-    val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else progress.positionMs
+    val displayPosMs = when {
+        isDragging -> (dragFraction * duration).toLong()
+        externalScrubPosMs != null -> externalScrubPosMs.coerceIn(0L, duration)
+        else -> progress.positionMs
+    }
+    val sliderPos = if (isDragging) dragFraction else (displayPosMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val nearestBookmark = if (bookmarks.isEmpty()) {
         null
     } else {
@@ -2339,7 +2547,8 @@ internal fun NowPlayingSeekSection(
             Text(
                 text = TextNormalizer.formatDuration(displayPosMs),
                 style = MaterialTheme.typography.overline.tabular(),
-                color = ext.subtleText,
+                color = if (externalScrubDir != 0) accent else ext.subtleText,
+                fontWeight = if (externalScrubDir != 0) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -2351,7 +2560,23 @@ internal fun NowPlayingSeekSection(
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
-            if (onOpenBookmarks != null) {
+            if (externalScrubDir != 0 && externalScrubRateX > 0) {
+                Surface(
+                    color = ext.primaryContainer,
+                    shape = RoundedCornerShape(CadenceRadius.pill),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .testTag("np_scrub_speed_badge")
+                ) {
+                    Text(
+                        text = if (externalScrubDir < 0) "<< ${externalScrubRateX}x" else "${externalScrubRateX}x >>",
+                        style = MaterialTheme.typography.overline.tabular(),
+                        color = accent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp)
+                    )
+                }
+            } else if (onOpenBookmarks != null) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -2397,7 +2622,8 @@ internal fun NowPlayingSeekSection(
             Text(
                 text = "-${TextNormalizer.formatDuration((duration - displayPosMs).coerceAtLeast(0L))}",
                 style = MaterialTheme.typography.overline.tabular(),
-                color = ext.subtleText,
+                color = if (externalScrubDir != 0) accent else ext.subtleText,
+                fontWeight = if (externalScrubDir != 0) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -3047,7 +3273,7 @@ fun QueueScreen(
     val duplicateQueueCount = remember(queue) {
         (queue.size - queue.distinctBy { it.trackId }.size).coerceAtLeast(0)
     }
-    val canDragReorder = queueSearchQuery.isBlank() && selectedQueueIndices.isEmpty() && queue.size > 1
+    val canDragReorder = queueSearchQuery.isBlank() && queue.size > 1
     var localQueue by remember { mutableStateOf(queue) }
     var dragStartIdx by remember { mutableIntStateOf(-1) }
     var dragCurrentIdx by remember { mutableIntStateOf(-1) }
@@ -3073,6 +3299,16 @@ fun QueueScreen(
             dragStartIdx = -1
             dragCurrentIdx = -1
             if (start >= 0 && end >= 0 && start != end) {
+                if (selectedQueueIndices.isNotEmpty()) {
+                    selectedQueueIndices = selectedQueueIndices.map { sel ->
+                        when {
+                            sel == start -> end
+                            start < end && sel in (start + 1)..end -> sel - 1
+                            start > end && sel in end until start -> sel + 1
+                            else -> sel
+                        }
+                    }.toSet()
+                }
                 pendingCommitTrackIds = localQueue.map { it.trackId }
                 viewModel.container.playerConnection.moveQueueItem(start, end)
             }
@@ -3668,74 +3904,40 @@ fun QueueScreen(
                             }
                         }
 
-                        if (canDragReorder) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(MaterialTheme.colors.surface)
-                                    .dragReorderItem(queueReorderState, itemKey),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                DragReorderHandle(
-                                    reorderState = queueReorderState,
-                                    itemKey = itemKey,
-                                    contentDescription = "Drag to reorder ${item.title}",
-                                    modifier = Modifier
-                                        .padding(start = 4.dp)
-                                        .testTag("queue_drag_handle_${rowPos}")
-                                )
-                                Box(modifier = Modifier.weight(1f)) {
-                                    TrackListItem(
-                                        track = rowTrack,
-                                        isPlayingCurrent = isCurrent,
-                                        isSelected = isSelected,
-                                        selectionMode = selectionMode,
-                                        swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode && queueReorderState.draggingKey == null,
-                                        swipeRightActionOverride = swipeRightQueue,
-                                        swipeLeftActionOverride = swipeLeftQueue,
-                                        onClick = {
-                                            if (selectionMode) {
-                                                selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
-                                            } else {
-                                                viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
-                                        },
-                                        onMoreClick = { itemMenuOpen = true },
-                                        moreMenuContent = queueMenu,
-                                        moreTestTag = "queue_more_${rowPos}",
-                                        moreContentDescription = "Queue item actions"
+                        TrackListItem(
+                            track = rowTrack,
+                            isPlayingCurrent = isCurrent,
+                            isSelected = isSelected,
+                            selectionMode = selectionMode,
+                            leadingReorderHandle = if (canDragReorder) {
+                                {
+                                    DragReorderHandle(
+                                        reorderState = queueReorderState,
+                                        itemKey = itemKey,
+                                        contentDescription = "Drag to reorder ${item.title}",
+                                        modifier = Modifier.testTag("queue_drag_handle_${rowPos}")
                                     )
                                 }
-                            }
-                        } else {
-                            TrackListItem(
-                                track = rowTrack,
-                                isPlayingCurrent = isCurrent,
-                                isSelected = isSelected,
-                                selectionMode = selectionMode,
-                                leadingNumber = if (!selectionMode) "${idx + 1}" else null,
-                                swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode,
-                                swipeRightActionOverride = swipeRightQueue,
-                                swipeLeftActionOverride = swipeLeftQueue,
-                                onClick = {
-                                    if (selectionMode) {
-                                        selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
-                                    } else {
-                                        viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
-                                    }
-                                },
-                                onLongClick = {
+                            } else null,
+                            swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode && (!canDragReorder || queueReorderState.draggingKey == null),
+                            swipeRightActionOverride = swipeRightQueue,
+                            swipeLeftActionOverride = swipeLeftQueue,
+                            onClick = {
+                                if (selectionMode) {
                                     selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
-                                },
-                                onMoreClick = { itemMenuOpen = true },
-                                moreMenuContent = queueMenu,
-                                moreTestTag = "queue_more_${rowPos}",
-                                moreContentDescription = "Queue item actions"
-                            )
-                        }
+                                } else {
+                                    viewModel.container.playerConnection.playTrackFromQueueIndex(idx)
+                                }
+                            },
+                            onLongClick = {
+                                selectedQueueIndices = if (isSelected) selectedQueueIndices - idx else selectedQueueIndices + idx
+                            },
+                            onMoreClick = { itemMenuOpen = true },
+                            moreMenuContent = queueMenu,
+                            moreTestTag = "queue_more_${rowPos}",
+                            moreContentDescription = "Queue item actions",
+                            modifier = if (canDragReorder) Modifier.dragReorderItem(queueReorderState, itemKey) else Modifier
+                        )
                     }
                 }
             }

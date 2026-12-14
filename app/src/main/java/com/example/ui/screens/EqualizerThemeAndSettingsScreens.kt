@@ -949,10 +949,10 @@ fun ThemeGeneratorScreen(
     fun applyPickedHex(argbLong: Long) {
         viewModel.updateThemeConfig { c ->
             when (editingTarget) {
-                0 -> c.copy(presetId = "custom", primaryHex = argbLong)
-                1 -> c.copy(presetId = "custom", secondaryHex = argbLong)
-                2 -> c.copy(presetId = "custom", customBackgroundHex = argbLong)
-                else -> c.copy(presetId = "custom", customSurfaceHex = argbLong)
+                0 -> c.copy(presetId = "custom", primaryHex = argbLong, useDynamicSystemColors = false)
+                1 -> c.copy(presetId = "custom", secondaryHex = argbLong, useDynamicSystemColors = false)
+                2 -> c.copy(presetId = "custom", customBackgroundHex = argbLong, useDynamicSystemColors = false)
+                else -> c.copy(presetId = "custom", customSurfaceHex = argbLong, useDynamicSystemColors = false)
             }
         }
     }
@@ -1239,13 +1239,24 @@ fun ThemeGeneratorScreen(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                             Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
                             SettingSwitchRow(
-                                title = "Dynamic Wallpaper Colors (Android 12+)",
-                                subtitle = "Pulls Material You accent seeds directly from device wallpaper",
+                                title = "System Material You (Android 12+)",
+                                subtitle = "Pulls system wallpaper Material You colors; falls back to Monochrome on older Android",
                                 checked = cfg.useDynamicSystemColors,
                                 horizontalPadding = rowHPad,
                                 icon = AppIcons.AutoAwesome
                             ) { enabled ->
                                 viewModel.updateThemeConfig { it.copy(useDynamicSystemColors = enabled) }
+                            }
+                        } else {
+                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                            SettingSwitchRow(
+                                title = "System Material You Unavailable",
+                                subtitle = "Device below Android 12 — automatically using Monochrome fallback unless you pick a preset",
+                                checked = false,
+                                horizontalPadding = rowHPad,
+                                icon = AppIcons.AutoAwesome
+                            ) {
+                                viewModel.showMessage("System Material You requires Android 12+. Monochrome Ink is active as fallback.")
                             }
                         }
                     }
@@ -1644,7 +1655,11 @@ fun ThemeGeneratorScreen(
                                         arr[2] = arr[2].coerceIn(0.45f, 0.95f)
                                         val harmInt = android.graphics.Color.HSVToColor(arr)
                                         viewModel.updateThemeConfig {
-                                            it.copy(presetId = "custom", secondaryHex = harmInt.toLong() and 0xFFFFFFFFL)
+                                            it.copy(
+                                                presetId = "custom",
+                                                secondaryHex = harmInt.toLong() and 0xFFFFFFFFL,
+                                                useDynamicSystemColors = false
+                                            )
                                         }
                                         viewModel.showMessage("Harmonized secondary accent from primary.")
                                     },
@@ -1660,7 +1675,11 @@ fun ThemeGeneratorScreen(
                                             arr[2] = 0.88f
                                             val altInt = android.graphics.Color.HSVToColor(arr)
                                             viewModel.updateThemeConfig {
-                                                it.copy(presetId = "custom", secondaryHex = altInt.toLong() and 0xFFFFFFFFL)
+                                                it.copy(
+                                                    presetId = "custom",
+                                                    secondaryHex = altInt.toLong() and 0xFFFFFFFFL,
+                                                    useDynamicSystemColors = false
+                                                )
                                             }
                                             viewModel.showMessage("Applied split-complementary accent")
                                         }

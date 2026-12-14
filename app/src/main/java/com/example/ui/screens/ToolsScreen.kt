@@ -1731,9 +1731,12 @@ private fun AutoLyricFetcherTab(
         singleLyricAlert = null
         scope.launch {
             try {
-                val chosenRaw = cand.syncedLyrics?.takeIf { it.isNotBlank() } ?: cand.plainLyrics.orEmpty()
-                val parsed = LrcParser.parse(chosenRaw)
-                val plain = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                val (_, parsed) = LrcParser.resolvePreferredParsed(cand.syncedLyrics, cand.plainLyrics)
+                val plain = if (parsed.isSynced) {
+                    parsed.lines.joinToString("\n") { it.text }
+                } else {
+                    cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                }
                 val outcome = viewModel.container.lyricsSyncEngine.saveForTrackWithOutcome(
                     track = target,
                     linesToSave = parsed.lines,
@@ -1747,7 +1750,7 @@ private fun AutoLyricFetcherTab(
                         if (viewModel.playbackState.value.currentTrack?.id == target.id) {
                             viewModel.container.lyricsSyncEngine.loadForTrack(target)
                         }
-                        val isSynced = !cand.syncedLyrics.isNullOrBlank()
+                        val isSynced = parsed.isSynced
                         viewModel.markSingleLyricApplied(target.title, isSynced = isSynced)
                         viewModel.showMessage("Saved lyrics from ${cand.provider.displayName} for \"${target.title}\".")
                         singleLyricTarget = null

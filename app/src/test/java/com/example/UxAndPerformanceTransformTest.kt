@@ -1066,7 +1066,7 @@ class UxAndPerformanceTransformTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("collection_hero_artwork").assertIsDisplayed()
-        composeRule.onNodeWithText("GENERATED MIX").assertIsDisplayed()
+        composeRule.onNodeWithText("GENERATED MIX").assertDoesNotExist()
         composeRule.onNodeWithTag("collection_play_all").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("collection_shuffle").performScrollTo().assertIsDisplayed()
     }

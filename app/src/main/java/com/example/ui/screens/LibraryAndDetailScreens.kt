@@ -2759,7 +2759,6 @@ fun TrackCollectionDetailScreen(
                             if (tracks.isNotEmpty()) {
                                 DropdownMenuItem(onClick = {
                                     menuOpen = false
-                                    reorderMode = false
                                     selectedIds = tracks.map { it.id }.toSet()
                                 }) {
                                     Text("Select All Tracks")
@@ -2970,37 +2969,6 @@ fun TrackCollectionDetailScreen(
                                 )
                             }
                             Spacer(Modifier.height(CadenceSpacing.md))
-                            if (!heroBadgeText.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = ext.primaryContainer,
-                                    elevation = 0.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        if (heroIcon != null) {
-                                            Icon(
-                                                imageVector = heroIcon,
-                                                contentDescription = null,
-                                                tint = ext.onPrimaryContainer,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = cleanUiTag(heroBadgeText),
-                                            style = MaterialTheme.typography.overline,
-                                            color = ext.onPrimaryContainer,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(8.dp))
-                            }
                             Text(
                                 text = cleanUiTag(title),
                                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
@@ -3359,61 +3327,44 @@ fun TrackCollectionDetailScreen(
                                                 val track = row.track
                                                 val originalIdx = originalTrackIndexById[track.id] ?: idx
                                                 val isSelected = track.id in selectedIds
-                                                if (reorderMode && supportsReorder) {
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .background(MaterialTheme.colors.surface)
-                                                            .dragReorderItem(reorderState, row.uid),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        DragReorderHandle(
-                                                            reorderState = reorderState,
-                                                            itemKey = row.uid,
-                                                            contentDescription = "Drag to reorder ${track.title}",
-                                                            modifier = Modifier.padding(start = 4.dp).testTag("playlist_drag_handle_${idx}")
-                                                        )
-                                                        Box(modifier = Modifier.weight(1f)) {
-                                                             TrackListItem(
-                                                                 track = track,
-                                                                 isPlayingCurrent = currentTrackId == track.id,
-                                                                 statusBadge = trackStatusBadgeProvider?.invoke(track),
-                                                                 onClick = { onPlayAll(originalIdx, false) },
-                                                                 onLongClick = {},
-                                                                 onMoreClick = { onTrackMore(track) },
-                                                                 onToggleFavorite = { onToggleFavorite(track) },
-                                                                 onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                                                 onSwipeAddToQueue = { onQueueTracks(listOf(track)) }
-                                                             )
-                                                         }
-                                                     }
-                                                 } else {
-                                                     TrackListItem(
-                                                         track = track,
-                                                         isPlayingCurrent = currentTrackId == track.id,
-                                                         isSelected = isSelected,
-                                                         selectionMode = selectedIds.isNotEmpty(),
-                                                         leadingNumber = if (onReorderTracks != null && trackSortIdx == 0 && filterQuery.isBlank()) {
-                                                             "${idx + 1}"
-                                                         } else null,
-                                                         statusBadge = trackStatusBadgeProvider?.invoke(track),
-                                                         onClick = {
-                                                             if (selectedIds.isNotEmpty()) {
-                                                                 selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                                             } else {
-                                                                 onPlayAll(originalIdx, false)
-                                                             }
-                                                         },
-                                                         onLongClick = {
-                                                             selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
-                                                         },
-                                                         onMoreClick = { onTrackMore(track) },
-                                                         onToggleFavorite = { onToggleFavorite(track) },
-                                                         onSwipePlayNext = { onPlayNext(listOf(track)) },
-                                                         onSwipeAddToQueue = { onQueueTracks(listOf(track)) },
-                                                         modifier = cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
-                                                     )
-                                                 }
+                                                val isReorderingRow = reorderMode && supportsReorder
+                                                TrackListItem(
+                                                    track = track,
+                                                    isPlayingCurrent = currentTrackId == track.id,
+                                                    isSelected = isSelected,
+                                                    selectionMode = selectedIds.isNotEmpty(),
+                                                    statusBadge = trackStatusBadgeProvider?.invoke(track),
+                                                    leadingReorderHandle = if (isReorderingRow) {
+                                                        {
+                                                            DragReorderHandle(
+                                                                reorderState = reorderState,
+                                                                itemKey = row.uid,
+                                                                contentDescription = "Drag to reorder ${track.title}",
+                                                                modifier = Modifier.testTag("playlist_drag_handle_${idx}")
+                                                            )
+                                                        }
+                                                    } else null,
+                                                    swipeEnabledOverride = if (isReorderingRow || selectedIds.isNotEmpty() || reorderState.draggingKey != null) false else null,
+                                                    onClick = {
+                                                        if (selectedIds.isNotEmpty()) {
+                                                            selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                        } else {
+                                                            onPlayAll(originalIdx, false)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                                    },
+                                                    onMoreClick = { onTrackMore(track) },
+                                                    onToggleFavorite = { onToggleFavorite(track) },
+                                                    onSwipePlayNext = { onPlayNext(listOf(track)) },
+                                                    onSwipeAddToQueue = { onQueueTracks(listOf(track)) },
+                                                    modifier = if (isReorderingRow) {
+                                                        Modifier.dragReorderItem(reorderState, row.uid)
+                                                    } else {
+                                                        cadenceAnimateItem(!(ext.isLiteSpeed || ext.config.reducedMotion))
+                                                    }
+                                                )
                                             }
                                         }
                                         if (viewModel != null && onOpenShortcut != null) {

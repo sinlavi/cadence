@@ -629,7 +629,11 @@ fun LyricsScreen(
                     scope.launch {
                         try {
                             val (parsed, saveOutcome) = engine.applyCandidateWithOutcome(t, cand, settings.lyricsStorageMode, settings)
-                            plainDraft = cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                            plainDraft = if (parsed.isSynced) {
+                                parsed.lines.joinToString("\n") { it.text }
+                            } else {
+                                cand.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+                            }
                             when (saveOutcome) {
                                 is TagWriteOutcome.NeedsRuntimeStoragePermission -> {
                                     writePermissionHelper.requestRuntimeStoragePermission { applyPickedCandidate() }
@@ -2096,9 +2100,8 @@ private enum class LyricsCandidateTypeFilter {
 
 private fun extractLyricsSnippet(cand: LyricsCandidate): String {
     if (cand.instrumental) return "Instrumental track"
-    val raw = cand.plainLyrics?.takeIf { it.isNotBlank() } ?: cand.syncedLyrics.orEmpty()
+    val (raw, parsed) = LrcParser.resolvePreferredParsed(cand.syncedLyrics, cand.plainLyrics)
     if (raw.isBlank()) return ""
-    val parsed = LrcParser.parse(raw)
     val previewLines = parsed.lines
         .map { it.text.trim() }
         .filter { it.isNotBlank() }
@@ -2583,11 +2586,11 @@ internal fun OnlineLyricsSearchDialog(
                 } else {
                     // Step 2: Full-width Lyrics Preview & Apply Pane
                     val cand = activeCand
-                    val hasSynced = !cand.syncedLyrics.isNullOrBlank()
-                    val previewLines = remember(cand) {
-                        val raw = cand.syncedLyrics?.takeIf { it.isNotBlank() } ?: cand.plainLyrics.orEmpty()
-                        LrcParser.parse(raw).lines
+                    val previewParsed = remember(cand) {
+                        LrcParser.resolvePreferredParsed(cand.syncedLyrics, cand.plainLyrics).second
                     }
+                    val hasSynced = previewParsed.isSynced
+                    val previewLines = previewParsed.lines
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

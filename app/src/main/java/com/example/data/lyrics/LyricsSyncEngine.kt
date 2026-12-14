@@ -183,9 +183,12 @@ class LyricsSyncEngine(
             }
             val entity = resolvedEntity
             if (entity != null) {
-                val raw = entity.syncedLrc.ifBlank { entity.plainLyrics }
-                val parsed = LrcParser.parse(raw)
-                val plain = entity.plainLyrics.ifBlank { parsed.lines.joinToString("\n") { it.text } }
+                val (raw, parsed) = LrcParser.resolvePreferredParsed(entity.syncedLrc, entity.plainLyrics)
+                val plain = if (parsed.isSynced) {
+                    parsed.lines.joinToString("\n") { it.text }
+                } else {
+                    entity.plainLyrics.ifBlank { parsed.lines.joinToString("\n") { it.text } }
+                }
                 buffer.value = LoadedLyricsBuffer(
                     trackId = track.id,
                     trackTitle = track.title,
@@ -369,9 +372,12 @@ class LyricsSyncEngine(
         storageMode: LyricsStorageMode,
         settings: AppSettingsSnapshot
     ): Pair<ParsedLrc, com.example.data.tagger.TagWriteOutcome?> {
-        val chosenRaw = candidate.syncedLyrics?.takeIf { it.isNotBlank() } ?: candidate.plainLyrics.orEmpty()
-        val parsed = LrcParser.parse(chosenRaw)
-        val plain = candidate.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+        val (_, parsed) = LrcParser.resolvePreferredParsed(candidate.syncedLyrics, candidate.plainLyrics)
+        val plain = if (parsed.isSynced) {
+            parsed.lines.joinToString("\n") { it.text }
+        } else {
+            candidate.plainLyrics ?: parsed.lines.joinToString("\n") { it.text }
+        }
         updateLines(parsed.lines, plain)
         val saveOutcome = if (settings.lyricsAutoSave) {
             saveForTrackWithOutcome(

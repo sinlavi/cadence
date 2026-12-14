@@ -335,6 +335,30 @@ object LrcParser {
         )
     }
 
+    /**
+     * Resolves display lyrics when both synced LRC and plain lyrics are present.
+     * Whenever valid timestamped lyrics exist, returns strictly the synced LRC and its
+     * timed lines, ignoring separate plain/unsynced text.
+     */
+    fun resolvePreferredParsed(syncedLrc: String?, plainLyrics: String?): Pair<String, ParsedLrc> {
+        val syncedRaw = syncedLrc?.trim().orEmpty()
+        if (syncedRaw.isNotEmpty()) {
+            val parsedSynced = parse(syncedRaw)
+            if (parsedSynced.isSynced) {
+                return syncedRaw to parsedSynced
+            }
+        }
+        val plainRaw = plainLyrics?.trim().orEmpty()
+        if (plainRaw.isNotEmpty()) {
+            val parsedPlain = parse(plainRaw)
+            return plainRaw to parsedPlain
+        }
+        if (syncedRaw.isNotEmpty()) {
+            return syncedRaw to parse(syncedRaw)
+        }
+        return "" to ParsedLrc()
+    }
+
     private fun tryParseStandardTimestamp(s: String, start: Int, end: Int): Long {
         if (end - start < 4) return -1L
         var i = start

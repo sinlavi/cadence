@@ -131,40 +131,62 @@ class LyricsRepository(
     suspend fun loadBestLocalLyrics(track: TrackEntity, embeddedLyricsText: String?): LyricsEntity? = withContext(Dispatchers.IO) {
         val byId = lyricsDao.getLyricsForTrack(track.id)
         if (byId != null && (byId.syncedLrc.isNotBlank() || byId.plainLyrics.isNotBlank())) {
-            return@withContext byId
+            val hasValidSynced = byId.syncedLrc.isNotBlank() && LrcParser.parse(byId.syncedLrc).isSynced
+            if (hasValidSynced || byId.userEdited) {
+                return@withContext byId
+            }
+            val parsedPlainAsSynced = LrcParser.parse(byId.plainLyrics).takeIf { it.isSynced }
+            if (parsedPlainAsSynced != null) {
+                val upgraded = byId.copy(
+                    plainLyrics = parsedPlainAsSynced.lines.joinToString("\n") { it.text },
+                    syncedLrc = byId.plainLyrics,
+                    isSynced = true
+                )
+                lyricsDao.upsertLyrics(upgraded)
+                return@withContext upgraded
+            }
         }
         // Check sidecar .lrc next to file path if readable
         val sidecarLrc = readSidecarLrc(track)
         if (!sidecarLrc.isNullOrBlank()) {
             val parsed = LrcParser.parse(sidecarLrc)
-            val entity = LyricsEntity(
-                trackId = track.id,
-                fallbackKey = TextNormalizer.fallbackLyricsKey(track.title, track.artist),
-                plainLyrics = parsed.lines.joinToString("\n") { it.text },
-                syncedLrc = if (parsed.isSynced) sidecarLrc else "",
-                isSynced = parsed.isSynced,
-                source = "external_lrc",
-                storageMode = LyricsStorageMode.EXTERNAL_LRC.name
-            )
-            lyricsDao.upsertLyrics(entity)
-            trackDao.setHasLyrics(track.id, true)
-            return@withContext entity
+            if (byId == null || parsed.isSynced) {
+                val entity = LyricsEntity(
+                    id = byId?.id ?: 0L,
+                    trackId = track.id,
+                    fallbackKey = TextNormalizer.fallbackLyricsKey(track.title, track.artist),
+                    plainLyrics = parsed.lines.joinToString("\n") { it.text },
+                    syncedLrc = if (parsed.isSynced) sidecarLrc else "",
+                    isSynced = parsed.isSynced,
+                    source = "external_lrc",
+                    storageMode = LyricsStorageMode.EXTERNAL_LRC.name
+                )
+                lyricsDao.upsertLyrics(entity)
+                trackDao.setHasLyrics(track.id, true)
+                return@withContext entity
+            }
         }
         // Check embedded lyrics
         if (!embeddedLyricsText.isNullOrBlank()) {
             val parsed = LrcParser.parse(embeddedLyricsText)
-            val entity = LyricsEntity(
-                trackId = track.id,
-                fallbackKey = TextNormalizer.fallbackLyricsKey(track.title, track.artist),
-                plainLyrics = if (parsed.isSynced) parsed.lines.joinToString("\n") { it.text } else embeddedLyricsText,
-                syncedLrc = if (parsed.isSynced) embeddedLyricsText else "",
-                isSynced = parsed.isSynced,
-                source = "embedded",
-                storageMode = LyricsStorageMode.EMBEDDED_TAG.name
-            )
-            lyricsDao.upsertLyrics(entity)
-            trackDao.setHasLyrics(track.id, true)
-            return@withContext entity
+            if (byId == null || parsed.isSynced) {
+                val entity = LyricsEntity(
+                    id = byId?.id ?: 0L,
+                    trackId = track.id,
+                    fallbackKey = TextNormalizer.fallbackLyricsKey(track.title, track.artist),
+                    plainLyrics = if (parsed.isSynced) parsed.lines.joinToString("\n") { it.text } else embeddedLyricsText,
+                    syncedLrc = if (parsed.isSynced) embeddedLyricsText else "",
+                    isSynced = parsed.isSynced,
+                    source = "embedded",
+                    storageMode = LyricsStorageMode.EMBEDDED_TAG.name
+                )
+                lyricsDao.upsertLyrics(entity)
+                trackDao.setHasLyrics(track.id, true)
+                return@withContext entity
+            }
+        }
+        if (byId != null && byId.plainLyrics.isNotBlank()) {
+            return@withContext byId
         }
         // Fallback match by normalized title+artist in case file was moved
         val fallbackKey = TextNormalizer.fallbackLyricsKey(track.title, track.artist)

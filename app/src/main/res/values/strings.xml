@@ -30,6 +30,7 @@
     <string name="widget_name_shuffle">Octave Shuffle Icon (1×1)</string>
     <string name="widget_name_controls">Octave Controls (4×1)</string>
     <string name="widget_lyrics_placeholder">Play a track with lyrics to follow along</string>
+    <string name="widget_lyrics_badge">Synced Lyrics</string>
     <string name="widget_playlists_header">Playlists</string>
     <string name="widget_playlists_empty">No playlists yet — tap to create one</string>
     <string name="widget_queue_header">Up Next</string>

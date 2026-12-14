@@ -31,13 +31,13 @@
             android:maxLines="1"
             android:text="@string/widget_playlists_header"
             android:textColor="#F8FAFC"
-            android:textSize="13sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/widget_shuffle_play"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:background="@drawable/widget_play_circle"
             android:contentDescription="@string/action_shuffle_all"
             android:padding="7dp"
@@ -60,12 +60,13 @@
         android:id="@+id/widget_pl_row_1"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1"
-        android:background="?android:attr/selectableItemBackground"
+        android:background="@drawable/widget_tonal_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingVertical="3dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp">
 
         <TextView
             android:id="@+id/widget_pl_name_1"
@@ -83,19 +84,25 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#94A3B8"
-            android:textSize="11sp" />
+            android:background="@drawable/widget_badge_pill"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:textColor="#5288C1"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_pl_row_2"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="6dp"
         android:layout_weight="1"
-        android:background="?android:attr/selectableItemBackground"
+        android:background="@drawable/widget_tonal_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingVertical="3dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp">
 
         <TextView
             android:id="@+id/widget_pl_name_2"
@@ -113,19 +120,25 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#94A3B8"
-            android:textSize="11sp" />
+            android:background="@drawable/widget_badge_pill"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:textColor="#5288C1"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_pl_row_3"
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="6dp"
         android:layout_weight="1"
-        android:background="?android:attr/selectableItemBackground"
+        android:background="@drawable/widget_tonal_card"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingVertical="3dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp">
 
         <TextView
             android:id="@+id/widget_pl_name_3"
@@ -143,7 +156,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#94A3B8"
-            android:textSize="11sp" />
+            android:background="@drawable/widget_badge_pill"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:textColor="#5288C1"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

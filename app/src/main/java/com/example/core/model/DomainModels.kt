@@ -230,7 +230,7 @@ data class ThemeConfig(
     val customBackgroundHex: Long? = null,
     val customSurfaceHex: Long? = null,
     val useArtworkColors: Boolean = true,
-    val useDynamicSystemColors: Boolean = false,
+    val useDynamicSystemColors: Boolean = true,
     val artworkThemeAppWide: Boolean = true,
     val artworkCornerRadiusDp: Int = 10,
     val cardAppearance: CardAppearance = CardAppearance.FLAT,

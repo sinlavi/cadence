@@ -443,6 +443,7 @@ fun TrackListItem(
     moreMenuContent: (@Composable () -> Unit)? = null,
     moreTestTag: String? = null,
     moreContentDescription: String = "Track actions",
+    leadingReorderHandle: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -450,7 +451,9 @@ fun TrackListItem(
     val ratingMode = LocalRatingSystemMode.current
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
+    val hasReorderHandle = leadingReorderHandle != null
     val hStartPad = when {
+        hasReorderHandle -> 4.dp
         selectionMode && isCompact -> CadenceSpacing.sm
         isCompact -> CadenceSpacing.md
         else -> CadenceSpacing.lg
@@ -469,7 +472,8 @@ fun TrackListItem(
         else -> MaterialTheme.colors.surface
     }
     val dividerColor = ext.dividerColor
-    val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
+    val baseStartWidth = if (hasReorderHandle) hStartPad + 48.dp else hStartPad
+    val indentDp = if (selectionMode) baseStartWidth + leadingWidth + artGap + 30.dp else baseStartWidth + leadingWidth + artGap
 
     val defaultTrackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null || onToggleFavorite != null)
@@ -519,9 +523,9 @@ fun TrackListItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = maxOf(48.dp, artSize + vPad * 2))
             .clipToBounds()
             .background(bgColor)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .drawBehind {
                 if (showDivider) {
                     val strokePx = 0.6.dp.toPx()
@@ -534,10 +538,20 @@ fun TrackListItem(
                     )
                 }
             }
-            .padding(start = hStartPad, end = hEndPad, top = vPad, bottom = vPad)
+            .padding(start = hStartPad, end = hEndPad)
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (leadingReorderHandle != null) {
+            leadingReorderHandle()
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(top = vPad, bottom = vPad),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (selectionMode) {
                 CompositionLocalProvider(LocalMinimumInteractiveComponentEnforcement provides false) {
                     Checkbox(
@@ -551,7 +565,9 @@ fun TrackListItem(
             }
             if (leadingNumber != null) {
                 Box(
-                    modifier = Modifier.width(leadingWidth),
+                    modifier = Modifier
+                        .width(leadingWidth)
+                        .heightIn(min = artSize),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isPlayingCurrent) {
@@ -759,6 +775,7 @@ fun TrackListItem(
                     moreMenuContent?.invoke()
                 }
             }
+        }
     }
     }
 }
@@ -8471,7 +8488,8 @@ fun UnifiedThemesSection(
                         secondaryHex = preset.secondaryHex,
                         tonalStyle = preset.tonalStyle,
                         customBackgroundHex = preset.backgroundHex,
-                        customSurfaceHex = preset.surfaceHex
+                        customSurfaceHex = preset.surfaceHex,
+                        useDynamicSystemColors = false
                     )
                 }
 

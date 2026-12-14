@@ -218,7 +218,8 @@ class StartupThemeAndSyncedLyricsUiTest {
                 baseMode = preset.baseMode,
                 primaryHex = preset.primaryHex,
                 secondaryHex = preset.secondaryHex,
-                tonalStyle = preset.tonalStyle
+                tonalStyle = preset.tonalStyle,
+                useDynamicSystemColors = false
             )
             val palette = resolveCadenceTonalPalette(context, cfg, systemDarkOverride = true)
             val preview = resolvePresetPreviewPalette(context, preset, systemDarkOverride = true)

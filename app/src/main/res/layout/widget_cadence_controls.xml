@@ -6,8 +6,8 @@
     android:background="@drawable/widget_bg"
     android:gravity="center"
     android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="6dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="8dp">
 
     <ImageButton
         android:id="@+id/widget_prev"
@@ -22,12 +22,12 @@
 
     <ImageButton
         android:id="@+id/widget_play_pause"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:layout_marginHorizontal="10dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginHorizontal="12dp"
         android:background="@drawable/widget_play_circle"
         android:contentDescription="@string/action_play_pause"
-        android:padding="10dp"
+        android:padding="11dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_widget_play" />
 

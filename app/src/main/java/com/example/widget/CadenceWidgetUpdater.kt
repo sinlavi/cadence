@@ -70,8 +70,11 @@ data class WidgetSnapshot(
 data class WidgetThemePalette(
     val isDark: Boolean,
     val surfaceArgb: Int,
+    val tonalSurfaceArgb: Int,
     val primaryArgb: Int,
     val onPrimaryArgb: Int,
+    val primaryContainerArgb: Int,
+    val onPrimaryContainerArgb: Int,
     val textPrimaryArgb: Int,
     val textSecondaryArgb: Int,
     val iconTintArgb: Int
@@ -123,6 +126,12 @@ object CadenceWidgetUpdater {
 
     @Volatile
     private var cachedArtPalette: ArtworkPaletteColors? = null
+
+    @Volatile
+    private var lastPushedProgressBucket: Int = -1
+
+    @Volatile
+    private var lastPushedProgressTrackId: Long = -1L
 
     fun hasActiveWidgets(context: Context): Boolean {
         val manager = AppWidgetManager.getInstance(context)
@@ -215,16 +224,22 @@ object CadenceWidgetUpdater {
             systemDarkOverride = systemDark
         )
         val surfaceColor = ColorUtils.setAlphaComponent(tonal.surface.toArgb(), 0xEE)
+        val tonalSurfaceArgb = ColorUtils.setAlphaComponent(tonal.tonalSurface.toArgb(), 0xEE)
         val primaryArgb = tonal.primary.toArgb()
         val onPrimaryArgb = contrastOnColor(tonal.primary).toArgb()
+        val primaryContainerArgb = ColorUtils.setAlphaComponent(tonal.primaryContainer.toArgb(), 0xF0)
+        val onPrimaryContainerArgb = tonal.onPrimaryContainer.toArgb()
         val textPrimaryArgb = if (effectiveDark) 0xFFF8FAFC.toInt() else 0xFF1A1F26.toInt()
         val textSecondaryArgb = tonal.subtleText.toArgb()
         val iconTintArgb = if (effectiveDark) 0xFFE2E8F0.toInt() else 0xFF334155.toInt()
         return WidgetThemePalette(
             isDark = effectiveDark,
             surfaceArgb = surfaceColor,
+            tonalSurfaceArgb = tonalSurfaceArgb,
             primaryArgb = primaryArgb,
             onPrimaryArgb = onPrimaryArgb,
+            primaryContainerArgb = primaryContainerArgb,
+            onPrimaryContainerArgb = onPrimaryContainerArgb,
             textPrimaryArgb = textPrimaryArgb,
             textSecondaryArgb = textSecondaryArgb,
             iconTintArgb = iconTintArgb
@@ -315,11 +330,27 @@ object CadenceWidgetUpdater {
             currentLyricLine = curLyric,
             nextLyricLine = nextLyric
         )
-        if (!lyricsChanged) return
+        val progressValue = computeWidgetProgress(pos, dur)
+        val progressBucket = progressValue / 10
+        val progressChanged = snapshot.trackId != lastPushedProgressTrackId || progressBucket != lastPushedProgressBucket
+        if (!lyricsChanged && !progressChanged) return
         val manager = AppWidgetManager.getInstance(appCtx)
         val snap = snapshot
-        manager.getAppWidgetIds(ComponentName(appCtx, CadenceLyricsWidgetProvider::class.java))
-            .forEach { id -> updateLyricsWidget(appCtx, manager, id, snap) }
+        if (lyricsChanged) {
+            manager.getAppWidgetIds(ComponentName(appCtx, CadenceLyricsWidgetProvider::class.java))
+                .forEach { id -> updateLyricsWidget(appCtx, manager, id, snap) }
+        }
+        if (progressChanged) {
+            lastPushedProgressTrackId = snap.trackId
+            lastPushedProgressBucket = progressBucket
+            val art = cachedArtBitmap
+            manager.getAppWidgetIds(ComponentName(appCtx, CadenceWidgetProvider::class.java))
+                .forEach { id -> updateCompactWidget(appCtx, manager, id, snap, art) }
+            manager.getAppWidgetIds(ComponentName(appCtx, CadenceLargeWidgetProvider::class.java))
+                .forEach { id -> updateLargeWidget(appCtx, manager, id, snap, art) }
+            manager.getAppWidgetIds(ComponentName(appCtx, CadenceArtworkWidgetProvider::class.java))
+                .forEach { id -> updateArtworkWidget(appCtx, manager, id, snap, art) }
+        }
     }
 
     fun updateFavoriteState(context: Context, trackId: Long, isFavorite: Boolean) {
@@ -337,8 +368,7 @@ object CadenceWidgetUpdater {
         cachedLyricLines = emptyList()
         scope.launch {
             val entity = app.container.database.lyricsDao().getLyricsForTrack(trackId)
-            val raw = entity?.syncedLrc?.takeIf { it.isNotBlank() } ?: entity?.plainLyrics.orEmpty()
-            val parsed = LrcParser.parse(raw)
+            val (_, parsed) = LrcParser.resolvePreferredParsed(entity?.syncedLrc, entity?.plainLyrics)
             if (cachedLyricsTrackId == trackId) {
                 cachedLyricLines = parsed.lines.filter { it.text.isNotBlank() }
                 val (cur, next) = computeActiveLyrics(positionMs, trackId)
@@ -513,7 +543,7 @@ object CadenceWidgetUpdater {
                     val extracted = if (raw != null && cfg != null && cfg.useArtworkColors && cfg.artworkThemeAppWide) {
                         extractArtworkPalette(raw)
                     } else null
-                    val rounded = raw?.let { toRoundedWidgetBitmap(it, radiusPx = 18f) }
+                    val rounded = raw?.let { toRoundedWidgetBitmap(it, radiusPx = 28f) }
                     if (cachedArtKey == artKey) {
                         cachedArtBitmap = rounded
                         cachedArtPaletteKey = artKey
@@ -575,11 +605,13 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_play_pause,
             secondaryIconIds = intArrayOf(R.id.widget_favorite, R.id.widget_prev, R.id.widget_next),
             primaryTextIds = intArrayOf(R.id.widget_title),
-            secondaryTextIds = intArrayOf(R.id.widget_artist)
+            secondaryTextIds = intArrayOf(R.id.widget_artist),
+            progressBarId = R.id.widget_progress
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
         bindArtwork(views, art)
+        views.setProgressBar(R.id.widget_progress, 1000, computeWidgetProgress(snap.positionMs, snap.durationMs), false)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
         if (snap.isFavorite) {
@@ -620,8 +652,18 @@ object CadenceWidgetUpdater {
                 R.id.widget_pl_name_2,
                 R.id.widget_pl_name_3
             ),
-            secondaryTextIds = intArrayOf(
-                R.id.widget_pl_empty,
+            secondaryTextIds = intArrayOf(R.id.widget_pl_empty),
+            tonalContainerIds = intArrayOf(
+                R.id.widget_pl_row_1,
+                R.id.widget_pl_row_2,
+                R.id.widget_pl_row_3
+            ),
+            badgePillIds = intArrayOf(
+                R.id.widget_pl_count_1,
+                R.id.widget_pl_count_2,
+                R.id.widget_pl_count_3
+            ),
+            pillTextIds = intArrayOf(
                 R.id.widget_pl_count_1,
                 R.id.widget_pl_count_2,
                 R.id.widget_pl_count_3
@@ -686,7 +728,11 @@ object CadenceWidgetUpdater {
             ),
             primaryTextIds = intArrayOf(R.id.widget_title, R.id.widget_queue_1),
             secondaryTextIds = intArrayOf(R.id.widget_artist, R.id.widget_queue_2, R.id.widget_queue_3),
-            accentTextIds = intArrayOf(R.id.widget_meta, R.id.widget_queue_header)
+            accentTextIds = intArrayOf(R.id.widget_queue_header),
+            tonalContainerIds = intArrayOf(R.id.widget_controls_dock, R.id.widget_queue_section),
+            badgePillIds = intArrayOf(R.id.widget_meta),
+            pillTextIds = intArrayOf(R.id.widget_meta),
+            progressBarId = R.id.widget_progress
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
@@ -694,8 +740,15 @@ object CadenceWidgetUpdater {
             snap.formatBadge.takeIf { it.isNotBlank() },
             snap.queuePositionText.takeIf { it.isNotBlank() }?.let { "Track $it" }
         )
-        views.setTextViewText(R.id.widget_meta, metaParts.joinToString(" • "))
+        val metaText = metaParts.joinToString(" • ")
+        if (metaText.isBlank()) {
+            views.setViewVisibility(R.id.widget_meta, View.GONE)
+        } else {
+            views.setViewVisibility(R.id.widget_meta, View.VISIBLE)
+            views.setTextViewText(R.id.widget_meta, metaText)
+        }
         bindArtwork(views, art)
+        views.setProgressBar(R.id.widget_progress, 1000, computeWidgetProgress(snap.positionMs, snap.durationMs), false)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
         if (snap.isFavorite) {
@@ -766,16 +819,21 @@ object CadenceWidgetUpdater {
             primaryButtonId = R.id.widget_play_pause,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(),
-            secondaryTextIds = intArrayOf()
+            secondaryTextIds = intArrayOf(),
+            badgePillIds = intArrayOf(R.id.widget_favorite),
+            progressBarId = R.id.widget_progress
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
         bindArtwork(views, art)
+        views.setProgressBar(R.id.widget_progress, 1000, computeWidgetProgress(snap.positionMs, snap.durationMs), false)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
         views.setImageViewResource(R.id.widget_favorite, if (snap.isFavorite) R.drawable.ic_widget_favorite else R.drawable.ic_widget_favorite_border)
-        if (snap.isFavorite) {
-            views.setInt(R.id.widget_favorite, "setColorFilter", palette.primaryArgb)
-        }
+        views.setInt(
+            R.id.widget_favorite,
+            "setColorFilter",
+            if (snap.isFavorite) palette.primaryArgb else palette.onPrimaryContainerArgb
+        )
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context, "now_playing", 105))
         views.setOnClickPendingIntent(R.id.widget_favorite, actionPendingIntent(context, ACTION_TOGGLE_FAVORITE, 40))
@@ -786,7 +844,7 @@ object CadenceWidgetUpdater {
     }
 
     /**
-     * Responsive Lyrics-Only widget (no header, artwork, or transport buttons).
+     * Responsive Lyrics-Only widget (badge header + framed lyric card).
      */
     fun updateLyricsWidget(
         context: Context,
@@ -803,7 +861,10 @@ object CadenceWidgetUpdater {
             primaryButtonId = null,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(R.id.widget_lyric_line),
-            secondaryTextIds = intArrayOf(R.id.widget_lyric_next)
+            secondaryTextIds = intArrayOf(R.id.widget_lyric_next),
+            tonalContainerIds = intArrayOf(R.id.widget_lyrics_card),
+            badgePillIds = intArrayOf(R.id.widget_lyrics_badge),
+            pillTextIds = intArrayOf(R.id.widget_lyrics_badge)
         )
         val curText = snap.currentLyricLine.ifBlank {
             context.getString(R.string.widget_lyrics_placeholder)
@@ -874,6 +935,11 @@ object CadenceWidgetUpdater {
         manager.updateAppWidget(appWidgetId, views)
     }
 
+    private fun computeWidgetProgress(positionMs: Long, durationMs: Long): Int {
+        if (durationMs <= 0L) return 0
+        return ((positionMs.coerceIn(0L, durationMs) * 1000L) / durationMs).toInt().coerceIn(0, 1000)
+    }
+
     private fun applyWidgetTheme(
         views: RemoteViews,
         palette: WidgetThemePalette,
@@ -882,7 +948,11 @@ object CadenceWidgetUpdater {
         secondaryIconIds: IntArray,
         primaryTextIds: IntArray,
         secondaryTextIds: IntArray,
-        accentTextIds: IntArray = intArrayOf()
+        accentTextIds: IntArray = intArrayOf(),
+        tonalContainerIds: IntArray = intArrayOf(),
+        badgePillIds: IntArray = intArrayOf(),
+        pillTextIds: IntArray = intArrayOf(),
+        progressBarId: Int? = null
     ) {
         if (tintRootSurface) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -899,9 +969,34 @@ object CadenceWidgetUpdater {
                 )
             }
         }
+        tonalContainerIds.forEach { id ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setColorStateList(
+                    id,
+                    "setBackgroundTintList",
+                    ColorStateList.valueOf(palette.tonalSurfaceArgb)
+                )
+            } else {
+                views.setInt(
+                    id,
+                    "setBackgroundResource",
+                    if (palette.isDark) R.drawable.widget_tonal_card else R.drawable.widget_tonal_card_light
+                )
+            }
+        }
+        badgePillIds.forEach { id ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                views.setColorStateList(
+                    id,
+                    "setBackgroundTintList",
+                    ColorStateList.valueOf(palette.primaryContainerArgb)
+                )
+            }
+        }
         primaryTextIds.forEach { views.setTextColor(it, palette.textPrimaryArgb) }
         secondaryTextIds.forEach { views.setTextColor(it, palette.textSecondaryArgb) }
         accentTextIds.forEach { views.setTextColor(it, palette.primaryArgb) }
+        pillTextIds.forEach { views.setTextColor(it, palette.onPrimaryContainerArgb) }
         secondaryIconIds.forEach { views.setInt(it, "setColorFilter", palette.iconTintArgb) }
 
         if (primaryButtonId != null) {
@@ -913,6 +1008,19 @@ object CadenceWidgetUpdater {
                     ColorStateList.valueOf(palette.primaryArgb)
                 )
             }
+        }
+
+        if (progressBarId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            views.setColorStateList(
+                progressBarId,
+                "setProgressTintList",
+                ColorStateList.valueOf(palette.primaryArgb)
+            )
+            views.setColorStateList(
+                progressBarId,
+                "setProgressBackgroundTintList",
+                ColorStateList.valueOf(ColorUtils.setAlphaComponent(palette.textSecondaryArgb, 0x48))
+            )
         }
     }
 
