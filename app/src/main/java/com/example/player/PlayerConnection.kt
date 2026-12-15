@@ -903,6 +903,34 @@ class PlayerConnection(
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (demoQueueTracks.isNotEmpty()) {
+            if (fromIndex == toIndex || fromIndex !in demoQueueTracks.indices || toIndex !in demoQueueTracks.indices) return
+            val mutable = demoQueueTracks.toMutableList()
+            val moved = mutable.removeAt(fromIndex)
+            mutable.add(toIndex, moved)
+            demoQueueTracks = mutable
+            val curIdx = _uiState.value.currentMediaIndex
+            val nextIdx = when {
+                curIdx == fromIndex -> toIndex
+                fromIndex < toIndex && curIdx in (fromIndex + 1)..toIndex -> curIdx - 1
+                fromIndex > toIndex && curIdx in toIndex until fromIndex -> curIdx + 1
+                else -> curIdx
+            }.coerceIn(0, mutable.lastIndex)
+            _uiState.value = _uiState.value.copy(
+                currentMediaIndex = nextIdx,
+                currentTrack = mutable.getOrNull(nextIdx),
+                queueSize = mutable.size
+            )
+            val validIds = mutable.map { it.id }.filter { it > 0L }
+            scope.launch(Dispatchers.IO) {
+                queueDbMutex.withLock {
+                    if (validIds.isNotEmpty()) {
+                        queueDao.replaceQueue(validIds)
+                    }
+                }
+            }
+            return
+        }
         val mc = controller ?: return
         if (fromIndex == toIndex || fromIndex !in 0 until mc.mediaItemCount || toIndex !in 0 until mc.mediaItemCount) return
         mc.moveMediaItem(fromIndex, toIndex)

@@ -139,8 +139,10 @@ import com.example.ui.components.CadenceInlineSearchBar
 import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.components.CadenceSwipeDismissSnackbarHost
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.LocalGesturePrefs
 import com.example.ui.components.SingleLineButtonLabel
 import com.example.ui.components.TrackArtwork
+import com.example.ui.components.cadenceSpringBackFocusZoom
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.prepareArtworkBytesForEmbed
 import com.example.ui.components.rememberRankedAutocompleteMatches
@@ -1046,11 +1048,21 @@ fun TagEditorScreen(
                                 val bmp = remember(artworkBytes) {
                                     artworkBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                                 }
+                                val batchGesturePrefs = LocalGesturePrefs.current
+                                val batchMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
                                 Surface(
                                     shape = RoundedCornerShape(CadenceRadius.sm),
                                     border = BorderStroke(1.dp, ext.dividerColor),
                                     color = ext.elevatedSurface,
-                                    modifier = Modifier.size(92.dp)
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .cadenceSpringBackFocusZoom(
+                                            enabled = batchGesturePrefs.pinchCoverFocusZoom,
+                                            hapticEnabled = batchGesturePrefs.hapticFeedback,
+                                            maxScale = 3.6f,
+                                            maxPanPx = batchMaxPanPx,
+                                            allowInLiteSpeed = true
+                                        )
                                 ) {
                                     if (bmp != null && !removeArtwork) {
                                         Image(
@@ -1692,10 +1704,20 @@ private fun TrackDetailsTabContent(
         ) {
             Column(modifier = Modifier.padding(horizontal = hPad, vertical = CadenceSpacing.md)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val trackGesturePrefs = LocalGesturePrefs.current
+                    val trackMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
                     Surface(
                         shape = RoundedCornerShape(CadenceRadius.sm),
                         border = BorderStroke(1.dp, ext.dividerColor),
-                        modifier = Modifier.size(96.dp)
+                        modifier = Modifier
+                            .size(96.dp)
+                            .cadenceSpringBackFocusZoom(
+                                enabled = trackGesturePrefs.pinchCoverFocusZoom,
+                                hapticEnabled = trackGesturePrefs.hapticFeedback,
+                                maxScale = 3.6f,
+                                maxPanPx = trackMaxPanPx,
+                                allowInLiteSpeed = true
+                            )
                     ) {
                         if (bmp != null && !removeArtwork) {
                             Image(
@@ -1885,7 +1907,7 @@ private fun TrackDetailsTabContent(
                         ) {
                             Icon(AppIcons.Radio, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            SingleLineButtonLabel("RADIO")
+                            SingleLineButtonLabel("GO TO RADIO")
                         }
                     }
                 }

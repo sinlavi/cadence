@@ -113,7 +113,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.BottomNavigation
-import androidx.compose.material.BottomNavigationItem
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
@@ -213,6 +212,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -443,6 +443,7 @@ fun TrackListItem(
     moreMenuContent: (@Composable () -> Unit)? = null,
     moreTestTag: String? = null,
     moreContentDescription: String = "Track actions",
+    leadingReorderHandle: (@Composable () -> Unit)? = null,
     trailingReorderHandle: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -452,6 +453,7 @@ fun TrackListItem(
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
     val hStartPad = when {
+        leadingReorderHandle != null -> 0.dp
         selectionMode && isCompact -> CadenceSpacing.sm
         isCompact -> CadenceSpacing.md
         else -> CadenceSpacing.lg
@@ -470,7 +472,8 @@ fun TrackListItem(
         else -> Color.Transparent
     }
     val dividerColor = ext.dividerColor
-    val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
+    val handleIndent = if (leadingReorderHandle != null) 48.dp else 0.dp
+    val indentDp = hStartPad + handleIndent + (if (selectionMode) 30.dp else 0.dp) + leadingWidth + artGap
 
     val defaultTrackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null || onToggleFavorite != null)
@@ -539,6 +542,9 @@ fun TrackListItem(
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (leadingReorderHandle != null) {
+            leadingReorderHandle()
+        }
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -3341,7 +3347,7 @@ fun TrackActionsSheet(
         SheetActionRow(AppIcons.PlaylistPlay, "Play Next") { onPlayNext(); onDismiss() }
         SheetActionRow(AppIcons.QueueMusic, "Add to Queue") { onAddToEnd(); onDismiss() }
         if (onPlaySimilarRadio != null) {
-            SheetActionRow(AppIcons.Radio, "Radio") { onPlaySimilarRadio(); onDismiss() }
+            SheetActionRow(AppIcons.Radio, "Go to Radio") { onPlaySimilarRadio(); onDismiss() }
         }
         if (onOpenHarmonySearch != null) {
             SheetActionRow(AppIcons.GraphicEq, "Harmony Search") { onOpenHarmonySearch(); onDismiss() }
@@ -5450,11 +5456,14 @@ fun ArtworkLightboxDialog(
     onDismiss: () -> Unit,
     onUseCoverColorsAsTheme: (() -> Unit)? = null
 ) {
+    val gesturePrefs = LocalGesturePrefs.current
+    val lightboxMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BackHandler(onBack = onDismiss)
+        FocusZoomOverlayHost(modifier = Modifier.fillMaxSize()) {
         Surface(
             color = Color(0xEE0C1117),
             contentColor = Color.White,
@@ -5512,6 +5521,13 @@ fun ArtworkLightboxDialog(
                             .fillMaxWidth(0.94f)
                             .widthIn(max = 460.dp)
                             .aspectRatio(1f)
+                            .cadenceSpringBackFocusZoom(
+                                enabled = gesturePrefs.pinchCoverFocusZoom,
+                                hapticEnabled = gesturePrefs.hapticFeedback,
+                                maxScale = 3.6f,
+                                maxPanPx = lightboxMaxPanPx,
+                                allowInLiteSpeed = true
+                            )
                             .pointerInput(Unit) {
                                 detectTapGestures(
                                     onTap = {
@@ -5575,6 +5591,7 @@ fun ArtworkLightboxDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -6887,11 +6904,14 @@ class DragReorderListState(
     var dragOffsetY by mutableFloatStateOf(0f)
         private set
     private var lastSwapLayoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo? = null
+    private var lastActiveDataIdx: Int = -1
 
     fun startDrag(key: Any) {
         draggingKey = key
         dragOffsetY = 0f
         lastSwapLayoutInfo = null
+        val keys = itemKeysProvider()
+        lastActiveDataIdx = keys.indexOf(key)
     }
 
     fun onDragBy(deltaY: Float) {
@@ -6903,35 +6923,70 @@ class DragReorderListState(
         if (layoutInfo === lastSwapLayoutInfo) return
 
         val keys = itemKeysProvider()
-        val visible = layoutInfo.visibleItemsInfo
-        val currentInfo = visible.firstOrNull { it.key == activeKey } ?: return
-        val currentDataIdx = keys.indexOf(activeKey)
+        val currentDataIdx = if (lastActiveDataIdx in keys.indices && keys[lastActiveDataIdx] == activeKey) {
+            lastActiveDataIdx
+        } else {
+            keys.indexOf(activeKey).also { lastActiveDataIdx = it }
+        }
         if (currentDataIdx !in keys.indices) return
+
+        val visible = layoutInfo.visibleItemsInfo
+        var visIdx = -1
+        for (i in visible.indices) {
+            if (visible[i].key == activeKey) {
+                visIdx = i
+                break
+            }
+        }
+        if (visIdx < 0) return
+        val currentInfo = visible[visIdx]
 
         val draggedCenter = currentInfo.offset + dragOffsetY + currentInfo.size / 2f
         if (dragOffsetY > 0f && currentDataIdx < keys.lastIndex) {
             val nextKey = keys[currentDataIdx + 1]
-            val nextInfo = visible.firstOrNull { it.key == nextKey }
+            val candidateNext = visible.getOrNull(visIdx + 1)
+            val nextInfo = if (candidateNext != null && candidateNext.key == nextKey) {
+                candidateNext
+            } else {
+                visible.firstOrNull { it.key == nextKey }
+            }
             if (nextInfo != null &&
                 nextInfo.index == currentInfo.index + 1 &&
                 nextInfo.offset > currentInfo.offset &&
                 draggedCenter > nextInfo.offset + nextInfo.size / 2f
             ) {
                 val spacing = (nextInfo.offset - (currentInfo.offset + currentInfo.size)).coerceAtLeast(0)
+                val firstVisibleIdx = listState.firstVisibleItemIndex
+                val firstVisibleOffset = listState.firstVisibleItemScrollOffset
                 lastSwapLayoutInfo = layoutInfo
+                lastActiveDataIdx = currentDataIdx + 1
                 onMove(currentDataIdx, currentDataIdx + 1)
+                if (currentInfo.index == firstVisibleIdx || nextInfo.index == firstVisibleIdx) {
+                    listState.requestScrollToItem(firstVisibleIdx, firstVisibleOffset)
+                }
                 dragOffsetY -= (nextInfo.size + spacing).toFloat()
             }
         } else if (dragOffsetY < 0f && currentDataIdx > 0) {
             val prevKey = keys[currentDataIdx - 1]
-            val prevInfo = visible.firstOrNull { it.key == prevKey }
+            val candidatePrev = visible.getOrNull(visIdx - 1)
+            val prevInfo = if (candidatePrev != null && candidatePrev.key == prevKey) {
+                candidatePrev
+            } else {
+                visible.firstOrNull { it.key == prevKey }
+            }
             if (prevInfo != null &&
                 prevInfo.index == currentInfo.index - 1 &&
                 prevInfo.offset < currentInfo.offset &&
                 draggedCenter < prevInfo.offset + prevInfo.size / 2f
             ) {
+                val firstVisibleIdx = listState.firstVisibleItemIndex
+                val firstVisibleOffset = listState.firstVisibleItemScrollOffset
                 lastSwapLayoutInfo = layoutInfo
+                lastActiveDataIdx = currentDataIdx - 1
                 onMove(currentDataIdx, currentDataIdx - 1)
+                if (currentInfo.index == firstVisibleIdx || prevInfo.index == firstVisibleIdx) {
+                    listState.requestScrollToItem(firstVisibleIdx, firstVisibleOffset)
+                }
                 dragOffsetY -= (prevInfo.offset - currentInfo.offset).toFloat()
             }
         }
@@ -6942,6 +6997,7 @@ class DragReorderListState(
         draggingKey = null
         dragOffsetY = 0f
         lastSwapLayoutInfo = null
+        lastActiveDataIdx = -1
         if (hadDrag) {
             onDragEnd()
         }
@@ -6955,6 +7011,10 @@ fun rememberDragReorderListState(
     onMove: (fromIndex: Int, toIndex: Int) -> Unit,
     onDragEnd: () -> Unit = {}
 ): DragReorderListState {
+    val density = LocalDensity.current
+    val edgeThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val minScrollStepPx = remember(density) { with(density) { 2.5.dp.toPx() } }
+    val maxScrollStepPx = remember(density) { with(density) { 10.dp.toPx() } }
     val latestKeys = androidx.compose.runtime.rememberUpdatedState(itemKeys)
     val latestOnMove = androidx.compose.runtime.rememberUpdatedState(onMove)
     val latestOnDragEnd = androidx.compose.runtime.rememberUpdatedState(onDragEnd)
@@ -6978,30 +7038,39 @@ fun rememberDragReorderListState(
             }
     }
 
-    // Smooth edge auto-scroll when dragging near the top or bottom edge of the viewport
+    // Frame-paced proportional edge auto-scroll when dragging near top or bottom of viewport
     LaunchedEffect(reorderState.draggingKey) {
         val activeKey = reorderState.draggingKey ?: return@LaunchedEffect
         while (isActive && reorderState.draggingKey == activeKey) {
-            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
-            if (info != null) {
-                val startOffset = listState.layoutInfo.viewportStartOffset
-                val endOffset = listState.layoutInfo.viewportEndOffset
-                val topEdge = info.offset + reorderState.dragOffsetY
-                val bottomEdge = topEdge + info.size
-                val edgeThresholdPx = 96f
-                val deltaScroll = when {
-                    topEdge < startOffset + edgeThresholdPx -> -14f
-                    bottomEdge > endOffset - edgeThresholdPx -> 14f
-                    else -> 0f
-                }
-                if (deltaScroll != 0f) {
-                    val consumed = listState.scrollBy(deltaScroll)
-                    if (consumed != 0f) {
-                        reorderState.onDragBy(0f)
+            androidx.compose.runtime.withFrameNanos {
+                val layoutInfo = listState.layoutInfo
+                val info = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
+                if (info != null) {
+                    val startOffset = layoutInfo.viewportStartOffset.toFloat()
+                    val endOffset = layoutInfo.viewportEndOffset.toFloat()
+                    val topEdge = info.offset + reorderState.dragOffsetY
+                    val bottomEdge = topEdge + info.size
+                    val topZone = startOffset + edgeThresholdPx
+                    val bottomZone = endOffset - edgeThresholdPx
+                    val deltaScroll = when {
+                        topEdge < topZone -> {
+                            val ratio = ((topZone - topEdge) / edgeThresholdPx).coerceIn(0f, 1f)
+                            -(minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * ratio)
+                        }
+                        bottomEdge > bottomZone -> {
+                            val ratio = ((bottomEdge - bottomZone) / edgeThresholdPx).coerceIn(0f, 1f)
+                            minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * ratio
+                        }
+                        else -> 0f
+                    }
+                    if (deltaScroll != 0f) {
+                        val consumed = listState.dispatchRawDelta(deltaScroll)
+                        if (consumed != 0f) {
+                            reorderState.onDragBy(consumed)
+                        }
                     }
                 }
             }
-            delay(16L)
         }
     }
 
@@ -7013,16 +7082,21 @@ fun Modifier.dragReorderItem(
     reorderState: DragReorderListState,
     key: Any
 ): Modifier {
-    val isDragging = reorderState.draggingKey == key
-    val ext = LocalCadenceTheme.current
+    val isDragging by remember(reorderState, key) {
+        derivedStateOf { reorderState.draggingKey == key }
+    }
+    val highlightColor = LocalCadenceTheme.current.primaryContainer.copy(alpha = 0.35f)
     return this
         .zIndex(if (isDragging) 1f else 0f)
         .graphicsLayer {
-            translationY = if (isDragging) reorderState.dragOffsetY else 0f
-            scaleX = if (isDragging) 1.01f else 1f
-            scaleY = if (isDragging) 1.01f else 1f
+            val active = reorderState.draggingKey == key
+            translationY = if (active) reorderState.dragOffsetY else 0f
         }
-        .then(if (isDragging) Modifier.background(ext.primaryContainer.copy(alpha = 0.35f)) else Modifier)
+        .drawBehind {
+            if (isDragging) {
+                drawRect(highlightColor)
+            }
+        }
 }
 
 @Composable
@@ -7034,23 +7108,52 @@ fun DragReorderHandle(
 ) {
     val ext = LocalCadenceTheme.current
     val haptic = LocalHapticFeedback.current
-    val isDragging = reorderState.draggingKey == itemKey
+    val isDragging by remember(reorderState, itemKey) {
+        derivedStateOf { reorderState.draggingKey == itemKey }
+    }
+    var handleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Box(
         modifier = modifier
             .size(48.dp)
+            .onGloballyPositioned { handleCoords = it }
             .pointerInput(itemKey, reorderState) {
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        reorderState.startDrag(itemKey)
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        reorderState.onDragBy(dragAmount)
-                    },
-                    onDragEnd = { reorderState.endDrag() },
-                    onDragCancel = { reorderState.endDrag() }
-                )
+                fun resolveRootY(localPos: Offset): Float? {
+                    val coords = handleCoords?.takeIf { it.isAttached } ?: return null
+                    return coords.localToRoot(localPos).y
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    reorderState.startDrag(itemKey)
+                    var lastRootY = resolveRootY(down.position)
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                                ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            change.consume()
+                            val currentRootY = resolveRootY(change.position)
+                            if (currentRootY != null) {
+                                val prevRootY = lastRootY
+                                lastRootY = currentRootY
+                                if (prevRootY != null) {
+                                    val deltaY = currentRootY - prevRootY
+                                    if (deltaY != 0f) {
+                                        reorderState.onDragBy(deltaY)
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        reorderState.endDrag()
+                    }
+                }
             },
         contentAlignment = Alignment.Center
     ) {
@@ -9280,90 +9383,99 @@ fun PlayerBottomNavBar(
                 .height(58.dp)
                 .testTag("player_bottom_nav")
         ) {
-            BottomNavigationItem(
+            PlayerBottomNavItem(
                 selected = activeTab == PlayerNavTab.QUEUE,
+                icon = AppIcons.QueueMusic,
+                label = "Queue",
+                contentDescription = "Queue",
+                selectedColor = accentColor,
+                unselectedColor = ext.subtleText,
                 onClick = onOpenQueue,
-                icon = { Icon(AppIcons.QueueMusic, contentDescription = "Queue", modifier = Modifier.size(23.dp)) },
-                label = {
-                    Text(
-                        text = "Queue",
-                        style = MaterialTheme.typography.overline,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                selectedContentColor = accentColor,
-                unselectedContentColor = ext.subtleText,
                 modifier = Modifier.testTag("np_queue_btn")
             )
-            BottomNavigationItem(
+            PlayerBottomNavItem(
                 selected = activeTab == PlayerNavTab.LYRICS || lyricsActiveOverride,
+                icon = AppIcons.Lyrics,
+                label = "Lyrics",
+                contentDescription = "Lyrics",
+                selectedColor = accentColor,
+                unselectedColor = ext.subtleText,
                 onClick = onOpenLyrics,
-                icon = { Icon(AppIcons.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(23.dp)) },
-                label = {
-                    Text(
-                        text = "Lyrics",
-                        style = MaterialTheme.typography.overline,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                selectedContentColor = accentColor,
-                unselectedContentColor = ext.subtleText,
                 modifier = Modifier.testTag("np_lyrics_btn")
             )
-            BottomNavigationItem(
+            PlayerBottomNavItem(
                 selected = activeTab == PlayerNavTab.EQ || eqActiveOverride,
+                icon = AppIcons.Equalizer,
+                label = "EQ",
+                contentDescription = "Equalizer",
+                selectedColor = accentColor,
+                unselectedColor = ext.subtleText,
                 onClick = onOpenEqualizer,
-                icon = { Icon(AppIcons.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(23.dp)) },
-                label = {
-                    Text(
-                        text = "EQ",
-                        style = MaterialTheme.typography.overline,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                selectedContentColor = accentColor,
-                unselectedContentColor = ext.subtleText,
                 modifier = Modifier.testTag("np_eq_btn")
             )
-            BottomNavigationItem(
+            PlayerBottomNavItem(
                 selected = activeTab == PlayerNavTab.TAGS,
+                icon = AppIcons.Label,
+                label = "Tags",
+                contentDescription = "Track Details & Tags",
+                selectedColor = accentColor,
+                unselectedColor = ext.subtleText,
                 onClick = onOpenTagEditor,
-                icon = { Icon(AppIcons.Label, contentDescription = "Track Details & Tags", modifier = Modifier.size(23.dp)) },
-                label = {
-                    Text(
-                        text = "Tags",
-                        style = MaterialTheme.typography.overline,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                selectedContentColor = accentColor,
-                unselectedContentColor = ext.subtleText,
                 modifier = Modifier.testTag("np_tags_btn")
             )
-            BottomNavigationItem(
+            PlayerBottomNavItem(
                 selected = false,
+                icon = Icons.Default.Share,
+                label = "Share",
+                contentDescription = "Share Track",
+                selectedColor = accentColor,
+                unselectedColor = ext.subtleText,
                 onClick = onShare,
-                icon = { Icon(Icons.Default.Share, contentDescription = "Share Track", modifier = Modifier.size(23.dp)) },
-                label = {
-                    Text(
-                        text = "Share",
-                        style = MaterialTheme.typography.overline,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                selectedContentColor = accentColor,
-                unselectedContentColor = ext.subtleText,
                 modifier = Modifier.testTag("np_share_btn")
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.PlayerBottomNavItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    selectedColor: Color,
+    unselectedColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val itemTint = if (selected) selectedColor else unselectedColor
+    Box(
+        modifier = modifier
+            .weight(1f)
+            .height(58.dp)
+            .clickable(role = Role.Tab, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = itemTint,
+                modifier = Modifier.size(23.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            SingleLineButtonLabel(
+                text = label,
+                style = MaterialTheme.typography.caption.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = itemTint
             )
         }
     }

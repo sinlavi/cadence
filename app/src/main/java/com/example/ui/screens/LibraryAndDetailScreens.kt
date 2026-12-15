@@ -148,6 +148,7 @@ import com.example.ui.components.cadenceDoubleTapHeaderToTop
 import com.example.ui.components.cadencePinchGridColumns
 import com.example.ui.components.cadencePressScale
 import com.example.ui.components.cadenceSpringBackFocusZoom
+import kotlinx.coroutines.delay
 import com.example.ui.components.cleanUiTag
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.rememberAvailableStorageBytes
@@ -2456,10 +2457,12 @@ fun TrackCollectionDetailScreen(
         }
     }
     var orderedRows by remember { mutableStateOf(buildIndexedRows(tracks)) }
+    val orderedRowKeys = remember(orderedRows) { orderedRows.map { it.uid } }
+    var pendingCommitTrackIds by remember { mutableStateOf<List<Long>?>(null) }
     val detailListState = rememberLazyListState()
     val reorderState = rememberDragReorderListState(
         listState = detailListState,
-        itemKeys = { orderedRows.map { it.uid } },
+        itemKeys = { orderedRowKeys },
         onMove = { from, to ->
             if (from in orderedRows.indices && to in orderedRows.indices && from != to) {
                 val mutable = orderedRows.toMutableList()
@@ -2469,12 +2472,26 @@ fun TrackCollectionDetailScreen(
             }
         },
         onDragEnd = {
-            onReorderTracks?.invoke(orderedRows.map { it.track.id })
+            val committedIds = orderedRows.map { it.track.id }
+            if (committedIds != tracks.map { it.id }) {
+                pendingCommitTrackIds = committedIds
+                onReorderTracks?.invoke(committedIds)
+            }
         }
     )
+    LaunchedEffect(pendingCommitTrackIds) {
+        if (pendingCommitTrackIds != null) {
+            delay(1500L)
+            pendingCommitTrackIds = null
+        }
+    }
     LaunchedEffect(tracks, reorderState.draggingKey) {
         if (reorderState.draggingKey == null) {
-            orderedRows = buildIndexedRows(tracks)
+            val expectedIds = pendingCommitTrackIds
+            if (expectedIds == null || tracks.map { it.id } == expectedIds) {
+                pendingCommitTrackIds = null
+                orderedRows = buildIndexedRows(tracks)
+            }
         }
     }
 
@@ -2919,6 +2936,7 @@ fun TrackCollectionDetailScreen(
                                 .padding(horizontal = hPad, vertical = CadenceSpacing.lg),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val heroMaxPanPx = with(androidx.compose.ui.platform.LocalDensity.current) { 280.dp.toPx() }
                             if (useIconHeroCover && heroIcon != null) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -2929,7 +2947,10 @@ fun TrackCollectionDetailScreen(
                                         .size(artDim)
                                         .cadenceSpringBackFocusZoom(
                                             enabled = gesturePrefs.pinchCoverFocusZoom,
-                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                            hapticEnabled = gesturePrefs.hapticFeedback,
+                                            maxScale = 3.6f,
+                                            maxPanPx = heroMaxPanPx,
+                                            allowInLiteSpeed = true
                                         )
                                         .testTag("collection_hero_icon_cover")
                                 ) {
@@ -2964,7 +2985,10 @@ fun TrackCollectionDetailScreen(
                                         .size(artDim)
                                         .cadenceSpringBackFocusZoom(
                                             enabled = gesturePrefs.pinchCoverFocusZoom,
-                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                            hapticEnabled = gesturePrefs.hapticFeedback,
+                                            maxScale = 3.6f,
+                                            maxPanPx = heroMaxPanPx,
+                                            allowInLiteSpeed = true
                                         )
                                         .testTag("collection_hero_artwork")
                                 )
@@ -3219,7 +3243,7 @@ fun TrackCollectionDetailScreen(
                         CadencePullRefreshBox(
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel?.pullToScanLibrary() },
-                            enabled = viewModel != null && !reorderMode,
+                            enabled = viewModel != null && !reorderMode && selectedIds.isEmpty() && reorderState.draggingKey == null,
                             indicatorTag = "detail_pull_refresh",
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {
@@ -3328,7 +3352,7 @@ fun TrackCollectionDetailScreen(
                                                 val track = row.track
                                                 val originalIdx = originalTrackIndexById[track.id] ?: idx
                                                 val isSelected = track.id in selectedIds
-                                                val isReorderingRow = (reorderMode || selectedIds.isNotEmpty()) && supportsReorder
+                                                val isReorderingRow = supportsReorder
                                                 TrackListItem(
                                                     track = track,
                                                     isPlayingCurrent = currentTrackId == track.id,
@@ -3345,7 +3369,7 @@ fun TrackCollectionDetailScreen(
                                                             )
                                                         }
                                                     } else null,
-                                                    swipeEnabledOverride = if (isReorderingRow || selectedIds.isNotEmpty() || reorderState.draggingKey != null) false else null,
+                                                    swipeEnabledOverride = if (isReorderingRow || selectedIds.isNotEmpty()) false else null,
                                                     onClick = {
                                                         if (selectedIds.isNotEmpty()) {
                                                             selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id

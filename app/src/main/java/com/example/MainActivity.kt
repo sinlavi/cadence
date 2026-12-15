@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.FrameMetrics
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,12 +32,31 @@ class MainActivity : ComponentActivity() {
     private var pendingExternalAudioUri by mutableStateOf<Uri?>(null)
     private var pendingExternalToolLaunch by mutableStateOf<ExternalToolLaunch?>(null)
     private var pendingWidgetDestination by mutableStateOf<String?>(null)
+    private var isStartupReady by mutableStateOf(false)
     private var frameMetricsListener: Window.OnFrameMetricsAvailableListener? = null
     private val frameMetricsHandler by lazy(LazyThreadSafetyMode.NONE) { Handler(Looper.getMainLooper()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val contentView: View? = findViewById(android.R.id.content)
+            if (contentView != null) {
+                frameMetricsHandler.postDelayed({ isStartupReady = true }, 1200L)
+                contentView.viewTreeObserver.addOnPreDrawListener(
+                    object : ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            return if (isStartupReady) {
+                                contentView.viewTreeObserver.removeOnPreDrawListener(this)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                )
+            }
+        }
         handleIncomingIntent(intent)
         setContent {
             CadenceApp(
@@ -44,7 +65,10 @@ class MainActivity : ComponentActivity() {
                 externalToolLaunch = pendingExternalToolLaunch,
                 onExternalToolHandled = { pendingExternalToolLaunch = null },
                 widgetDestination = pendingWidgetDestination,
-                onWidgetDestinationHandled = { pendingWidgetDestination = null }
+                onWidgetDestinationHandled = { pendingWidgetDestination = null },
+                onStartupReadyChange = { ready ->
+                    if (ready) isStartupReady = true
+                }
             )
         }
     }

@@ -268,7 +268,6 @@ fun FirstTimeSetupScreen(
         "Home",
         "Navbar",
         "Theme",
-        "Display",
         "Finish"
     )
     val stepMeta = listOf(
@@ -277,8 +276,7 @@ fun FirstTimeSetupScreen(
         SetupHeroMeta("RELIABILITY", "Keep the Beat Alive", "Allow unrestricted background power so crossfade, widgets, and locked-screen playback never stutter.", AppIcons.BatterySaver),
         SetupHeroMeta("HOME DASHBOARD", "Shape Your Front Row", "Choose a home canvas tuned for quick mixes, big artwork, or dense library speed.", Icons.Filled.Home),
         SetupHeroMeta("NAVIGATION BAR", "Pin Your Favorite Tabs", "Select the destinations that live on your bottom bar — customizable anytime.", AppIcons.GridView),
-        SetupHeroMeta("MATERIAL YOU & PALETTE", "Make Every Screen Glow", "Sync automatically with your Android wallpaper theme or craft a custom tonal look.", AppIcons.Palette),
-        SetupHeroMeta("SPEED & DENSITY", "Tuned to Your Phone", "Balance visual breathing room and motion effects for effortless scrolling.", AppIcons.Speed),
+        SetupHeroMeta("THEME & DISPLAY", "Make Every Screen Glow", "Sync with Material You or a curated palette, and tune list density & motion.", AppIcons.Palette),
         SetupHeroMeta("GRAND FINALE", "Ready to Drop the Needle", "Fine-tune lyrics storage, lock screen controls, and review your personal setup card.", Icons.Filled.PlayArrow)
     )
     val totalSteps = stepPillLabels.size
@@ -302,7 +300,8 @@ fun FirstTimeSetupScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Recap-Style Segmented Story Progress Strip + Tappable Step Pills
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Surface(color = MaterialTheme.colors.surface, elevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -388,6 +387,7 @@ fun FirstTimeSetupScreen(
                         }
                     }
                 }
+            }
             Divider(color = ext.dividerColor, thickness = 0.6.dp)
 
             // Animated Story Deck Body
@@ -1211,9 +1211,7 @@ fun FirstTimeSetupScreen(
                                 }
                                 Divider(color = ext.dividerColor)
                             }
-                        }
 
-                        6 -> {
                             item(key = "setup_display_and_performance") {
                                 Column(
                                     modifier = Modifier
@@ -1258,7 +1256,7 @@ fun FirstTimeSetupScreen(
                             }
                         }
 
-                        7 -> {
+                        6 -> {
                             item {
                                 Column(
                                     modifier = Modifier
@@ -1504,47 +1502,59 @@ private fun SetupRecapHeroBand(
     hPad: androidx.compose.ui.unit.Dp
 ) {
     val ext = LocalCadenceTheme.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colors.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = meta.icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colors.onPrimary,
-                    modifier = Modifier.size(20.dp)
+    Surface(color = ext.elevatedSurface, elevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colors.primary.copy(alpha = 0.20f),
+                            MaterialTheme.colors.secondary.copy(alpha = 0.12f),
+                            Color.Transparent
+                        )
+                    )
                 )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+                .padding(horizontal = hPad, vertical = CadenceSpacing.lg)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colors.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = meta.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colors.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Step ${stepIndex + 1} of $totalSteps • ${meta.kicker}",
+                            style = MaterialTheme.typography.overline,
+                            color = MaterialTheme.colors.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = meta.title,
+                            style = MaterialTheme.typography.h6,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 Text(
-                    text = "Step ${stepIndex + 1} of $totalSteps • ${meta.kicker}",
-                    style = MaterialTheme.typography.overline,
-                    color = MaterialTheme.colors.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = meta.title,
-                    style = MaterialTheme.typography.h6,
-                    fontWeight = FontWeight.Bold
+                    text = meta.subtitle,
+                    style = MaterialTheme.typography.body2,
+                    color = ext.subtleText
                 )
             }
         }
-        Text(
-            text = meta.subtitle,
-            style = MaterialTheme.typography.body2,
-            color = ext.subtleText
-        )
     }
     Divider(color = ext.dividerColor, thickness = 0.6.dp)
 }

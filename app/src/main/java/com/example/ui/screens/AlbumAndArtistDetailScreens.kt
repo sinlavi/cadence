@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -528,6 +529,7 @@ fun AlbumDetailScreen(
                                 .padding(horizontal = hPad, vertical = CadenceSpacing.lg),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val heroMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
                             Box(contentAlignment = Alignment.Center) {
                                 TrackArtwork(
                                     artworkUri = coverArtwork,
@@ -540,7 +542,10 @@ fun AlbumDetailScreen(
                                         .size(artDim)
                                         .cadenceSpringBackFocusZoom(
                                             enabled = gesturePrefs.pinchCoverFocusZoom,
-                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                            hapticEnabled = gesturePrefs.hapticFeedback,
+                                            maxScale = 3.6f,
+                                            maxPanPx = heroMaxPanPx,
+                                            allowInLiteSpeed = true
                                         )
                                         .combinedClickable(
                                             onClick = { coverCtrl.openLightbox() },
@@ -1277,6 +1282,7 @@ fun ArtistDetailScreen(
                                 .padding(horizontal = hPad, vertical = CadenceSpacing.lg),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            val heroMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
                             Box(contentAlignment = Alignment.Center) {
                                 ArtistAvatar(
                                     artistName = artistName,
@@ -1286,7 +1292,10 @@ fun ArtistDetailScreen(
                                     modifier = Modifier
                                         .cadenceSpringBackFocusZoom(
                                             enabled = gesturePrefs.pinchCoverFocusZoom,
-                                            hapticEnabled = gesturePrefs.hapticFeedback
+                                            hapticEnabled = gesturePrefs.hapticFeedback,
+                                            maxScale = 3.6f,
+                                            maxPanPx = heroMaxPanPx,
+                                            allowInLiteSpeed = true
                                         )
                                         .combinedClickable(
                                             onClick = { artistCoverCtrl.openLightbox() },

@@ -264,7 +264,7 @@ class UserEnhancementsVerificationTest {
 
         composeRule.onNodeWithTag("first_time_setup_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_story_progress_0").assertIsDisplayed()
-        composeRule.onNodeWithTag("setup_story_progress_7").assertIsDisplayed()
+        composeRule.onNodeWithTag("setup_story_progress_6").assertIsDisplayed()
         composeRule.onNodeWithText("Your Sound Stage, Zero Clutter").assertIsDisplayed()
 
         composeRule.onNodeWithTag("setup_primary_button").performClick()

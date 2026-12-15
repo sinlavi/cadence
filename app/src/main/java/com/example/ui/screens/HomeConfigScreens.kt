@@ -128,15 +128,45 @@ fun HomeLayoutEditorScreen(
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val sectionOrder = remember(settings.homeSectionOrder) {
+    val sourceSectionOrder = remember(settings.homeSectionOrder) {
         (settings.homeSectionOrder + HomeSectionKey.entries.filter { it !in settings.homeSectionOrder }).distinct()
     }
+    var sectionOrder by remember { mutableStateOf(sourceSectionOrder) }
+    var pendingCommitSections by remember { mutableStateOf<List<HomeSectionKey>?>(null) }
     val listState = rememberLazyListState()
     val reorderState = rememberDragReorderListState(
         listState = listState,
         itemKeys = { sectionOrder.map { "home_sec_${it.name}" } },
-        onMove = { from, to -> viewModel.reorderHomeSections(from, to) }
+        onMove = { from, to ->
+            if (from in sectionOrder.indices && to in sectionOrder.indices && from != to) {
+                val mutable = sectionOrder.toMutableList()
+                val item = mutable.removeAt(from)
+                mutable.add(to, item)
+                sectionOrder = mutable
+            }
+        },
+        onDragEnd = {
+            if (sectionOrder != sourceSectionOrder) {
+                pendingCommitSections = sectionOrder
+                viewModel.updateSettings { it.copy(homeSectionOrder = sectionOrder) }
+            }
+        }
     )
+    LaunchedEffect(pendingCommitSections) {
+        if (pendingCommitSections != null) {
+            kotlinx.coroutines.delay(1000L)
+            pendingCommitSections = null
+        }
+    }
+    LaunchedEffect(sourceSectionOrder, reorderState.draggingKey) {
+        if (reorderState.draggingKey == null) {
+            val expected = pendingCommitSections
+            if (expected == null || sourceSectionOrder == expected) {
+                pendingCommitSections = null
+                sectionOrder = sourceSectionOrder
+            }
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -621,9 +651,11 @@ fun TabBarEditorScreen(
     val isCompact = LocalIsCompactWidth.current
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val configurable = remember(settings.navOrder) {
+    val sourceConfigurable = remember(settings.navOrder) {
         (settings.navOrder + NavDestinationKey.entries.filter { it !in settings.navOrder }).distinct()
     }
+    var configurable by remember { mutableStateOf(sourceConfigurable) }
+    var pendingCommitTabs by remember { mutableStateOf<List<NavDestinationKey>?>(null) }
     val visibleTabs = remember(configurable, settings.hiddenNavItems) {
         configurable.filter { it !in settings.hiddenNavItems }
     }
@@ -634,8 +666,36 @@ fun TabBarEditorScreen(
     val reorderState = rememberDragReorderListState(
         listState = listState,
         itemKeys = { configurable.map { "nav_tab_${it.name}" } },
-        onMove = { from, to -> viewModel.reorderNavTabs(from, to) }
+        onMove = { from, to ->
+            if (from in configurable.indices && to in configurable.indices && from != to) {
+                val mutable = configurable.toMutableList()
+                val item = mutable.removeAt(from)
+                mutable.add(to, item)
+                configurable = mutable
+            }
+        },
+        onDragEnd = {
+            if (configurable != sourceConfigurable) {
+                pendingCommitTabs = configurable
+                viewModel.updateSettings { it.copy(navOrder = configurable) }
+            }
+        }
     )
+    LaunchedEffect(pendingCommitTabs) {
+        if (pendingCommitTabs != null) {
+            kotlinx.coroutines.delay(1000L)
+            pendingCommitTabs = null
+        }
+    }
+    LaunchedEffect(sourceConfigurable, reorderState.draggingKey) {
+        if (reorderState.draggingKey == null) {
+            val expected = pendingCommitTabs
+            if (expected == null || sourceConfigurable == expected) {
+                pendingCommitTabs = null
+                configurable = sourceConfigurable
+            }
+        }
+    }
 
     BackHandler(onBack = onBack)
 

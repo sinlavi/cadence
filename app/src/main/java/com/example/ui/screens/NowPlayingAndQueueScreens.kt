@@ -594,11 +594,25 @@ fun NowPlayingScreen(
         }
     }
 
-    val nestedDismissConn = remember(settings.swipeNowPlayingToClose, dismissThresholdPx, useExternalOverlay, overlayContainerHeightPx) {
+    var showInlineLyrics by remember(track?.id) {
+        mutableStateOf(track != null && settings.karaokeEnabled && settings.karaokeAutoOpenLyrics)
+    }
+    var prevKaraokeState by remember { mutableStateOf(settings.karaokeEnabled) }
+    LaunchedEffect(track?.id, settings.karaokeEnabled, settings.karaokeAutoOpenLyrics) {
+        if (track != null && !prevKaraokeState && settings.karaokeEnabled && settings.karaokeAutoOpenLyrics) {
+            showInlineLyrics = true
+        }
+        prevKaraokeState = settings.karaokeEnabled
+    }
+
+    val allowDismissSwipe = settings.swipeNowPlayingToClose && !showInlineLyrics
+
+    val nestedDismissConn = remember(allowDismissSwipe, dismissThresholdPx, useExternalOverlay, overlayContainerHeightPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!allowDismissSwipe) return Offset.Zero
                 val pulledDown = currentDragDownPx()
-                if (settings.swipeNowPlayingToClose && available.y < 0f && pulledDown > 0f && !isClosingPlayer) {
+                if (available.y < 0f && pulledDown > 0f && !isClosingPlayer) {
                     val consumedY = available.y.coerceAtLeast(-pulledDown)
                     snapPullDownBy(consumedY)
                     return Offset(0f, consumedY)
@@ -611,7 +625,7 @@ fun NowPlayingScreen(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (settings.swipeNowPlayingToClose &&
+                if (allowDismissSwipe &&
                     !isClosingPlayer &&
                     source == NestedScrollSource.UserInput &&
                     available.y > 0f &&
@@ -624,7 +638,7 @@ fun NowPlayingScreen(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!settings.swipeNowPlayingToClose || isClosingPlayer) return Velocity.Zero
+                if (!allowDismissSwipe || isClosingPlayer) return Velocity.Zero
                 val currentY = currentDragDownPx()
                 if (currentY > dismissThresholdPx || (currentY > 24f && available.y > 700f)) {
                     finishPlayerDismiss(animate = true, velocityPx = available.y)
@@ -637,7 +651,7 @@ fun NowPlayingScreen(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (currentDragDownPx() > 0f && !isClosingPlayer) {
+                if (allowDismissSwipe && currentDragDownPx() > 0f && !isClosingPlayer) {
                     recoverPullDown(available.y)
                 }
                 return Velocity.Zero
@@ -645,7 +659,7 @@ fun NowPlayingScreen(
         }
     }
 
-    val rootSwipeMod = if (settings.swipeNowPlayingToClose) {
+    val rootSwipeMod = if (allowDismissSwipe) {
         Modifier
             .nestedScroll(nestedDismissConn)
             .pointerInput(dismissThresholdPx, useExternalOverlay, overlayContainerHeightPx) {
@@ -751,6 +765,102 @@ fun NowPlayingScreen(
             viewModel.observeBookmarks(track.id)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+        val trackLyrics by remember(track.id) {
+            viewModel.container.database.lyricsDao().observeLyricsForTrack(track.id)
+        }.collectAsStateWithLifecycle(initialValue = null)
+        val parsedInlineLyrics = remember(trackLyrics) {
+            LrcParser.resolvePreferredParsed(trackLyrics?.syncedLrc, trackLyrics?.plainLyrics).second
+        }
+        val inlineLyricsLines = parsedInlineLyrics.lines
+        var inlineSelectionMode by remember(track.id) { mutableStateOf(false) }
+        var selectedInlineIndices by remember(track.id) { mutableStateOf<Set<Int>>(emptySet()) }
+        var showInlineCardShareDialog by remember(track.id) { mutableStateOf(false) }
+        var showInlineMoreMenu by remember(track.id) { mutableStateOf(false) }
+
+        LaunchedEffect(showInlineLyrics) {
+            if (!showInlineLyrics) {
+                showInlineMoreMenu = false
+                inlineSelectionMode = false
+                selectedInlineIndices = emptySet()
+            }
+        }
+
+        BackHandler(enabled = showInlineLyrics && inlineSelectionMode) {
+            inlineSelectionMode = false
+            selectedInlineIndices = emptySet()
+        }
+
+        val cleanShareTitle = cleanUiTag(track.title)
+        val cleanShareArtist = cleanUiTag(track.artist)
+
+        fun toggleInlineLine(idx: Int) {
+            if (idx in selectedInlineIndices) {
+                val next = selectedInlineIndices - idx
+                selectedInlineIndices = next
+                if (next.isEmpty()) inlineSelectionMode = false
+            } else if (selectedInlineIndices.size >= 6) {
+                viewModel.showMessage("Select up to 6 lines for a lyric card.")
+            } else {
+                inlineSelectionMode = true
+                selectedInlineIndices = selectedInlineIndices + idx
+            }
+        }
+
+        fun resolveInlineText(fallbackAll: Boolean = true): String {
+            val picked = selectedInlineIndices.sorted().mapNotNull { inlineLyricsLines.getOrNull(it)?.text?.trim() }.filter { it.isNotEmpty() }
+            return when {
+                picked.isNotEmpty() -> picked.joinToString("\n")
+                fallbackAll -> inlineLyricsLines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+                else -> ""
+            }
+        }
+
+        fun shareInlineLyricsText(customBody: String? = null) {
+            val textBody = customBody ?: resolveInlineText(fallbackAll = true)
+            if (textBody.isBlank()) {
+                viewModel.showMessage("No lyrics text available to share.")
+            } else {
+                val payload = "$textBody\n\n— $cleanShareTitle by $cleanShareArtist"
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artist}")
+                    putExtra(Intent.EXTRA_TEXT, payload)
+                }
+                runCatching { context.startActivity(Intent.createChooser(intent, "Share Lyrics")) }
+                    .onFailure { viewModel.showMessage("No app available to share lyrics.") }
+            }
+        }
+
+        fun copyInlineLyricsText(customBody: String? = null) {
+            val textBody = customBody ?: resolveInlineText(fallbackAll = true)
+            if (textBody.isBlank()) {
+                viewModel.showMessage("No lyrics text available to copy.")
+            } else {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("${track.title} Lyrics", textBody))
+                viewModel.showMessage("Copied lyrics to clipboard.")
+            }
+        }
+
+        if (showInlineCardShareDialog) {
+            val quoteLines = remember(selectedInlineIndices, inlineLyricsLines) {
+                val picked = selectedInlineIndices.sorted().mapNotNull { inlineLyricsLines.getOrNull(it)?.text?.trim() }.filter { it.isNotEmpty() }
+                if (picked.isNotEmpty()) picked else inlineLyricsLines.map { it.text.trim() }.filter { it.isNotEmpty() }.take(4)
+            }
+            LyricCardShareDialog(
+                track = track,
+                quoteLines = quoteLines,
+                artworkPalette = artworkPalette,
+                onShareText = { shareInlineLyricsText() },
+                onCardShared = {
+                    inlineSelectionMode = false
+                    selectedInlineIndices = emptySet()
+                },
+                onDismiss = { showInlineCardShareDialog = false },
+                onShowMessage = { msg -> viewModel.showMessage(msg) }
+            )
+        }
+
         val trackPosLabel = if (playback.queueSize > 0) {
             "${playback.currentMediaIndex + 1} / ${playback.queueSize}"
         } else ""
@@ -758,20 +868,14 @@ fun NowPlayingScreen(
         val canSkipTrack = !(isWhiteNoiseLoop && playback.queueSize <= 1)
         val showAmbientBackdrop = !ext.isLiteSpeed && settings.themeConfig.useArtworkColors && artworkPalette != null
 
-        var showInlineLyrics by remember(track.id) {
-            mutableStateOf(settings.karaokeEnabled && settings.karaokeAutoOpenLyrics)
-        }
-        var prevKaraokeState by remember { mutableStateOf(settings.karaokeEnabled) }
-        LaunchedEffect(settings.karaokeEnabled, settings.karaokeAutoOpenLyrics) {
-            if (!prevKaraokeState && settings.karaokeEnabled && settings.karaokeAutoOpenLyrics) {
-                showInlineLyrics = true
-            }
-            prevKaraokeState = settings.karaokeEnabled
-        }
-
         var lastCoverSwipeDir by remember { mutableIntStateOf(0) }
         var swipePendingSourceTrackId by remember { mutableStateOf<Long?>(null) }
         var swipeTriggerSerial by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(showInlineLyrics) {
+            lastCoverSwipeDir = 0
+            swipePendingSourceTrackId = null
+        }
 
         LaunchedEffect(track.id) {
             val seenSerial = swipeTriggerSerial
@@ -964,8 +1068,8 @@ fun NowPlayingScreen(
                                         }
                                     )
                                 }
-                                .pointerInput(settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion, artSizePx, skipThresholdPx) {
-                                    if (!settings.swipeArtworkToSkip || !canSkipTrack) return@pointerInput
+                                .pointerInput(settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion, artSizePx, skipThresholdPx, showInlineLyrics) {
+                                    if (!settings.swipeArtworkToSkip || !canSkipTrack || showInlineLyrics) return@pointerInput
                                     val touchSlop = viewConfiguration.touchSlop
                                     val maxDragPx = artSizePx * 1.05f
                                     awaitEachGesture {
@@ -1118,281 +1222,26 @@ fun NowPlayingScreen(
                     }
                 }
             } else {
-                val trackLyrics by remember(track.id) {
-                    viewModel.container.database.lyricsDao().observeLyricsForTrack(track.id)
-                }.collectAsStateWithLifecycle(initialValue = null)
-                val parsedInlineLyrics = remember(trackLyrics) {
-                    LrcParser.resolvePreferredParsed(trackLyrics?.syncedLrc, trackLyrics?.plainLyrics).second
-                }
-                val lines = parsedInlineLyrics.lines
-                var inlineSelectionMode by remember(track.id) { mutableStateOf(false) }
-                var selectedInlineIndices by remember(track.id) { mutableStateOf<Set<Int>>(emptySet()) }
-                var showInlineCardShareDialog by remember(track.id) { mutableStateOf(false) }
-
-                BackHandler(enabled = showInlineLyrics && inlineSelectionMode) {
-                    inlineSelectionMode = false
-                    selectedInlineIndices = emptySet()
-                }
-
-                val cleanShareTitle = cleanUiTag(track.title)
-                val cleanShareArtist = cleanUiTag(track.artist)
-
-                fun toggleInlineLine(idx: Int) {
-                    if (idx in selectedInlineIndices) {
-                        val next = selectedInlineIndices - idx
-                        selectedInlineIndices = next
-                        if (next.isEmpty()) inlineSelectionMode = false
-                    } else if (selectedInlineIndices.size >= 6) {
-                        viewModel.showMessage("Select up to 6 lines for a lyric card.")
-                    } else {
-                        inlineSelectionMode = true
-                        selectedInlineIndices = selectedInlineIndices + idx
-                    }
-                }
-
-                fun resolveInlineText(fallbackAll: Boolean = true): String {
-                    val picked = selectedInlineIndices.sorted().mapNotNull { lines.getOrNull(it)?.text?.trim() }.filter { it.isNotEmpty() }
-                    return when {
-                        picked.isNotEmpty() -> picked.joinToString("\n")
-                        fallbackAll -> lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-                        else -> ""
-                    }
-                }
-
-                fun shareInlineLyricsText(customBody: String? = null) {
-                    val textBody = customBody ?: resolveInlineText(fallbackAll = true)
-                    if (textBody.isBlank()) {
-                        viewModel.showMessage("No lyrics text available to share.")
-                    } else {
-                        val payload = "$textBody\n\n— $cleanShareTitle by $cleanShareArtist"
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artist}")
-                            putExtra(Intent.EXTRA_TEXT, payload)
-                        }
-                        runCatching { context.startActivity(Intent.createChooser(intent, "Share Lyrics")) }
-                            .onFailure { viewModel.showMessage("No app available to share lyrics.") }
-                    }
-                }
-
-                fun copyInlineLyricsText(customBody: String? = null) {
-                    val textBody = customBody ?: resolveInlineText(fallbackAll = true)
-                    if (textBody.isBlank()) {
-                        viewModel.showMessage("No lyrics text available to copy.")
-                    } else {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        cm?.setPrimaryClip(ClipData.newPlainText("${track.title} Lyrics", textBody))
-                        viewModel.showMessage("Copied lyrics to clipboard.")
-                    }
-                }
-
-                if (showInlineCardShareDialog) {
-                    val quoteLines = remember(selectedInlineIndices, lines) {
-                        val picked = selectedInlineIndices.sorted().mapNotNull { lines.getOrNull(it)?.text?.trim() }.filter { it.isNotEmpty() }
-                        if (picked.isNotEmpty()) picked else lines.map { it.text.trim() }.filter { it.isNotEmpty() }.take(4)
-                    }
-                    LyricCardShareDialog(
-                        track = track,
-                        quoteLines = quoteLines,
-                        artworkPalette = artworkPalette,
-                        onShareText = { shareInlineLyricsText() },
-                        onCardShared = {
-                            inlineSelectionMode = false
-                            selectedInlineIndices = emptySet()
-                        },
-                        onDismiss = { showInlineCardShareDialog = false },
-                        onShowMessage = { msg -> viewModel.showMessage(msg) }
-                    )
-                }
-
-                val inlineDragOffset = remember(track.id) { Animatable(0f) }
-                val inlineSwipeScope = rememberCoroutineScope()
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
                         .testTag("np_inline_lyrics_overlay")
                 ) {
+                    val contentSidePad = if (fullWidthForLyrics) CadenceSpacing.md else 0.dp
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                horizontal = if (fullWidthForLyrics) CadenceSpacing.lg else 0.dp
-                            )
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        var inlineLyricsMenuOpen by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                AppIcons.Lyrics,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            if (inlineSelectionMode) {
-                                Text(
-                                    text = "${selectedInlineIndices.size}/6 SELECTED",
-                                    style = MaterialTheme.typography.overline.tabular(),
-                                    color = accentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = { showInlineCardShareDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    SingleLineButtonLabel("CARD", style = MaterialTheme.typography.overline, color = accentColor)
-                                }
-                                TextButton(
-                                    onClick = {
-                                        inlineSelectionMode = false
-                                        selectedInlineIndices = emptySet()
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    SingleLineButtonLabel("CLEAR", style = MaterialTheme.typography.overline)
-                                }
-                            } else {
-                                Text(
-                                    text = when {
-                                        settings.karaokeEnabled -> "KARAOKE LYRICS"
-                                        parsedInlineLyrics.isSynced -> "SYNCED LYRICS"
-                                        else -> "LYRICS"
-                                    },
-                                    style = MaterialTheme.typography.overline,
-                                    color = if (settings.karaokeEnabled) accentColor else ext.subtleText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = {
-                                        val next = !settings.karaokeEnabled
-                                        viewModel.setKaraokeEnabled(next, autoFetchLyricsIfMissing = next)
-                                    },
-                                    enabled = vocalRemoverSupported,
-                                    modifier = Modifier.size(34.dp).testTag("np_inline_karaoke_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Mic,
-                                        contentDescription = if (settings.karaokeEnabled) "Disable Karaoke" else "Enable Karaoke",
-                                        tint = when {
-                                            !vocalRemoverSupported -> ext.subtleText.copy(alpha = 0.35f)
-                                            settings.karaokeEnabled -> accentColor
-                                            else -> ext.subtleText
-                                        },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onOpenLyrics(track.id) },
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .testTag("np_inline_lyrics_edit")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Edit lyrics",
-                                        tint = accentColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { onOpenLyrics(track.id) },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("np_inline_lyrics_fullscreen")
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Fullscreen,
-                                    contentDescription = "Open fullscreen lyrics",
-                                    tint = MaterialTheme.colors.onBackground,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Box {
-                                IconButton(
-                                    onClick = { inlineLyricsMenuOpen = true },
-                                    modifier = Modifier.size(36.dp).testTag("np_inline_lyrics_more")
-                                ) {
-                                    Icon(
-                                        Icons.Default.MoreVert,
-                                        contentDescription = "More Lyrics Actions",
-                                        tint = MaterialTheme.colors.onBackground,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = inlineLyricsMenuOpen,
-                                    onDismissRequest = { inlineLyricsMenuOpen = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            inlineLyricsMenuOpen = false
-                                            onFetchLyricsOnline(track.id)
-                                        },
-                                        modifier = Modifier.testTag("np_inline_menu_fetch_lyrics")
-                                    ) {
-                                        Text("Fetch Online Lyrics")
-                                    }
-                                    DropdownMenuItem(onClick = {
-                                        inlineLyricsMenuOpen = false
-                                        inlineSelectionMode = !inlineSelectionMode
-                                        if (!inlineSelectionMode) selectedInlineIndices = emptySet()
-                                    }) {
-                                        Text(if (inlineSelectionMode) "Exit Line Selection" else "Select Lines for Lyric Card")
-                                    }
-                                    DropdownMenuItem(onClick = {
-                                        inlineLyricsMenuOpen = false
-                                        copyInlineLyricsText()
-                                    }) {
-                                        Text("Copy Lyrics")
-                                    }
-                                    DropdownMenuItem(onClick = {
-                                        inlineLyricsMenuOpen = false
-                                        showInlineCardShareDialog = true
-                                    }) {
-                                        Text("Share Lyric Card")
-                                    }
-                                    DropdownMenuItem(onClick = {
-                                        inlineLyricsMenuOpen = false
-                                        onOpenLyrics(track.id)
-                                    }) {
-                                        Text("Open Lyrics Studio")
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    inlineSelectionMode = false
-                                    selectedInlineIndices = emptySet()
-                                    showInlineLyrics = false
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Show Cover Art",
-                                    tint = MaterialTheme.colors.onBackground,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Divider(color = ext.dividerColor.copy(alpha = 0.5f), thickness = 0.6.dp)
-                        if (lines.isEmpty()) {
+                        if (inlineLyricsLines.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = CadenceSpacing.lg, vertical = CadenceSpacing.md),
+                                    .padding(
+                                        horizontal = maxOf(contentSidePad, CadenceSpacing.lg),
+                                        vertical = CadenceSpacing.md
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(
@@ -1430,13 +1279,14 @@ fun NowPlayingScreen(
                         } else {
                             InlineLyricsLazyList(
                                 trackId = track.id,
-                                lines = lines,
+                                lines = inlineLyricsLines,
                                 isSynced = parsedInlineLyrics.isSynced,
                                 karaokeEnabled = settings.karaokeEnabled,
                                 showInlineLyrics = showInlineLyrics,
                                 inlineSelectionMode = inlineSelectionMode,
                                 selectedInlineIndices = selectedInlineIndices,
                                 accentColor = accentColor,
+                                horizontalContentPadding = contentSidePad,
                                 progressFlow = viewModel.playbackProgress,
                                 onToggleLine = { toggleInlineLine(it) },
                                 onSeekTo = { ms -> viewModel.container.playerConnection.seekTo(ms) },
@@ -1625,7 +1475,7 @@ fun NowPlayingScreen(
                         ) {
                             Icon(
                                 AppIcons.Radio,
-                                contentDescription = "Radio",
+                                contentDescription = "Go to Radio",
                                 tint = ext.subtleText,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -2216,171 +2066,381 @@ fun NowPlayingScreen(
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 CadenceAdaptiveTopBar(
-                    backgroundColor = Color.Transparent,
-                    contentColor = MaterialTheme.colors.onBackground,
-                    elevation = 0.dp,
-                    minTitleWidthDp = 100.dp,
+                    backgroundColor = if (showInlineLyrics) ext.primaryContainer else Color.Transparent,
+                    contentColor = if (showInlineLyrics) ext.onPrimaryContainer else MaterialTheme.colors.onBackground,
+                    elevation = if (showInlineLyrics && !ext.isLiteSpeed) 4.dp else 0.dp,
+                    minTitleWidthDp = if (showInlineLyrics) 44.dp else 100.dp,
                     navigationIcon = {
-                        IconButton(onClick = { finishPlayerDismiss(animate = true) }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse Player")
+                        IconButton(
+                            onClick = { finishPlayerDismiss(animate = true) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Collapse Player",
+                                tint = if (showInlineLyrics) ext.onPrimaryContainer else MaterialTheme.colors.onBackground
+                            )
                         }
                     },
                     title = {
-                        Column(horizontalAlignment = Alignment.Start) {
+                        if (showInlineLyrics && inlineSelectionMode) {
                             Text(
-                                text = if (trackPosLabel.isNotBlank()) "PLAYING • $trackPosLabel" else "NOW PLAYING",
-                                style = MaterialTheme.typography.overline.tabular(),
-                                color = ext.subtleText,
-                                maxLines = 1
-                            )
-                            Text(
-                                text = cleanUiTag(track.album.ifBlank { track.artist }),
-                                style = MaterialTheme.typography.subtitle2,
+                                text = "${selectedInlineIndices.size}/6 selected",
+                                style = MaterialTheme.typography.subtitle1.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = ext.onPrimaryContainer,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable {
-                                    onOpenAlbum(track.album, track.albumArtist.ifBlank { track.artist })
-                                }
+                                overflow = TextOverflow.Ellipsis
                             )
+                        } else {
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(
+                                    text = if (trackPosLabel.isNotBlank()) "PLAYING • $trackPosLabel" else "NOW PLAYING",
+                                    style = MaterialTheme.typography.overline.tabular(),
+                                    color = if (showInlineLyrics) ext.onPrimaryContainer.copy(alpha = 0.78f) else ext.subtleText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cleanUiTag(track.album.ifBlank { track.artist }),
+                                    style = MaterialTheme.typography.subtitle2,
+                                    color = if (showInlineLyrics) ext.onPrimaryContainer else MaterialTheme.colors.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.clickable {
+                                        onOpenAlbum(track.album, track.albumArtist.ifBlank { track.artist })
+                                    }
+                                )
+                            }
                         }
                     },
                     actions = {
-                        IconButton(
-                            onClick = { showDeviceManagerDialog = true },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("np_device_manager_btn")
-                        ) {
-                            Icon(
-                                imageVector = activeOutputDevice?.icon ?: AppIcons.Bluetooth,
-                                contentDescription = "Bluetooth & Output Devices",
-                                tint = if (activeOutputDevice?.isBluetooth == true) accentColor else ext.subtleText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { toggleFloatingLyricsOverlay() },
-                            modifier = Modifier.minimumInteractiveComponentSize().testTag("np_overlay_toggle")
-                        ) {
-                            Icon(
-                                AppIcons.PictureInPictureAlt,
-                                contentDescription = "Floating Lyrics Overlay",
-                                tint = if (settings.lyricsOverlayEnabled) accentColor else ext.subtleText,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Box {
+                        if (showInlineLyrics) {
+                            if (inlineSelectionMode) {
+                                TextButton(
+                                    onClick = { showInlineCardShareDialog = true },
+                                    enabled = selectedInlineIndices.isNotEmpty(),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("np_inline_selection_card_btn")
+                                ) {
+                                    SingleLineButtonLabel("CARD", color = ext.onPrimaryContainer)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        selectedInlineIndices = emptySet()
+                                        inlineSelectionMode = false
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("np_inline_selection_clear_btn")
+                                ) {
+                                    SingleLineButtonLabel("CLEAR", color = ext.onPrimaryContainer)
+                                }
+                            }
                             IconButton(
-                                onClick = { showOverflowMenu = true },
+                                onClick = {
+                                    viewModel.setKaraokeEnabled(
+                                        enabled = !settings.karaokeEnabled,
+                                        autoFetchLyricsIfMissing = true
+                                    )
+                                },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .testTag("np_overflow_menu_btn")
+                                    .testTag("np_inline_karaoke_btn")
                             ) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More player options")
+                                Icon(
+                                    imageVector = AppIcons.Mic,
+                                    contentDescription = if (settings.karaokeEnabled) "Disable Karaoke" else "Enable Karaoke",
+                                    tint = if (settings.karaokeEnabled) MaterialTheme.colors.primary else ext.onPrimaryContainer,
+                                    modifier = Modifier.size(21.dp)
+                                )
                             }
-                            if (showOverflowMenu) {
-                                DropdownMenu(expanded = true, onDismissRequest = { showOverflowMenu = false }) {
+                            IconButton(
+                                onClick = { onOpenLyrics(track.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("np_inline_lyrics_edit")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = "Edit lyrics",
+                                    tint = ext.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onOpenLyrics(track.id) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("np_inline_lyrics_fullscreen")
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Fullscreen,
+                                    contentDescription = "Fullscreen lyrics",
+                                    tint = ext.onPrimaryContainer,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showInlineMoreMenu = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("np_inline_lyrics_more")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "More lyrics actions",
+                                        tint = ext.onPrimaryContainer,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showInlineMoreMenu,
+                                    onDismissRequest = { showInlineMoreMenu = false }
+                                ) {
                                     DropdownMenuItem(
                                         onClick = {
-                                            showOverflowMenu = false
-                                            onOpenKaraokeSettings()
+                                            showInlineMoreMenu = false
+                                            viewModel.fetchLyricsForTrackSmart(track)
                                         },
-                                        enabled = vocalRemoverSupported,
-                                        modifier = Modifier.testTag("np_menu_karaoke")
+                                        enabled = !isFetchingKaraokeLyrics,
+                                        modifier = Modifier.testTag("np_inline_menu_fetch_lyrics")
                                     ) {
-                                        Text(
-                                            if (vocalRemoverSupported) "Vocal Remover & Karaoke…"
-                                            else "Vocal Remover (Low-end device)"
-                                        )
+                                        Icon(AppIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(if (isFetchingKaraokeLyrics) "Fetching Lyrics..." else "Fetch Online Lyrics")
                                     }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        showDeviceManagerDialog = true
-                                    }) { Text("Bluetooth & Audio Output Manager") }
+                                    if (vocalRemoverSupported) {
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showInlineMoreMenu = false
+                                                onOpenKaraokeSettings()
+                                            }
+                                        ) {
+                                            Icon(AppIcons.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Vocal Remover & Karaoke…")
+                                        }
+                                    }
+                                    if (inlineLyricsLines.isNotEmpty()) {
+                                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showInlineMoreMenu = false
+                                                inlineSelectionMode = true
+                                            }
+                                        ) {
+                                            Icon(AppIcons.SelectAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Select Lines for Lyric Card")
+                                        }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showInlineMoreMenu = false
+                                                showInlineCardShareDialog = true
+                                            }
+                                        ) {
+                                            Icon(AppIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Share Lyric Card")
+                                        }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showInlineMoreMenu = false
+                                                copyInlineLyricsText()
+                                            }
+                                        ) {
+                                            Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Copy Lyrics")
+                                        }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showInlineMoreMenu = false
+                                                shareInlineLyricsText()
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                            Text("Share Lyrics as Text")
+                                        }
+                                    }
+                                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
                                     DropdownMenuItem(
                                         onClick = {
-                                            showOverflowMenu = false
-                                            showBookmarksDialog = true
-                                        },
-                                        enabled = !isWhiteNoiseLoop
+                                            showInlineMoreMenu = false
+                                            onOpenLyrics(track.id)
+                                        }
                                     ) {
-                                        Text(
-                                            if (trackBookmarks.isNotEmpty()) "Track Marks (${trackBookmarks.size})"
-                                            else "Track Marks"
-                                        )
+                                        Icon(AppIcons.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text("Open Lyrics Studio")
                                     }
-                                    if (hasTrackArtwork) {
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (inlineSelectionMode) {
+                                        inlineSelectionMode = false
+                                        selectedInlineIndices = emptySet()
+                                    } else {
+                                        showInlineLyrics = false
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("np_inline_lyrics_close")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = if (inlineSelectionMode) "Exit Line Selection" else "Close Lyrics View",
+                                    tint = ext.onPrimaryContainer,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { showDeviceManagerDialog = true },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("np_device_manager_btn")
+                            ) {
+                                Icon(
+                                    imageVector = activeOutputDevice?.icon ?: AppIcons.Bluetooth,
+                                    contentDescription = "Bluetooth & Output Devices",
+                                    tint = if (activeOutputDevice?.isBluetooth == true) accentColor else ext.subtleText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { toggleFloatingLyricsOverlay() },
+                                modifier = Modifier.minimumInteractiveComponentSize().testTag("np_overlay_toggle")
+                            ) {
+                                Icon(
+                                    AppIcons.PictureInPictureAlt,
+                                    contentDescription = "Floating Lyrics Overlay",
+                                    tint = if (settings.lyricsOverlayEnabled) accentColor else ext.subtleText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { showOverflowMenu = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("np_overflow_menu_btn")
+                                ) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "More player options")
+                                }
+                                if (showOverflowMenu) {
+                                    DropdownMenu(expanded = true, onDismissRequest = { showOverflowMenu = false }) {
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenKaraokeSettings()
+                                            },
+                                            enabled = vocalRemoverSupported,
+                                            modifier = Modifier.testTag("np_menu_karaoke")
+                                        ) {
+                                            Text(
+                                                if (vocalRemoverSupported) "Vocal Remover & Karaoke…"
+                                                else "Vocal Remover (Low-end device)"
+                                            )
+                                        }
                                         DropdownMenuItem(onClick = {
                                             showOverflowMenu = false
-                                            viewModel.applyCoverArtworkAsTheme(
-                                                artworkUri = track.artworkUri,
-                                                contentUri = track.contentUri,
-                                                label = track.album.ifBlank { track.title }
+                                            showDeviceManagerDialog = true
+                                        }) { Text("Bluetooth & Audio Output Manager") }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showBookmarksDialog = true
+                                            },
+                                            enabled = !isWhiteNoiseLoop
+                                        ) {
+                                            Text(
+                                                if (trackBookmarks.isNotEmpty()) "Track Marks (${trackBookmarks.size})"
+                                                else "Track Marks"
                                             )
-                                        }) { Text("Set Cover Colors as Theme") }
+                                        }
+                                        if (hasTrackArtwork) {
+                                            DropdownMenuItem(onClick = {
+                                                showOverflowMenu = false
+                                                viewModel.applyCoverArtworkAsTheme(
+                                                    artworkUri = track.artworkUri,
+                                                    contentUri = track.contentUri,
+                                                    label = track.album.ifBlank { track.title }
+                                                )
+                                            }) { Text("Set Cover Colors as Theme") }
+                                        }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            onOpenGestureSettings()
+                                        }) { Text("Player & Cover Gestures…") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
+                                        }) { Text("Go to Radio") }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenHarmonySearch?.invoke(track) ?: viewModel.initSmartSearchForHarmonyBuilder(track.id)
+                                            },
+                                            enabled = !isWhiteNoiseLoop,
+                                            modifier = Modifier.testTag("np_menu_harmony_search")
+                                        ) { Text("Harmony Search") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            onAddToPlaylist(track.id)
+                                        }) { Text("Add to Playlist") }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onFetchTagsOnline(track.id)
+                                            },
+                                            modifier = Modifier.testTag("np_menu_fetch_tags_online")
+                                        ) { Text("Fetch Tags Online") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            onOpenTrimmer(track)
+                                        }) { Text("Trim Audio") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            onOpenMerger(track)
+                                        }) { Text("Merge Audio") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            showCodecDialog = true
+                                        }) { Text("Audio Codec Details") }
+                                        DropdownMenuItem(onClick = {
+                                            showOverflowMenu = false
+                                            coverController.openLightbox()
+                                        }) { Text("View Full Cover Art") }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onRenameTrack(track)
+                                            },
+                                            enabled = !isWhiteNoiseLoop,
+                                            modifier = Modifier.testTag("np_menu_rename_file")
+                                        ) { Text("Rename Audio File") }
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onDeleteTrack(track)
+                                            },
+                                            enabled = !isWhiteNoiseLoop,
+                                            modifier = Modifier.testTag("np_menu_delete_file")
+                                        ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
                                     }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        onOpenGestureSettings()
-                                    }) { Text("Player & Cover Gestures…") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        onPlaySimilarRadio?.invoke(track) ?: viewModel.playSimilarRadio(track)
-                                    }) { Text("Radio") }
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenHarmonySearch?.invoke(track) ?: viewModel.initSmartSearchForHarmonyBuilder(track.id)
-                                        },
-                                        enabled = !isWhiteNoiseLoop,
-                                        modifier = Modifier.testTag("np_menu_harmony_search")
-                                    ) { Text("Harmony Search") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        onAddToPlaylist(track.id)
-                                    }) { Text("Add to Playlist") }
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onFetchTagsOnline(track.id)
-                                        },
-                                        modifier = Modifier.testTag("np_menu_fetch_tags_online")
-                                    ) { Text("Fetch Tags Online") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        onOpenTrimmer(track)
-                                    }) { Text("Trim Audio") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        onOpenMerger(track)
-                                    }) { Text("Merge Audio") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        showCodecDialog = true
-                                    }) { Text("Audio Codec Details") }
-                                    DropdownMenuItem(onClick = {
-                                        showOverflowMenu = false
-                                        coverController.openLightbox()
-                                    }) { Text("View Full Cover Art") }
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onRenameTrack(track)
-                                        },
-                                        enabled = !isWhiteNoiseLoop,
-                                        modifier = Modifier.testTag("np_menu_rename_file")
-                                    ) { Text("Rename Audio File") }
-                                    DropdownMenuItem(
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onDeleteTrack(track)
-                                        },
-                                        enabled = !isWhiteNoiseLoop,
-                                        modifier = Modifier.testTag("np_menu_delete_file")
-                                    ) { Text("Delete File from Device", color = MaterialTheme.colors.error) }
                                 }
                             }
                         }
                     }
                 )
+                if (showInlineLyrics) {
+                    Divider(color = ext.dividerColor, thickness = 0.6.dp)
+                }
 
                 BoxWithConstraints(
                     modifier = Modifier
@@ -3493,23 +3553,23 @@ fun QueueScreen(
         (queue.size - queue.distinctBy { it.trackId }.size).coerceAtLeast(0)
     }
     val canDragReorder = queueSearchQuery.isBlank() && queue.size > 1
-    var localQueue by remember { mutableStateOf(queue) }
+    var orderedQueueRows by remember { mutableStateOf(buildIndexedQueueRows(queue)) }
     var dragStartIdx by remember { mutableIntStateOf(-1) }
     var dragCurrentIdx by remember { mutableIntStateOf(-1) }
     var pendingCommitTrackIds by remember { mutableStateOf<List<Long>?>(null) }
-    val indexedLocalQueue = remember(localQueue) { buildIndexedQueueRows(localQueue) }
     val indexedSourceQueue = remember(queue) { buildIndexedQueueRows(queue) }
+    val orderedQueueKeys = remember(orderedQueueRows) { orderedQueueRows.map { it.uid } }
     val queueReorderState = rememberDragReorderListState(
         listState = queueListState,
-        itemKeys = { indexedLocalQueue.map { it.uid } },
+        itemKeys = { orderedQueueKeys },
         onMove = { from, to ->
-            if (from in localQueue.indices && to in localQueue.indices && from != to) {
+            if (from in orderedQueueRows.indices && to in orderedQueueRows.indices && from != to) {
                 if (dragStartIdx < 0) dragStartIdx = from
                 dragCurrentIdx = to
-                val mutable = localQueue.toMutableList()
+                val mutable = orderedQueueRows.toMutableList()
                 val moved = mutable.removeAt(from)
                 mutable.add(to, moved)
-                localQueue = mutable
+                orderedQueueRows = mutable
             }
         },
         onDragEnd = {
@@ -3528,7 +3588,7 @@ fun QueueScreen(
                         }
                     }.toSet()
                 }
-                pendingCommitTrackIds = localQueue.map { it.trackId }
+                pendingCommitTrackIds = orderedQueueRows.map { it.item.trackId }
                 viewModel.container.playerConnection.moveQueueItem(start, end)
             }
         }
@@ -3544,15 +3604,15 @@ fun QueueScreen(
             val expectedIds = pendingCommitTrackIds
             if (expectedIds == null || queue.map { it.trackId } == expectedIds) {
                 pendingCommitTrackIds = null
-                localQueue = queue
+                orderedQueueRows = buildIndexedQueueRows(queue)
             }
         }
     }
 
-    val displayedQueueEntries = remember(indexedLocalQueue, indexedSourceQueue, queueSearchQuery, canDragReorder) {
+    val displayedQueueEntries = remember(orderedQueueRows, indexedSourceQueue, queueSearchQuery, canDragReorder) {
         val q = queueSearchQuery.trim()
         if (q.isBlank()) {
-            val base = if (canDragReorder) indexedLocalQueue else indexedSourceQueue
+            val base = if (canDragReorder) orderedQueueRows else indexedSourceQueue
             base.mapIndexed { idx, row -> idx to row }
         } else {
             indexedSourceQueue.mapIndexed { idx, row -> idx to row }.filter { (_, row) ->
@@ -3720,7 +3780,7 @@ fun QueueScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .cadenceHorizontalTabSwipe(
-                enabled = gesturePrefs.swipeLibraryTabs && selectedQueueIndices.isEmpty(),
+                enabled = gesturePrefs.swipeLibraryTabs && selectedQueueIndices.isEmpty() && queueReorderState.draggingKey == null,
                 hapticEnabled = gesturePrefs.hapticFeedback,
                 onSwipeNext = { if (selectedTab == 0) selectedTab = 1 },
                 onSwipePrevious = { if (selectedTab == 1) selectedTab = 0 }
@@ -4015,6 +4075,7 @@ fun QueueScreen(
             } else if (displayedQueueEntries.isEmpty()) {
                 EmptyStateView("No Queue Matches", "Clear the queue filter to view all ${queue.size} queued tracks.")
             } else {
+                val nextTarget = (playback.currentMediaIndex + 1).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
                 LazyColumn(state = queueListState, modifier = Modifier.fillMaxSize()) {
                     itemsIndexed(displayedQueueEntries, key = { _, pair -> pair.second.uid }, contentType = { _, _ -> "track" }) { rowPos, (idx, row) ->
                         val item = row.item
@@ -4024,39 +4085,46 @@ fun QueueScreen(
                         val selectionMode = selectedQueueIndices.isNotEmpty()
                         var itemMenuOpen by remember { mutableStateOf(false) }
                         val resolvedTrack = trackById[item.trackId]
-                        val rowTrack = resolvedTrack ?: TrackEntity(
-                            id = item.trackId,
-                            contentUri = item.contentUri,
-                            title = item.title,
-                            artist = item.artist,
-                            album = item.album,
-                            durationMs = item.durationMs,
-                            artworkUri = item.artworkUri
-                        )
-                        val nextTarget = (playback.currentMediaIndex + 1).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
-                        val swipeRightQueue = if (idx != nextTarget) {
+                        val rowTrack = remember(resolvedTrack, item) {
+                            resolvedTrack ?: TrackEntity(
+                                id = item.trackId,
+                                contentUri = item.contentUri,
+                                title = item.title,
+                                artist = item.artist,
+                                album = item.album,
+                                durationMs = item.durationMs,
+                                artworkUri = item.artworkUri
+                            )
+                        }
+                        val swipeRightQueue = remember(idx, nextTarget, item.title, ext.onPrimaryContainer, ext.primaryContainer) {
+                            if (idx != nextTarget) {
+                                RowSwipeAction(
+                                    label = "Play Next",
+                                    icon = AppIcons.PlaylistPlay,
+                                    tintColor = ext.onPrimaryContainer,
+                                    backgroundColor = ext.primaryContainer,
+                                    onTrigger = {
+                                        viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
+                                        viewModel.showMessage("Moved \"${item.title}\" to Play Next.")
+                                    }
+                                )
+                            } else null
+                        }
+                        val onErrorColor = MaterialTheme.colors.onError
+                        val errorColor = MaterialTheme.colors.error
+                        val swipeLeftQueue = remember(idx, item.title, onErrorColor, errorColor) {
                             RowSwipeAction(
-                                label = "Play Next",
-                                icon = AppIcons.PlaylistPlay,
-                                tintColor = ext.onPrimaryContainer,
-                                backgroundColor = ext.primaryContainer,
+                                label = "Remove",
+                                icon = Icons.Default.Delete,
+                                tintColor = onErrorColor,
+                                backgroundColor = errorColor,
                                 onTrigger = {
-                                    viewModel.container.playerConnection.moveQueueItem(idx, nextTarget)
-                                    viewModel.showMessage("Moved \"${item.title}\" to Play Next.")
+                                    if (viewModel.safeRemoveQueueItem(idx)) {
+                                        viewModel.showMessage("Removed \"${item.title}\" from queue.")
+                                    }
                                 }
                             )
-                        } else null
-                        val swipeLeftQueue = RowSwipeAction(
-                            label = "Remove",
-                            icon = Icons.Default.Delete,
-                            tintColor = MaterialTheme.colors.onError,
-                            backgroundColor = MaterialTheme.colors.error,
-                            onTrigger = {
-                                if (viewModel.safeRemoveQueueItem(idx)) {
-                                    viewModel.showMessage("Removed \"${item.title}\" from queue.")
-                                }
-                            }
-                        )
+                        }
                         val queueMenu: @Composable () -> Unit = {
                             DropdownMenu(expanded = itemMenuOpen, onDismissRequest = { itemMenuOpen = false }) {
                                 val queueActionTrack = resolvedTrack
@@ -4138,7 +4206,7 @@ fun QueueScreen(
                                     )
                                 }
                             } else null,
-                            swipeEnabledOverride = gesturePrefs.quickSwipeQueueActions && !selectionMode && (!canDragReorder || queueReorderState.draggingKey == null),
+                            swipeEnabledOverride = if (canDragReorder) false else (gesturePrefs.quickSwipeQueueActions && !selectionMode),
                             swipeRightActionOverride = swipeRightQueue,
                             swipeLeftActionOverride = swipeLeftQueue,
                             onClick = {
@@ -4531,6 +4599,7 @@ private fun InlineLyricsLazyList(
     inlineSelectionMode: Boolean,
     selectedInlineIndices: Set<Int>,
     accentColor: Color,
+    horizontalContentPadding: Dp = 0.dp,
     progressFlow: StateFlow<PlaybackProgressState>,
     onToggleLine: (Int) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -4591,7 +4660,12 @@ private fun InlineLyricsLazyList(
             KaraokeCountdownCue(
                 countdown = countdown,
                 accentColor = accentColor,
-                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp)
+                modifier = Modifier.padding(
+                    start = horizontalContentPadding,
+                    end = horizontalContentPadding,
+                    top = 6.dp,
+                    bottom = 4.dp
+                )
             )
         }
         LazyColumn(
@@ -4612,7 +4686,12 @@ private fun InlineLyricsLazyList(
                         blendMode = BlendMode.DstIn
                     )
                 },
-            contentPadding = PaddingValues(top = CadenceSpacing.md, bottom = CadenceSpacing.xl),
+            contentPadding = PaddingValues(
+                start = horizontalContentPadding,
+                end = horizontalContentPadding,
+                top = CadenceSpacing.md,
+                bottom = CadenceSpacing.xl
+            ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             itemsIndexed(
@@ -4766,7 +4845,8 @@ internal fun buildIndexedQueueRows(queue: List<com.example.data.db.QueueTrackJoi
             val q = queue[i]
             val occ = seen[q.trackId] ?: 0
             seen[q.trackId] = occ + 1
-            add(IndexedQueueRow(uid = "q_${q.trackId}_$occ", item = q))
+            val uid = if (q.queueEntryId > 0L) "qe_${q.queueEntryId}" else "q_${q.trackId}_$occ"
+            add(IndexedQueueRow(uid = uid, item = q))
         }
     }
 }

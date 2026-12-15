@@ -321,6 +321,7 @@ fun CadenceApp(
     onExternalToolHandled: () -> Unit = {},
     widgetDestination: String? = null,
     onWidgetDestinationHandled: () -> Unit = {},
+    onStartupReadyChange: (Boolean) -> Unit = {},
     viewModel: MainViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -475,6 +476,9 @@ fun CadenceApp(
     }
 
     val startupReady = settingsLoaded && statsLoaded
+    LaunchedEffect(startupReady) {
+        onStartupReadyChange(startupReady)
+    }
 
     val paletteCache = remember { LruCache<String, ArtworkPaletteColors>(64) }
     var artworkPalette by remember { mutableStateOf<ArtworkPaletteColors?>(null) }
@@ -1225,10 +1229,17 @@ fun CadenceApp(
         val ext = LocalCadenceTheme.current
 
         if (!startupReady) {
-            CadenceStartupLandingScreen(
-                statusText = if (!settingsLoaded) "Loading preferences..." else "Warming up your library...",
-                isLiteSpeed = isLiteSpeedRuntime
-            )
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                CadenceStartupLandingScreen(
+                    statusText = if (!settingsLoaded) "Loading preferences..." else "Warming up your library...",
+                    isLiteSpeed = isLiteSpeedRuntime
+                )
+            } else {
+                Surface(
+                    color = MaterialTheme.colors.background,
+                    modifier = Modifier.fillMaxSize()
+                ) {}
+            }
         } else {
             FocusZoomOverlayHost(modifier = Modifier.fillMaxSize()) {
             Surface(

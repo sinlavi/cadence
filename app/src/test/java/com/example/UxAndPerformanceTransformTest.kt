@@ -195,18 +195,18 @@ class UxAndPerformanceTransformTest {
 
         // Step 1: Welcome — no "BATTERY STEP" button on the top setup bar
         composeRule.onNodeWithTag("first_time_setup_screen").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 1 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_skip_button").assertDoesNotExist()
 
         // Advance through Step 1 -> Step 2 -> Step 3 (Battery Optimization)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 2 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 2 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("BATTERY STEP").assertDoesNotExist()
         composeRule.onNodeWithTag("setup_primary_button").performClick()
         assertFalse(finished)
         composeRule.onNodeWithTag("setup_battery_step_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Step 3 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("REQUIRED").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_primary_button")
             .assertIsDisplayed()
@@ -232,25 +232,23 @@ class UxAndPerformanceTransformTest {
             .performClick()
 
         // Step 4: Home Layout only
-        composeRule.onNodeWithText("Step 4 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("setup_home_layout_visual_selector").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_nav_layout_visual_selector").assertDoesNotExist()
         assertFalse(finished)
 
         // Step 5: Navigation Bar Layout only
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 5 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 5 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("setup_nav_layout_visual_selector").assertIsDisplayed()
         composeRule.onNodeWithTag("setup_home_layout_visual_selector").assertDoesNotExist()
         assertFalse(finished)
 
-        // Advance through Theme & Colors (Step 6), Display & Performance (Step 7), to Playback & Defaults (Step 8)
+        // Advance through Theme & Display (Step 6) to Playback & Defaults (Step 7)
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 6 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 6 of 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 7 of 8", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("setup_primary_button").performClick()
-        composeRule.onNodeWithText("Step 8 of 8", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Step 7 of 7", substring = true).assertIsDisplayed()
         assertEquals(38.dp, com.example.ui.components.CadenceButtonDefaults.MinVisualHeight)
     }
 

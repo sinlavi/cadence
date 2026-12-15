@@ -963,71 +963,82 @@ fun HomeScreen(
                 if (layoutMode == HomeLayoutMode.EDITORIAL) {
                     item(key = "home_quick_grid") {
                         val queue by viewModel.queueItems.collectAsStateWithLifecycle()
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HomeQuickTile(
-                                title = if (queue.isNotEmpty()) "Active Queue" else "Resume",
-                                subtitle = if (queue.isNotEmpty()) "${queue.size} queued" else "${continueTracks.size} paused",
-                                icon = AppIcons.QueueMusic,
-                                enabled = queue.isNotEmpty() || continueTracks.isNotEmpty() || recentPlayed.isNotEmpty(),
-                                onClick = {
-                                    when {
-                                        queue.isNotEmpty() -> onOpenQueue()
-                                        continueTracks.isNotEmpty() -> viewModel.container.playerConnection.playTracks(continueTracks, 0)
-                                        recentPlayed.isNotEmpty() -> viewModel.container.playerConnection.playTracks(recentPlayed, 0)
-                                    }
-                                },
-                                hPad = hPad
-                            )
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
-                            HomeQuickTile(
-                                title = scoredTitle,
-                                subtitle = "${favorites.size} tracks",
-                                icon = scoredIcon,
-                                enabled = true,
-                                onClick = { onOpenSmartView(SmartViewCategory.FAVORITES) },
-                                onLongClick = {
-                                    if (favorites.isNotEmpty()) {
-                                        viewModel.container.playerConnection.playTracks(favorites, 0)
-                                    } else {
-                                        viewModel.showMessage("No $scoredTitle tracks yet.")
-                                    }
-                                },
-                                hPad = hPad
-                            )
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
-                            HomeQuickTile(
-                                title = "Recently Added",
-                                subtitle = "${recentAdded.size} tracks",
-                                icon = AppIcons.LibraryAddCheck,
-                                enabled = true,
-                                onClick = { onOpenSmartView(SmartViewCategory.RECENTLY_ADDED) },
-                                onLongClick = {
-                                    if (recentAdded.isNotEmpty()) {
-                                        viewModel.container.playerConnection.playTracks(recentAdded, 0)
-                                    } else {
-                                        viewModel.showMessage("No recently added tracks yet.")
-                                    }
-                                },
-                                hPad = hPad
-                            )
-                            Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = hPad))
-                            HomeQuickTile(
-                                title = "Most Played",
-                                subtitle = "${mostPlayed.size} tracks",
-                                icon = AppIcons.TrendingUp,
-                                enabled = true,
-                                onClick = { onOpenSmartView(SmartViewCategory.MOST_PLAYED) },
-                                onLongClick = {
-                                    if (mostPlayed.isNotEmpty()) {
-                                        viewModel.container.playerConnection.playTracks(mostPlayed, 0)
-                                    } else {
-                                        viewModel.showMessage("No most played tracks yet.")
-                                    }
-                                },
-                                hPad = hPad
-                            )
+                        if (spotlightTrack == null) {
                             Divider(color = ext.dividerColor, thickness = 0.6.dp)
                         }
+                        Surface(
+                            color = MaterialTheme.colors.surface,
+                            elevation = 0.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_quick_list_container")
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HomeQuickTile(
+                                    title = if (queue.isNotEmpty()) "Active Queue" else "Resume",
+                                    subtitle = if (queue.isNotEmpty()) "${queue.size} queued" else "${continueTracks.size} paused",
+                                    icon = AppIcons.QueueMusic,
+                                    enabled = queue.isNotEmpty() || continueTracks.isNotEmpty() || recentPlayed.isNotEmpty(),
+                                    onClick = {
+                                        when {
+                                            queue.isNotEmpty() -> onOpenQueue()
+                                            continueTracks.isNotEmpty() -> viewModel.container.playerConnection.playTracks(continueTracks, 0)
+                                            recentPlayed.isNotEmpty() -> viewModel.container.playerConnection.playTracks(recentPlayed, 0)
+                                        }
+                                    },
+                                    hPad = hPad
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                HomeQuickTile(
+                                    title = scoredTitle,
+                                    subtitle = "${favorites.size} tracks",
+                                    icon = scoredIcon,
+                                    enabled = true,
+                                    onClick = { onOpenSmartView(SmartViewCategory.FAVORITES) },
+                                    onLongClick = {
+                                        if (favorites.isNotEmpty()) {
+                                            viewModel.container.playerConnection.playTracks(favorites, 0)
+                                        } else {
+                                            viewModel.showMessage("No $scoredTitle tracks yet.")
+                                        }
+                                    },
+                                    hPad = hPad
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                HomeQuickTile(
+                                    title = "Recently Added",
+                                    subtitle = "${recentAdded.size} tracks",
+                                    icon = AppIcons.LibraryAddCheck,
+                                    enabled = true,
+                                    onClick = { onOpenSmartView(SmartViewCategory.RECENTLY_ADDED) },
+                                    onLongClick = {
+                                        if (recentAdded.isNotEmpty()) {
+                                            viewModel.container.playerConnection.playTracks(recentAdded, 0)
+                                        } else {
+                                            viewModel.showMessage("No recently added tracks yet.")
+                                        }
+                                    },
+                                    hPad = hPad
+                                )
+                                Divider(color = ext.dividerColor, thickness = 0.6.dp, modifier = Modifier.padding(start = 56.dp))
+                                HomeQuickTile(
+                                    title = "Most Played",
+                                    subtitle = "${mostPlayed.size} tracks",
+                                    icon = AppIcons.TrendingUp,
+                                    enabled = true,
+                                    onClick = { onOpenSmartView(SmartViewCategory.MOST_PLAYED) },
+                                    onLongClick = {
+                                        if (mostPlayed.isNotEmpty()) {
+                                            viewModel.container.playerConnection.playTracks(mostPlayed, 0)
+                                        } else {
+                                            viewModel.showMessage("No most played tracks yet.")
+                                        }
+                                    },
+                                    hPad = hPad
+                                )
+                            }
+                        }
+                        Divider(color = ext.dividerColor, thickness = 0.6.dp)
                         Spacer(Modifier.height(CadenceSpacing.sm))
                     }
                 } else if (layoutMode == HomeLayoutMode.DASHBOARD) {
@@ -1523,8 +1534,8 @@ private fun HomeDashboardCard(
     val haptic = LocalHapticFeedback.current
     Surface(
         shape = RoundedCornerShape(CadenceRadius.sm),
-        color = MaterialTheme.colors.surface,
-        border = BorderStroke(0.6.dp, ext.subtleBorder),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, ext.subtleBorder),
         elevation = 0.dp,
         modifier = modifier
             .cadencePressScale(enabled = enabled && !(ext.isLiteSpeed || ext.config.reducedMotion))
@@ -1639,7 +1650,6 @@ private fun HomeQuickTile(
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
-            .background(MaterialTheme.colors.surface)
             .combinedClickable(
                 enabled = enabled,
                 onClick = onClick,
