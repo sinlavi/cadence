@@ -83,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1503,47 +1504,59 @@ private fun SetupRecapHeroBand(
     hPad: androidx.compose.ui.unit.Dp
 ) {
     val ext = LocalCadenceTheme.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = hPad, vertical = CadenceSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colors.primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = meta.icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colors.onPrimary,
-                    modifier = Modifier.size(20.dp)
+    Surface(color = ext.elevatedSurface, elevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colors.primary.copy(alpha = 0.20f),
+                            MaterialTheme.colors.secondary.copy(alpha = 0.12f),
+                            Color.Transparent
+                        )
+                    )
                 )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+                .padding(horizontal = hPad, vertical = CadenceSpacing.lg)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colors.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = meta.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colors.onPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Step ${stepIndex + 1} of $totalSteps • ${meta.kicker}",
+                            style = MaterialTheme.typography.overline,
+                            color = MaterialTheme.colors.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = meta.title,
+                            style = MaterialTheme.typography.h6,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
                 Text(
-                    text = "Step ${stepIndex + 1} of $totalSteps • ${meta.kicker}",
-                    style = MaterialTheme.typography.overline,
-                    color = MaterialTheme.colors.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = meta.title,
-                    style = MaterialTheme.typography.h6,
-                    fontWeight = FontWeight.Bold
+                    text = meta.subtitle,
+                    style = MaterialTheme.typography.body2,
+                    color = ext.subtleText
                 )
             }
         }
-        Text(
-            text = meta.subtitle,
-            style = MaterialTheme.typography.body2,
-            color = ext.subtleText
-        )
     }
     Divider(color = ext.dividerColor, thickness = 0.6.dp)
 }

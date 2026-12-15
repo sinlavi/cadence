@@ -267,12 +267,15 @@ import com.example.ui.components.CadenceStringTabStrip
 import com.example.ui.theme.LocalIsCompactWidth
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.theme.CadenceMotion
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -766,22 +769,59 @@ fun NowPlayingScreen(
             prevKaraokeState = settings.karaokeEnabled
         }
 
-        @Composable
-        fun SquareCoverBlock(artSize: Dp, fullWidthForLyrics: Boolean = false) {
-            val coverDragOffset = remember { Animatable(0f) }
-            var lastCoverSwipeDir by remember { mutableIntStateOf(0) }
-            val coverSwipeScope = rememberCoroutineScope()
+        var lastCoverSwipeDir by remember { mutableIntStateOf(0) }
+        var swipePendingSourceTrackId by remember { mutableStateOf<Long?>(null) }
+        var swipeTriggerSerial by remember { mutableIntStateOf(0) }
 
-            LaunchedEffect(track.id, lastCoverSwipeDir) {
-                if (lastCoverSwipeDir != 0) {
-                    delay(380L)
+        LaunchedEffect(track.id) {
+            val seenSerial = swipeTriggerSerial
+            if (lastCoverSwipeDir != 0) {
+                swipePendingSourceTrackId = null
+                delay(340L)
+                if (swipeTriggerSerial == seenSerial) {
                     lastCoverSwipeDir = 0
                 }
+            } else {
+                swipePendingSourceTrackId = null
             }
+        }
 
+        LaunchedEffect(swipePendingSourceTrackId, swipeTriggerSerial) {
+            val pendingId = swipePendingSourceTrackId ?: return@LaunchedEffect
+            val seenSerial = swipeTriggerSerial
+            delay(260L)
+            if (track.id == pendingId && swipeTriggerSerial == seenSerial) {
+                swipePendingSourceTrackId = null
+                lastCoverSwipeDir = 0
+            }
+        }
+
+        @Composable
+        fun SquareCoverBlock(artSize: Dp, fullWidthForLyrics: Boolean = false) {
             val gesturePrefs = LocalGesturePrefs.current
-            val coverMaxPanPx = with(LocalDensity.current) { 280.dp.toPx() }
+            val blockDensity = LocalDensity.current
+            val artSizePx = remember(blockDensity, artSize) {
+                with(blockDensity) { artSize.toPx() }.coerceAtLeast(1f)
+            }
+            val skipThresholdPx = remember(blockDensity, artSizePx) {
+                (artSizePx * 0.24f).coerceIn(
+                    with(blockDensity) { 56.dp.toPx() },
+                    with(blockDensity) { 112.dp.toPx() }
+                )
+            }
+            val flingVelocityThresholdPx = remember(blockDensity) {
+                with(blockDensity) { 520.dp.toPx() }
+            }
+            val flingMinDragPx = remember(blockDensity) {
+                with(blockDensity) { 20.dp.toPx() }
+            }
+            val coverMaxPanPx = with(blockDensity) { 280.dp.toPx() }
             val reduceInlineMotion = ext.isLiteSpeed || ext.config.reducedMotion
+            val artworkMotionTier = com.example.ui.theme.AdaptivePerformanceMonitor.resolveMotionTier(
+                isLiteSpeed = ext.isLiteSpeed,
+                reducedMotion = settings.themeConfig.reducedMotion
+            )
+            val coverDecodePx = with(blockDensity) { artSize.roundToPx().coerceAtLeast(1080) }
             val slotContainerModifier = if (fullWidthForLyrics) {
                 Modifier.fillMaxSize()
             } else {
@@ -806,170 +846,281 @@ fun NowPlayingScreen(
             ) { showingInlineLyrics ->
             if (!showingInlineLyrics) {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds(),
                     contentAlignment = Alignment.Center
                 ) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ext.surfaceHigh,
-                    elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
-                    modifier = Modifier
-                        .size(artSize)
-                        .graphicsLayer {
-                            val dx = coverDragOffset.value
-                            translationX = dx
-                            rotationZ = (dx / 220f) * 3.5f
-                            alpha = (1f - (abs(dx) / 420f)).coerceIn(0.65f, 1f)
-                        }
-                        .cadenceSpringBackFocusZoom(
-                            enabled = gesturePrefs.pinchCoverFocusZoom,
-                            hapticEnabled = gesturePrefs.hapticFeedback,
-                            maxScale = 3.6f,
-                            maxPanPx = coverMaxPanPx,
-                            allowInLiteSpeed = true
-                        )
-                        .pointerInput(track.id, settings.doubleTapCoverAction, settings.seekIntervalSec, gesturePrefs.playerCoverEdgeDoubleTapSeek, isWhiteNoiseLoop) {
-                            detectTapGestures(
-                                onTap = { showInlineLyrics = true },
-                                onDoubleTap = { tapOffset ->
-                                    if (gesturePrefs.hapticFeedback) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    val seekMs = settings.seekIntervalSec.coerceAtLeast(5) * 1000L
-                                    if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x < w * 0.25f) {
-                                        viewModel.container.playerConnection.seekBy(-seekMs)
-                                    } else if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x > w * 0.75f) {
-                                        viewModel.container.playerConnection.seekBy(seekMs)
-                                    } else {
-                                        when (settings.doubleTapCoverAction) {
-                                            DoubleTapCoverAction.PLAY_PAUSE -> viewModel.toggleVocalRemoverPlayPause()
-                                            DoubleTapCoverAction.FAVORITE -> viewModel.toggleFavorite(track)
-                                            DoubleTapCoverAction.TOGGLE_DISC -> coverController.openLightbox()
-                                            DoubleTapCoverAction.NONE -> Unit
-                                        }
-                                    }
-                                },
-                                onLongPress = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    coverController.openContextMenu()
+                    AnimatedContent(
+                        targetState = track,
+                        contentKey = { "${it.id}_${it.artworkUri.orEmpty()}_${it.hasEmbeddedArtwork}_${it.dateModifiedSec}" },
+                        transitionSpec = {
+                            val dir = lastCoverSwipeDir
+                            when {
+                                reduceInlineMotion -> {
+                                    (EnterTransition.None togetherWith ExitTransition.None)
+                                        .using(SizeTransform(clip = false) { _, _ -> snap() })
                                 }
-                            )
+                                dir > 0 -> {
+                                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { (it * 0.95f).roundToInt() } +
+                                        fadeIn(tween(190, easing = FastOutSlowInEasing)))
+                                        .togetherWith(
+                                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -(it * 0.65f).roundToInt() } +
+                                                fadeOut(tween(160, easing = FastOutSlowInEasing))
+                                        )
+                                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                                }
+                                dir < 0 -> {
+                                    (slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -(it * 0.95f).roundToInt() } +
+                                        fadeIn(tween(190, easing = FastOutSlowInEasing)))
+                                        .togetherWith(
+                                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { (it * 0.65f).roundToInt() } +
+                                                fadeOut(tween(160, easing = FastOutSlowInEasing))
+                                        )
+                                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                                }
+                                artworkMotionTier != com.example.ui.theme.MotionTier.FULL -> {
+                                    (EnterTransition.None togetherWith ExitTransition.None)
+                                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                                }
+                                else -> {
+                                    (com.example.ui.theme.CadenceMotion.artworkCrossfadeIn(artworkMotionTier)
+                                        .togetherWith(com.example.ui.theme.CadenceMotion.artworkCrossfadeOut(artworkMotionTier)))
+                                        .using(SizeTransform(clip = false) { _, _ -> snap() })
+                                }
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "np_artwork_transition",
+                        modifier = Modifier.fillMaxSize()
+                    ) { displayedTrack ->
+                        val cardDragOffset = remember { Animatable(0f) }
+                        val cardSwipeScope = rememberCoroutineScope()
+                        var cardSpringJob by remember { mutableStateOf<Job?>(null) }
+                        val currentDisplayedTrack by rememberUpdatedState(displayedTrack)
+
+                        LaunchedEffect(swipePendingSourceTrackId, swipeTriggerSerial, displayedTrack.id) {
+                            if (swipePendingSourceTrackId == null && cardDragOffset.value != 0f) {
+                                cardSpringJob?.cancel()
+                                if (reduceInlineMotion) {
+                                    cardDragOffset.snapTo(0f)
+                                } else {
+                                    cardSpringJob = cardSwipeScope.launch {
+                                        cardDragOffset.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.78f,
+                                                stiffness = Spring.StiffnessMediumLow
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion) {
-                            if (settings.swipeArtworkToSkip && canSkipTrack) {
-                                var dragAccum = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        dragAccum = 0f
-                                        coverSwipeScope.launch { coverDragOffset.snapTo(0f) }
-                                    },
-                                    onHorizontalDrag = { _, delta ->
-                                        dragAccum += delta
-                                        if (!reduceInlineMotion) {
-                                            val clamped = dragAccum.coerceIn(-220f, 220f)
-                                            coverSwipeScope.launch {
-                                                coverDragOffset.snapTo(clamped)
-                                            }
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        val finalDx = dragAccum
-                                        dragAccum = 0f
-                                        if (abs(finalDx) > 90f) {
-                                            lastCoverSwipeDir = if (finalDx < 0f) 1 else -1
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ext.surfaceHigh,
+                            elevation = if (ext.isLiteSpeed) 0.dp else 4.dp,
+                            modifier = Modifier
+                                .size(artSize)
+                                .graphicsLayer {
+                                    val dx = cardDragOffset.value
+                                    val norm = (dx / artSizePx).coerceIn(-1.2f, 1.2f)
+                                    translationX = dx
+                                    rotationZ = norm * 5.5f
+                                    val s = 1f - (abs(norm) * 0.06f)
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = (1f - (abs(norm) * 0.75f)).coerceIn(0f, 1f)
+                                }
+                                .cadenceSpringBackFocusZoom(
+                                    enabled = gesturePrefs.pinchCoverFocusZoom,
+                                    hapticEnabled = gesturePrefs.hapticFeedback,
+                                    maxScale = 3.6f,
+                                    maxPanPx = coverMaxPanPx,
+                                    allowInLiteSpeed = true
+                                )
+                                .pointerInput(displayedTrack.id, settings.doubleTapCoverAction, settings.seekIntervalSec, gesturePrefs.playerCoverEdgeDoubleTapSeek, isWhiteNoiseLoop) {
+                                    detectTapGestures(
+                                        onTap = { showInlineLyrics = true },
+                                        onDoubleTap = { tapOffset ->
                                             if (gesturePrefs.hapticFeedback) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             }
-                                            if (finalDx < 0f) viewModel.container.playerConnection.next()
-                                            else viewModel.container.playerConnection.previous()
-                                            coverSwipeScope.launch { coverDragOffset.snapTo(0f) }
-                                        } else {
-                                            coverSwipeScope.launch {
-                                                coverDragOffset.animateTo(
-                                                    0f,
-                                                    animationSpec = if (reduceInlineMotion) snap() else spring(
-                                                        stiffness = Spring.StiffnessMediumLow,
-                                                        dampingRatio = 0.78f
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val seekMs = settings.seekIntervalSec.coerceAtLeast(5) * 1000L
+                                            if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x < w * 0.25f) {
+                                                viewModel.container.playerConnection.seekBy(-seekMs)
+                                            } else if (!isWhiteNoiseLoop && gesturePrefs.playerCoverEdgeDoubleTapSeek && tapOffset.x > w * 0.75f) {
+                                                viewModel.container.playerConnection.seekBy(seekMs)
+                                            } else {
+                                                when (settings.doubleTapCoverAction) {
+                                                    DoubleTapCoverAction.PLAY_PAUSE -> viewModel.toggleVocalRemoverPlayPause()
+                                                    DoubleTapCoverAction.FAVORITE -> viewModel.toggleFavorite(currentDisplayedTrack)
+                                                    DoubleTapCoverAction.TOGGLE_DISC -> coverController.openLightbox()
+                                                    DoubleTapCoverAction.NONE -> Unit
+                                                }
+                                            }
+                                        },
+                                        onLongPress = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            coverController.openContextMenu()
+                                        }
+                                    )
+                                }
+                                .pointerInput(settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion, artSizePx, skipThresholdPx) {
+                                    if (!settings.swipeArtworkToSkip || !canSkipTrack) return@pointerInput
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    val maxDragPx = artSizePx * 1.05f
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val velocityTracker = VelocityTracker()
+                                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        var horizontalLocked = false
+                                        var aborted = false
+                                        var finishedCleanly = false
+
+                                        fun springBackCard(initialVelocity: Float = 0f) {
+                                            cardSpringJob?.cancel()
+                                            cardSpringJob = cardSwipeScope.launch {
+                                                if (reduceInlineMotion) {
+                                                    cardDragOffset.snapTo(0f)
+                                                } else {
+                                                    cardDragOffset.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.78f,
+                                                            stiffness = Spring.StiffnessMediumLow
+                                                        ),
+                                                        initialVelocity = initialVelocity
                                                     )
-                                                )
+                                                }
                                             }
                                         }
-                                    },
-                                    onDragCancel = {
-                                        dragAccum = 0f
-                                        coverSwipeScope.launch {
-                                            coverDragOffset.animateTo(
-                                                0f,
-                                                animationSpec = if (reduceInlineMotion) snap() else spring(
-                                                    stiffness = Spring.StiffnessMediumLow,
-                                                    dampingRatio = 0.78f
-                                                )
-                                            )
+
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) {
+                                                    finishedCleanly = true
+                                                    if (horizontalLocked) {
+                                                        val velX = velocityTracker.calculateVelocity().x
+                                                        val finalDx = totalDx
+                                                        val triggeredByDistance = abs(finalDx) >= skipThresholdPx
+                                                        val triggeredByFling = abs(velX) >= flingVelocityThresholdPx &&
+                                                            abs(finalDx) >= flingMinDragPx &&
+                                                            sign(velX) == sign(finalDx)
+                                                        if (triggeredByDistance || triggeredByFling) {
+                                                            val dir = if (finalDx < 0f) 1 else -1
+                                                            lastCoverSwipeDir = dir
+                                                            swipePendingSourceTrackId = currentDisplayedTrack.id
+                                                            swipeTriggerSerial++
+                                                            if (gesturePrefs.hapticFeedback) {
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                            cardSpringJob?.cancel()
+                                                            if (!reduceInlineMotion) {
+                                                                val exitTarget = -dir * (artSizePx * 1.15f)
+                                                                cardSpringJob = cardSwipeScope.launch {
+                                                                    cardDragOffset.animateTo(
+                                                                        targetValue = exitTarget,
+                                                                        animationSpec = tween(
+                                                                            durationMillis = 155,
+                                                                            easing = FastOutSlowInEasing
+                                                                        ),
+                                                                        initialVelocity = velX.coerceIn(-4500f, 4500f)
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                cardSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                                    cardDragOffset.snapTo(0f)
+                                                                }
+                                                            }
+                                                            if (dir > 0) viewModel.container.playerConnection.next()
+                                                            else viewModel.container.playerConnection.previous()
+                                                        } else {
+                                                            springBackCard(velX)
+                                                        }
+                                                    }
+                                                    break
+                                                }
+
+                                                if (event.changes.count { it.pressed } >= 2 || zoomHostState?.activeEntry != null) {
+                                                    aborted = true
+                                                    if (horizontalLocked) {
+                                                        springBackCard()
+                                                    }
+                                                    break
+                                                }
+
+                                                if (!horizontalLocked && change.isConsumed) {
+                                                    aborted = true
+                                                    break
+                                                }
+
+                                                val delta = change.positionChange()
+                                                totalDx += delta.x
+                                                totalDy += delta.y
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                                if (!horizontalLocked && !aborted) {
+                                                    if (abs(totalDy) > touchSlop && abs(totalDy) >= abs(totalDx)) {
+                                                        aborted = true
+                                                    } else if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                                        horizontalLocked = true
+                                                        cardSpringJob?.cancel()
+                                                        change.consume()
+                                                        if (!reduceInlineMotion) {
+                                                            val clamped = totalDx.coerceIn(-maxDragPx, maxDragPx)
+                                                            cardSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                                cardDragOffset.snapTo(clamped)
+                                                            }
+                                                        }
+                                                    }
+                                                } else if (horizontalLocked) {
+                                                    change.consume()
+                                                    if (!reduceInlineMotion) {
+                                                        val clamped = totalDx.coerceIn(-maxDragPx, maxDragPx)
+                                                        cardSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                            cardDragOffset.snapTo(clamped)
+                                                        }
+                                                    }
+                                                }
+
+                                                if (aborted) break
+                                            }
+                                        } finally {
+                                            if (!finishedCleanly && horizontalLocked && cardDragOffset.value != 0f) {
+                                                springBackCard()
+                                            }
                                         }
                                     }
+                                }
+                                .then(
+                                    if (displayedTrack.id == track.id) Modifier.testTag("np_cover_art") else Modifier
                                 )
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                TrackArtwork(
+                                    artworkUri = displayedTrack.artworkUri,
+                                    contentUri = displayedTrack.contentUri,
+                                    contentDescription = "${displayedTrack.title} artwork",
+                                    cornerRadius = 8.dp,
+                                    isCircular = false,
+                                    highRes = true,
+                                    maxDecodeSizePx = coverDecodePx,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (displayedTrack.id == track.id) {
+                                    coverMenuSlot()
+                                }
                             }
                         }
-                        .testTag("np_cover_art")
-                ) {
-                    val artworkMotionTier = com.example.ui.theme.AdaptivePerformanceMonitor.resolveMotionTier(
-                        isLiteSpeed = ext.isLiteSpeed,
-                        reducedMotion = settings.themeConfig.reducedMotion
-                    )
-                    val coverDecodePx = with(LocalDensity.current) { artSize.roundToPx().coerceAtLeast(1080) }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = track,
-                            contentKey = { "${it.id}_${it.artworkUri.orEmpty()}_${it.hasEmbeddedArtwork}_${it.dateModifiedSec}" },
-                            transitionSpec = {
-                                val dir = lastCoverSwipeDir
-                                when {
-                                    reduceInlineMotion -> {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                    dir > 0 -> {
-                                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { (it * 0.55f).toInt() } +
-                                            fadeIn(tween(200)))
-                                            .togetherWith(
-                                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -(it * 0.55f).toInt() } +
-                                                    fadeOut(tween(180))
-                                            )
-                                    }
-                                    dir < 0 -> {
-                                        (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -(it * 0.55f).toInt() } +
-                                            fadeIn(tween(200)))
-                                            .togetherWith(
-                                                slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { (it * 0.55f).toInt() } +
-                                                    fadeOut(tween(180))
-                                            )
-                                    }
-                                    artworkMotionTier != com.example.ui.theme.MotionTier.FULL -> {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                    else -> {
-                                        com.example.ui.theme.CadenceMotion.artworkCrossfadeIn(artworkMotionTier)
-                                            .togetherWith(com.example.ui.theme.CadenceMotion.artworkCrossfadeOut(artworkMotionTier))
-                                    }
-                                }
-                            },
-                            label = "np_artwork_transition",
-                            modifier = Modifier.fillMaxSize()
-                        ) { displayedTrack ->
-                            TrackArtwork(
-                                artworkUri = displayedTrack.artworkUri,
-                                contentUri = displayedTrack.contentUri,
-                                contentDescription = "${displayedTrack.title} artwork",
-                                cornerRadius = 8.dp,
-                                isCircular = false,
-                                highRes = true,
-                                maxDecodeSizePx = coverDecodePx,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        coverMenuSlot()
                     }
-                }
                 }
             } else {
                 val trackLyrics by remember(track.id) {
@@ -1059,24 +1210,74 @@ fun NowPlayingScreen(
                     )
                 }
 
-                val lyricsBoxModifier = Modifier.fillMaxSize()
-                var inlineSwipeX by remember(track.id) { mutableFloatStateOf(0f) }
+                val inlineDragOffset = remember(track.id) { Animatable(0f) }
+                val inlineSwipeScope = rememberCoroutineScope()
                 Box(
-                    modifier = lyricsBoxModifier
-                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack) {
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .graphicsLayer {
+                            val dx = inlineDragOffset.value
+                            translationX = dx
+                            alpha = (1f - (abs(dx) / (artSizePx * 1.35f))).coerceIn(0.45f, 1f)
+                        }
+                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion, skipThresholdPx) {
                             if (settings.swipeArtworkToSkip && canSkipTrack) {
+                                var dragAccum = 0f
                                 detectHorizontalDragGestures(
-                                    onDragStart = { inlineSwipeX = 0f },
-                                    onHorizontalDrag = { _, delta -> inlineSwipeX += delta },
+                                    onDragStart = {
+                                        dragAccum = 0f
+                                        inlineSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            inlineDragOffset.snapTo(0f)
+                                        }
+                                    },
+                                    onHorizontalDrag = { _, delta ->
+                                        dragAccum += delta
+                                        if (!reduceInlineMotion) {
+                                            val clamped = dragAccum.coerceIn(-artSizePx * 0.6f, artSizePx * 0.6f)
+                                            inlineSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                inlineDragOffset.snapTo(clamped)
+                                            }
+                                        }
+                                    },
                                     onDragEnd = {
-                                        if (abs(inlineSwipeX) > 90f) {
-                                            lastCoverSwipeDir = if (inlineSwipeX < 0f) 1 else -1
-                                            if (inlineSwipeX < 0f) viewModel.container.playerConnection.next()
+                                        val finalDx = dragAccum
+                                        dragAccum = 0f
+                                        if (abs(finalDx) >= skipThresholdPx) {
+                                            val dir = if (finalDx < 0f) 1 else -1
+                                            lastCoverSwipeDir = dir
+                                            swipePendingSourceTrackId = track.id
+                                            swipeTriggerSerial++
+                                            if (gesturePrefs.hapticFeedback) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                            if (dir > 0) viewModel.container.playerConnection.next()
                                             else viewModel.container.playerConnection.previous()
                                         }
-                                        inlineSwipeX = 0f
+                                        inlineSwipeScope.launch {
+                                            if (reduceInlineMotion) {
+                                                inlineDragOffset.snapTo(0f)
+                                            } else {
+                                                inlineDragOffset.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+                                                )
+                                            }
+                                        }
                                     },
-                                    onDragCancel = { inlineSwipeX = 0f }
+                                    onDragCancel = {
+                                        dragAccum = 0f
+                                        inlineSwipeScope.launch {
+                                            if (reduceInlineMotion) {
+                                                inlineDragOffset.snapTo(0f)
+                                            } else {
+                                                inlineDragOffset.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+                                                )
+                                            }
+                                        }
+                                    }
                                 )
                             }
                         }
