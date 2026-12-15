@@ -141,6 +141,56 @@ object DefaultPlayerHelper {
         return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
     }
 
+    fun launchSetDefaultFlow(
+        context: Context,
+        resolution: DefaultPlayerResolution,
+        launchIntent: (Intent) -> Unit,
+        onMessage: (String) -> Unit
+    ) {
+        when (val plan = resolution.plan) {
+            DefaultPlayerPlan.AlreadyDefault -> {
+                onMessage("Octave is already your default music player.")
+            }
+            DefaultPlayerPlan.RequestMusicRole -> {
+                val roleIntent = createMusicRoleIntent(context)
+                if (roleIntent != null) {
+                    runCatching { launchIntent(roleIntent) }
+                        .onFailure {
+                            runCatching { context.startActivity(buildDefaultAppsSettingsIntent()) }
+                                .onFailure { runCatching { context.startActivity(buildAppDetailsIntent(context.packageName)) } }
+                        }
+                } else {
+                    runCatching { launchIntent(buildDefaultAppsSettingsIntent()) }
+                        .onFailure { runCatching { context.startActivity(buildAppDetailsIntent(context.packageName)) } }
+                }
+            }
+            is DefaultPlayerPlan.ClearOtherAppDefaults -> {
+                runCatching {
+                    launchIntent(buildAppDetailsIntent(plan.packageName))
+                    onMessage("Tap 'Open by default' -> 'Clear defaults' for ${plan.appLabel}, then tap Set as Default again.")
+                }.onFailure {
+                    runCatching { context.startActivity(buildDefaultAppsSettingsIntent()) }
+                }
+            }
+            is DefaultPlayerPlan.PromptAudioChooser -> {
+                runCatching {
+                    launchIntent(buildAudioViewIntent(plan.sampleAudioUri))
+                    onMessage("Select Octave and tap 'Always' to set it as default.")
+                }.onFailure {
+                    runCatching { context.startActivity(buildAppDetailsIntent(context.packageName)) }
+                }
+            }
+            DefaultPlayerPlan.OpenDefaultAppsSettings -> {
+                runCatching {
+                    launchIntent(buildDefaultAppsSettingsIntent())
+                    onMessage("Select Octave under Music app, or scan a song first to pick Always.")
+                }.onFailure {
+                    runCatching { context.startActivity(buildAppDetailsIntent(context.packageName)) }
+                }
+            }
+        }
+    }
+
     private fun resolveAudioViewHandler(pm: PackageManager, sampleAudioUri: Uri?): ResolveInfo? {
         return runCatching {
             val intent = buildAudioViewIntent(sampleAudioUri)

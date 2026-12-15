@@ -35,7 +35,8 @@ class CadenceWidgetProvider : AppWidgetProvider() {
             CadenceWidgetUpdater.ACTION_NEXT,
             CadenceWidgetUpdater.ACTION_PREV,
             CadenceWidgetUpdater.ACTION_SEEK_BACK,
-            CadenceWidgetUpdater.ACTION_SEEK_FORWARD
+            CadenceWidgetUpdater.ACTION_SEEK_FORWARD,
+            CadenceWidgetUpdater.ACTION_PLAY_QUEUE_INDEX
         )
 
         fun requestWidgetUpdate(context: Context, player: Player, trackId: Long = -1L) {
@@ -59,6 +60,7 @@ class CadenceLargeWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             CadenceWidgetUpdater.updateLargeWidget(context, appWidgetManager, appWidgetId)
         }
+        appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, com.example.R.id.widget_queue_list)
         CadenceWidgetUpdater.onThemeChanged(context)
     }
 }

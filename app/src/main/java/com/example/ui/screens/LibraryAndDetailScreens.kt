@@ -2816,8 +2816,9 @@ fun TrackCollectionDetailScreen(
             val playlistDupCount = remember(tracks) {
                 (tracks.size - tracks.distinctBy { it.id }.size)
                     .coerceAtLeast(
-                        tracks.size - tracks.distinctBy {
-                            TextNormalizer.normalizeForSearch("${it.title}|${it.artist}")
+                        tracks.size - tracks.distinctBy { track ->
+                            TextNormalizer.normalizeForSearch("${track.title}|${track.artist}")
+                                .takeIf { it.isNotBlank() } ?: "id:${track.id}"
                         }.size
                     )
             }

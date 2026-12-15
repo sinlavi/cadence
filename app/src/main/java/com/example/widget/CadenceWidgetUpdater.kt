@@ -14,6 +14,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.net.Uri
 import android.os.Build
 import android.view.KeyEvent
 import android.view.View
@@ -47,6 +48,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+data class WidgetQueueRow(
+    val index: Int,
+    val trackId: Long,
+    val title: String,
+    val artist: String,
+    val durationText: String,
+    val isCurrent: Boolean
+)
+
 data class WidgetSnapshot(
     val trackId: Long = -1L,
     val title: String = "Octave Player",
@@ -64,7 +74,8 @@ data class WidgetSnapshot(
     val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
     val currentLyricLine: String = "",
     val nextLyricLine: String = "",
-    val upNextQueue: List<Pair<String, String>> = emptyList()
+    val upNextQueue: List<Pair<String, String>> = emptyList(),
+    val queueItems: List<WidgetQueueRow> = emptyList()
 )
 
 data class WidgetThemePalette(
@@ -90,8 +101,10 @@ object CadenceWidgetUpdater {
     const val ACTION_TOGGLE_SHUFFLE = "com.example.widget.ACTION_TOGGLE_SHUFFLE"
     const val ACTION_CYCLE_REPEAT = "com.example.widget.ACTION_CYCLE_REPEAT"
     const val ACTION_SHUFFLE_PLAY_ALL = "com.example.widget.ACTION_SHUFFLE_PLAY_ALL"
+    const val ACTION_PLAY_QUEUE_INDEX = "com.example.widget.ACTION_PLAY_QUEUE_INDEX"
     const val ACTION_SERVICE_WIDGET_SYNC = "com.example.widget.ACTION_SERVICE_WIDGET_SYNC"
     const val EXTRA_COMMAND = "widget_command"
+    const val EXTRA_QUEUE_INDEX = "widget_queue_index"
     const val EXTRA_WIDGET_DESTINATION = "widget_destination"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -246,7 +259,7 @@ object CadenceWidgetUpdater {
         )
     }
 
-    private fun resolvePalette(context: Context): WidgetThemePalette {
+    fun resolvePalette(context: Context): WidgetThemePalette {
         widgetThemePalette?.let { return it }
         val app = context.applicationContext as? CadenceApplication
         val cachedConfig = app?.container?.settingsRepository?.initialFallbackSnapshot()?.themeConfig ?: ThemeConfig()
@@ -261,7 +274,8 @@ object CadenceWidgetUpdater {
         contentUri: String? = null,
         isFavorite: Boolean = snapshot.isFavorite,
         formatBadge: String = snapshot.formatBadge,
-        upNextQueue: List<Pair<String, String>> = snapshot.upNextQueue
+        upNextQueue: List<Pair<String, String>> = snapshot.upNextQueue,
+        queueItems: List<WidgetQueueRow> = snapshot.queueItems
     ) {
         val meta = player.currentMediaItem?.mediaMetadata
         val repeat = when (player.repeatMode) {
@@ -284,6 +298,7 @@ object CadenceWidgetUpdater {
         val isActivePlayback = player.isPlaying ||
             (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
 
+        val prevQueueItems = snapshot.queueItems
         snapshot = WidgetSnapshot(
             trackId = trackId,
             title = title,
@@ -301,14 +316,15 @@ object CadenceWidgetUpdater {
             repeatMode = repeat,
             currentLyricLine = curLyric,
             nextLyricLine = nextLyric,
-            upNextQueue = upNextQueue
+            upNextQueue = upNextQueue,
+            queueItems = queueItems
         )
         val appCtx = context.applicationContext
         if (trackId > 0L && trackId != cachedLyricsTrackId) {
             loadLyricsForWidget(appCtx, trackId, pos)
         }
         if (!hasActiveWidgets(appCtx)) return
-        ensureArtworkAndPush(appCtx)
+        ensureArtworkAndPush(appCtx, notifyQueueChanged = (queueItems != prevQueueItems))
     }
 
     fun updateProgressFromPlayer(context: Context, player: Player) {
@@ -374,7 +390,7 @@ object CadenceWidgetUpdater {
                 val (cur, next) = computeActiveLyrics(positionMs, trackId)
                 snapshot = snapshot.copy(currentLyricLine = cur, nextLyricLine = next)
                 if (hasActiveWidgets(context)) {
-                    pushAllWidgets(context)
+                    pushAllWidgets(context, notifyQueueDataChanged = false)
                 }
             }
         }
@@ -421,6 +437,19 @@ object CadenceWidgetUpdater {
                         .setPackage(appCtx.packageName)
                         .putExtra(EXTRA_COMMAND, action)
                 )
+                pendingResult?.finish()
+            }
+            ACTION_PLAY_QUEUE_INDEX -> {
+                val idx = intent.getIntExtra(EXTRA_QUEUE_INDEX, -1)
+                if (idx >= 0) {
+                    val appCtx = context.applicationContext
+                    appCtx.sendBroadcast(
+                        Intent(ACTION_SERVICE_WIDGET_SYNC)
+                            .setPackage(appCtx.packageName)
+                            .putExtra(EXTRA_COMMAND, ACTION_PLAY_QUEUE_INDEX)
+                            .putExtra(EXTRA_QUEUE_INDEX, idx)
+                    )
+                }
                 pendingResult?.finish()
             }
             ACTION_SHUFFLE_PLAY_ALL -> {
@@ -519,7 +548,7 @@ object CadenceWidgetUpdater {
         }
     }
 
-    private fun ensureArtworkAndPush(context: Context) {
+    private fun ensureArtworkAndPush(context: Context, notifyQueueChanged: Boolean = true) {
         val snap = snapshot
         val artRev = ArtworkRevisionRegistry.revisionFor(snap.contentUri, snap.artworkUri)
         val artKey = "${snap.trackId}:${snap.artworkUri.orEmpty()}:${snap.contentUri.orEmpty()}:$artRev"
@@ -543,7 +572,7 @@ object CadenceWidgetUpdater {
                     val extracted = if (raw != null && cfg != null && cfg.useArtworkColors && cfg.artworkThemeAppWide) {
                         extractArtworkPalette(raw)
                     } else null
-                    val rounded = raw?.let { toRoundedWidgetBitmap(it, radiusPx = 28f) }
+                    val rounded = raw?.let { toRoundedWidgetBitmap(it, radiusPx = 46f) }
                     if (cachedArtKey == artKey) {
                         cachedArtBitmap = rounded
                         cachedArtPaletteKey = artKey
@@ -551,15 +580,15 @@ object CadenceWidgetUpdater {
                         if (cfg != null && cfg.useArtworkColors && cfg.artworkThemeAppWide) {
                             widgetThemePalette = computeThemePalette(context, cfg, extracted)
                         }
-                        pushAllWidgets(context)
+                        pushAllWidgets(context, notifyQueueDataChanged = false)
                     }
                 }
             }
         }
-        pushAllWidgets(context)
+        pushAllWidgets(context, notifyQueueDataChanged = notifyQueueChanged)
     }
 
-    fun pushAllWidgets(context: Context) {
+    fun pushAllWidgets(context: Context, notifyQueueDataChanged: Boolean = true) {
         val manager = AppWidgetManager.getInstance(context)
         val snap = snapshot
         val art = cachedArtBitmap
@@ -570,8 +599,11 @@ object CadenceWidgetUpdater {
         manager.getAppWidgetIds(ComponentName(context, CadenceMiniWidgetProvider::class.java))
             .forEach { id -> updateMiniWidget(context, manager, id, snap) }
 
-        manager.getAppWidgetIds(ComponentName(context, CadenceLargeWidgetProvider::class.java))
-            .forEach { id -> updateLargeWidget(context, manager, id, snap, art) }
+        val largeIds = manager.getAppWidgetIds(ComponentName(context, CadenceLargeWidgetProvider::class.java))
+        largeIds.forEach { id -> updateLargeWidget(context, manager, id, snap, art) }
+        if (notifyQueueDataChanged && largeIds.isNotEmpty()) {
+            manager.notifyAppWidgetViewDataChanged(largeIds, R.id.widget_queue_list)
+        }
 
         manager.getAppWidgetIds(ComponentName(context, CadenceArtworkWidgetProvider::class.java))
             .forEach { id -> updateArtworkWidget(context, manager, id, snap, art) }
@@ -627,7 +659,7 @@ object CadenceWidgetUpdater {
     }
 
     /**
-     * Minimal Playlist widget showing quick access to top playlists.
+     * Minimal Playlist widget showing quick access to top playlists with flat dividers (no chips).
      */
     fun updateMiniWidget(
         context: Context,
@@ -652,21 +684,16 @@ object CadenceWidgetUpdater {
                 R.id.widget_pl_name_2,
                 R.id.widget_pl_name_3
             ),
-            secondaryTextIds = intArrayOf(R.id.widget_pl_empty),
-            tonalContainerIds = intArrayOf(
-                R.id.widget_pl_row_1,
-                R.id.widget_pl_row_2,
-                R.id.widget_pl_row_3
-            ),
-            badgePillIds = intArrayOf(
+            secondaryTextIds = intArrayOf(
+                R.id.widget_pl_empty,
                 R.id.widget_pl_count_1,
                 R.id.widget_pl_count_2,
                 R.id.widget_pl_count_3
             ),
-            pillTextIds = intArrayOf(
-                R.id.widget_pl_count_1,
-                R.id.widget_pl_count_2,
-                R.id.widget_pl_count_3
+            dividerIds = intArrayOf(
+                R.id.widget_divider,
+                R.id.widget_pl_div_1,
+                R.id.widget_pl_div_2
             )
         )
 
@@ -680,9 +707,13 @@ object CadenceWidgetUpdater {
 
         if (playlists.isEmpty()) {
             views.setViewVisibility(R.id.widget_pl_empty, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_pl_div_1, View.GONE)
+            views.setViewVisibility(R.id.widget_pl_div_2, View.GONE)
             rowIds.forEach { views.setViewVisibility(it, View.GONE) }
         } else {
             views.setViewVisibility(R.id.widget_pl_empty, View.GONE)
+            views.setViewVisibility(R.id.widget_pl_div_1, if (playlists.size >= 2) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.widget_pl_div_2, if (playlists.size >= 3) View.VISIBLE else View.GONE)
             for (i in 0 until 3) {
                 val pl = playlists.getOrNull(i)
                 if (pl != null) {
@@ -702,7 +733,7 @@ object CadenceWidgetUpdater {
     }
 
     /**
-     * Player + Up Next Queue widget (4x3).
+     * Player (Mini Player UI) + Full Numbered Queue List widget.
      */
     fun updateLargeWidget(
         context: Context,
@@ -726,27 +757,31 @@ object CadenceWidgetUpdater {
                 R.id.widget_next,
                 R.id.widget_repeat
             ),
-            primaryTextIds = intArrayOf(R.id.widget_title, R.id.widget_queue_1),
-            secondaryTextIds = intArrayOf(R.id.widget_artist, R.id.widget_queue_2, R.id.widget_queue_3),
+            primaryTextIds = intArrayOf(R.id.widget_title),
+            secondaryTextIds = intArrayOf(
+                R.id.widget_artist,
+                R.id.widget_queue_count,
+                R.id.widget_queue_empty
+            ),
             accentTextIds = intArrayOf(R.id.widget_queue_header),
-            tonalContainerIds = intArrayOf(R.id.widget_controls_dock, R.id.widget_queue_section),
-            badgePillIds = intArrayOf(R.id.widget_meta),
-            pillTextIds = intArrayOf(R.id.widget_meta),
+            dividerIds = intArrayOf(R.id.widget_divider),
             progressBarId = R.id.widget_progress
         )
         views.setTextViewText(R.id.widget_title, snap.title)
         views.setTextViewText(R.id.widget_artist, snap.artist)
-        val metaParts = listOfNotNull(
-            snap.formatBadge.takeIf { it.isNotBlank() },
-            snap.queuePositionText.takeIf { it.isNotBlank() }?.let { "Track $it" }
+
+        val summaryParts = listOfNotNull(
+            snap.queuePositionText.takeIf { it.isNotBlank() },
+            snap.formatBadge.takeIf { it.isNotBlank() }
         )
-        val metaText = metaParts.joinToString(" • ")
-        if (metaText.isBlank()) {
-            views.setViewVisibility(R.id.widget_meta, View.GONE)
+        val summaryText = summaryParts.joinToString(" • ")
+        if (summaryText.isBlank()) {
+            views.setViewVisibility(R.id.widget_queue_count, View.GONE)
         } else {
-            views.setViewVisibility(R.id.widget_meta, View.VISIBLE)
-            views.setTextViewText(R.id.widget_meta, metaText)
+            views.setViewVisibility(R.id.widget_queue_count, View.VISIBLE)
+            views.setTextViewText(R.id.widget_queue_count, summaryText)
         }
+
         bindArtwork(views, art)
         views.setProgressBar(R.id.widget_progress, 1000, computeWidgetProgress(snap.positionMs, snap.durationMs), false)
         views.setImageViewResource(R.id.widget_play_pause, if (snap.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play)
@@ -767,30 +802,31 @@ object CadenceWidgetUpdater {
         views.setInt(R.id.widget_shuffle, "setAlpha", if (snap.shuffleEnabled) 255 else 140)
         views.setInt(R.id.widget_repeat, "setAlpha", if (snap.repeatMode != RepeatModeOption.OFF) 255 else 140)
 
-        // Bind upcoming queue tracks
-        val queueIds = intArrayOf(R.id.widget_queue_1, R.id.widget_queue_2, R.id.widget_queue_3)
-        if (snap.upNextQueue.isEmpty()) {
-            views.setViewVisibility(R.id.widget_queue_1, View.VISIBLE)
-            views.setTextViewText(R.id.widget_queue_1, context.getString(R.string.widget_queue_empty))
-            views.setTextColor(R.id.widget_queue_1, palette.textSecondaryArgb)
-            views.setViewVisibility(R.id.widget_queue_2, View.GONE)
-            views.setViewVisibility(R.id.widget_queue_3, View.GONE)
-        } else {
-            for (i in 0 until 3) {
-                val item = snap.upNextQueue.getOrNull(i)
-                if (item != null) {
-                    val label = if (item.second.isNotBlank()) "${i + 1}. ${item.first} — ${item.second}" else "${i + 1}. ${item.first}"
-                    views.setViewVisibility(queueIds[i], View.VISIBLE)
-                    views.setTextViewText(queueIds[i], label)
-                } else {
-                    views.setViewVisibility(queueIds[i], View.GONE)
-                }
-            }
+        // Bind scrollable full queue list (with track numbers in place of cover art)
+        val adapterIntent = Intent(context, CadenceQueueWidgetService::class.java).apply {
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
         }
+        views.setRemoteAdapter(R.id.widget_queue_list, adapterIntent)
+        views.setEmptyView(R.id.widget_queue_list, R.id.widget_queue_empty)
+
+        val itemTemplateIntent = Intent(context, CadenceWidgetProvider::class.java).apply {
+            action = ACTION_PLAY_QUEUE_INDEX
+        }
+        val templateFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        views.setPendingIntentTemplate(
+            R.id.widget_queue_list,
+            PendingIntent.getBroadcast(context, 36, itemTemplateIntent, templateFlags)
+        )
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context, "now_playing", 102))
+        views.setOnClickPendingIntent(R.id.widget_mini_header, openAppPendingIntent(context, "now_playing", 103))
         views.setOnClickPendingIntent(R.id.widget_queue, openAppPendingIntent(context, "queue", 104))
-        views.setOnClickPendingIntent(R.id.widget_queue_section, openAppPendingIntent(context, "queue", 109))
+        views.setOnClickPendingIntent(R.id.widget_queue_header_row, openAppPendingIntent(context, "queue", 109))
         views.setOnClickPendingIntent(R.id.widget_favorite, actionPendingIntent(context, ACTION_TOGGLE_FAVORITE, 30))
         views.setOnClickPendingIntent(R.id.widget_shuffle, actionPendingIntent(context, ACTION_TOGGLE_SHUFFLE, 31))
         views.setOnClickPendingIntent(R.id.widget_prev, actionPendingIntent(context, ACTION_PREV, 32))
@@ -801,7 +837,7 @@ object CadenceWidgetUpdater {
     }
 
     /**
-     * Square Cover widget (2x2).
+     * Square Cover widget (2x2) aligned with Mini Player controls and borderless favorite icon.
      */
     fun updateArtworkWidget(
         context: Context,
@@ -820,7 +856,6 @@ object CadenceWidgetUpdater {
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(),
             secondaryTextIds = intArrayOf(),
-            badgePillIds = intArrayOf(R.id.widget_favorite),
             progressBarId = R.id.widget_progress
         )
         views.setTextViewText(R.id.widget_title, snap.title)
@@ -832,8 +867,10 @@ object CadenceWidgetUpdater {
         views.setInt(
             R.id.widget_favorite,
             "setColorFilter",
-            if (snap.isFavorite) palette.primaryArgb else palette.onPrimaryContainerArgb
+            if (snap.isFavorite) palette.primaryArgb else 0xFFE2E8F0.toInt()
         )
+        views.setInt(R.id.widget_prev, "setColorFilter", 0xFFFFFFFF.toInt())
+        views.setInt(R.id.widget_next, "setColorFilter", 0xFFFFFFFF.toInt())
 
         views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context, "now_playing", 105))
         views.setOnClickPendingIntent(R.id.widget_favorite, actionPendingIntent(context, ACTION_TOGGLE_FAVORITE, 40))
@@ -844,7 +881,7 @@ object CadenceWidgetUpdater {
     }
 
     /**
-     * Responsive Lyrics-Only widget (badge header + framed lyric card).
+     * Responsive Lyrics-Only widget (clean header + divider + lyric lines, no pill chips).
      */
     fun updateLyricsWidget(
         context: Context,
@@ -861,11 +898,16 @@ object CadenceWidgetUpdater {
             primaryButtonId = null,
             secondaryIconIds = intArrayOf(),
             primaryTextIds = intArrayOf(R.id.widget_lyric_line),
-            secondaryTextIds = intArrayOf(R.id.widget_lyric_next),
-            tonalContainerIds = intArrayOf(R.id.widget_lyrics_card),
-            badgePillIds = intArrayOf(R.id.widget_lyrics_badge),
-            pillTextIds = intArrayOf(R.id.widget_lyrics_badge)
+            secondaryTextIds = intArrayOf(R.id.widget_lyric_next, R.id.widget_lyrics_track),
+            accentTextIds = intArrayOf(R.id.widget_lyrics_header),
+            dividerIds = intArrayOf(R.id.widget_divider)
         )
+        views.setInt(R.id.widget_lyrics_icon, "setColorFilter", palette.primaryArgb)
+        val trackSummary = if (snap.trackId > 0L) {
+            listOf(snap.title, snap.artist).filter { it.isNotBlank() }.joinToString(" • ")
+        } else ""
+        views.setTextViewText(R.id.widget_lyrics_track, trackSummary)
+
         val curText = snap.currentLyricLine.ifBlank {
             context.getString(R.string.widget_lyrics_placeholder)
         }
@@ -949,9 +991,7 @@ object CadenceWidgetUpdater {
         primaryTextIds: IntArray,
         secondaryTextIds: IntArray,
         accentTextIds: IntArray = intArrayOf(),
-        tonalContainerIds: IntArray = intArrayOf(),
-        badgePillIds: IntArray = intArrayOf(),
-        pillTextIds: IntArray = intArrayOf(),
+        dividerIds: IntArray = intArrayOf(),
         progressBarId: Int? = null
     ) {
         if (tintRootSurface) {
@@ -969,34 +1009,11 @@ object CadenceWidgetUpdater {
                 )
             }
         }
-        tonalContainerIds.forEach { id ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setColorStateList(
-                    id,
-                    "setBackgroundTintList",
-                    ColorStateList.valueOf(palette.tonalSurfaceArgb)
-                )
-            } else {
-                views.setInt(
-                    id,
-                    "setBackgroundResource",
-                    if (palette.isDark) R.drawable.widget_tonal_card else R.drawable.widget_tonal_card_light
-                )
-            }
-        }
-        badgePillIds.forEach { id ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                views.setColorStateList(
-                    id,
-                    "setBackgroundTintList",
-                    ColorStateList.valueOf(palette.primaryContainerArgb)
-                )
-            }
-        }
+        val dividerColor = ColorUtils.setAlphaComponent(palette.textSecondaryArgb, 0x26)
+        dividerIds.forEach { views.setInt(it, "setColorFilter", dividerColor) }
         primaryTextIds.forEach { views.setTextColor(it, palette.textPrimaryArgb) }
         secondaryTextIds.forEach { views.setTextColor(it, palette.textSecondaryArgb) }
         accentTextIds.forEach { views.setTextColor(it, palette.primaryArgb) }
-        pillTextIds.forEach { views.setTextColor(it, palette.onPrimaryContainerArgb) }
         secondaryIconIds.forEach { views.setInt(it, "setColorFilter", palette.iconTintArgb) }
 
         if (primaryButtonId != null) {

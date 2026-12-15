@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -103,7 +104,10 @@ import com.example.core.model.RatingSystemMode
 import com.example.core.model.ThemeBaseMode
 import com.example.core.model.UiDensity
 import com.example.core.util.BackgroundReliabilityHelper
+import com.example.core.util.DefaultPlayerHelper
+import com.example.core.util.DefaultPlayerPlan
 import com.example.core.util.StorageAccessHelper
+import com.example.data.db.isDemoTrack
 import com.example.ui.components.CadenceBrandLogo
 import com.example.ui.components.CadenceButtonDefaults
 import com.example.ui.components.CadenceFilterChip
@@ -128,26 +132,6 @@ fun CadenceStartupLandingScreen(
     statusText: String = "Preparing audio engine & library...",
     isLiteSpeed: Boolean = false
 ) {
-    val ext = LocalCadenceTheme.current
-    val primary = MaterialTheme.colors.primary
-    val secondary = MaterialTheme.colors.secondary
-
-    val pulseProgress = if (isLiteSpeed) {
-        0.5f
-    } else {
-        val infiniteTransition = rememberInfiniteTransition(label = "landing_pulse")
-        val anim by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1600, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "landing_ring"
-        )
-        anim
-    }
-
     Surface(
         color = MaterialTheme.colors.background,
         modifier = Modifier
@@ -158,132 +142,32 @@ fun CadenceStartupLandingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentAlignment = Alignment.Center
+                .navigationBarsPadding()
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height * 0.42f)
-                val baseRadius = minOf(size.width, size.height) * 0.22f
-                val ringDelta = 14f * pulseProgress
-                drawCircle(
-                    color = primary.copy(alpha = 0.10f),
-                    radius = baseRadius * 1.52f + ringDelta,
-                    center = center,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-                drawCircle(
-                    color = secondary.copy(alpha = 0.14f),
-                    radius = baseRadius * 1.18f + ringDelta * 0.65f,
-                    center = center,
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
-                drawCircle(
-                    color = primary.copy(alpha = 0.08f),
-                    radius = baseRadius * 0.88f,
-                    center = center
-                )
-            }
-
-            Column(
+            CadenceBrandLogo(
+                size = 96.dp,
+                shape = CircleShape,
+                backgroundColor = MaterialTheme.colors.primary,
+                contentColor = MaterialTheme.colors.onPrimary,
+                elevation = 0.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 420.dp)
-                    .padding(horizontal = CadenceSpacing.xl),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        AppIcons.AutoAwesome,
-                        contentDescription = null,
-                        tint = primary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "HI-RES OFFLINE AUDIO STUDIO",
-                        style = MaterialTheme.typography.overline,
-                        color = primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    .align(Alignment.Center)
+                    .testTag("startup_landing_logo")
+            )
 
-                Spacer(Modifier.height(CadenceSpacing.lg))
-
-                CadenceBrandLogo(
-                    size = 98.dp,
-                    shape = CircleShape,
-                    backgroundColor = primary,
-                    contentColor = MaterialTheme.colors.onPrimary,
-                    elevation = 0.dp
-                )
-
-                Spacer(Modifier.height(CadenceSpacing.lg))
-
-                Text(
-                    text = "Octave",
-                    style = MaterialTheme.typography.h4,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colors.onBackground
-                )
-
-                Spacer(Modifier.height(CadenceSpacing.xs))
-
-                Text(
-                    text = "Lossless Offline Player & Tag Studio",
-                    style = MaterialTheme.typography.subtitle1,
-                    color = ext.subtleText,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(CadenceSpacing.lg))
-
-                // Playful rhythmic equalizer indicator
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    modifier = Modifier.height(22.dp)
-                ) {
-                    val phaseOffsets = listOf(0f, 0.9f, 1.8f, 2.7f, 3.6f, 4.5f, 5.4f)
-                    phaseOffsets.forEachIndexed { idx, phase ->
-                        val frac = if (isLiteSpeed) {
-                            0.35f + (idx % 3) * 0.25f
-                        } else {
-                            (0.30f + 0.70f * ((sin((pulseProgress * 2.0 * PI + phase)).toFloat() + 1f) * 0.5f))
-                        }
-                        Box(
-                            modifier = Modifier
-                                .width(4.dp)
-                                .fillMaxHeight(frac.coerceIn(0.25f, 1f))
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (idx % 2 == 0) primary else secondary)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(CadenceSpacing.lg))
-
-                LinearProgressIndicator(
-                    color = primary,
-                    backgroundColor = ext.tonalSurface,
-                    modifier = Modifier
-                        .width(200.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(CadenceRadius.pill))
-                )
-
-                Spacer(Modifier.height(CadenceSpacing.md))
-
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.caption,
-                    color = ext.subtleText,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = "OCTAVE",
+                style = MaterialTheme.typography.subtitle1.copy(
+                    letterSpacing = androidx.compose.ui.unit.TextUnit(4f, androidx.compose.ui.unit.TextUnitType.Sp)
+                ),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colors.onBackground.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = CadenceSpacing.xxl)
+                    .testTag("startup_landing_app_name")
+            )
         }
     }
 }
@@ -310,8 +194,10 @@ fun FirstTimeSetupScreen(
     var scanOnlyUserFolders by rememberSaveable(settings.scanOnlyUserFolders) {
         mutableStateOf(settings.scanOnlyUserFolders)
     }
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
     var storageRefreshTick by remember { mutableIntStateOf(0) }
     var batteryRefreshTick by remember { mutableIntStateOf(0) }
+    var defaultPlayerRefreshTick by remember { mutableIntStateOf(0) }
     var openedBatterySettingsOnce by rememberSaveable { mutableStateOf(false) }
     var batteryConfirmedByUser by rememberSaveable { mutableStateOf(false) }
 
@@ -324,6 +210,7 @@ fun FirstTimeSetupScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 storageRefreshTick++
                 batteryRefreshTick++
+                defaultPlayerRefreshTick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -340,6 +227,17 @@ fun FirstTimeSetupScreen(
     }
     val batteryUnrestricted = batteryStatus.isIgnoringBatteryOptimizations && !batteryStatus.isBackgroundRestricted
     val batteryStepSatisfied = batteryUnrestricted || batteryConfirmedByUser
+    val sampleDefaultAudioUri = remember(allTracks) {
+        allTracks.firstOrNull { !it.isDemoTrack() }?.contentUri?.let { Uri.parse(it) }
+    }
+    val defaultPlayerResolution = remember(context, sampleDefaultAudioUri, defaultPlayerRefreshTick) {
+        DefaultPlayerHelper.inspectDefaultMusicPlayer(context, sampleDefaultAudioUri)
+    }
+    val defaultPlayerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        defaultPlayerRefreshTick++
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -1013,7 +911,62 @@ fun FirstTimeSetupScreen(
                                     }
                                     Divider(color = ext.dividerColor)
                                 }
+
+                            item(key = "setup_default_player_option") {
+                                val isDefaultPlayer = defaultPlayerResolution.plan is DefaultPlayerPlan.AlreadyDefault
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = hPad, vertical = CadenceSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = "DEFAULT MUSIC PLAYER (OPTIONAL)",
+                                        style = MaterialTheme.typography.overline,
+                                        color = MaterialTheme.colors.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isDefaultPlayer) {
+                                            "Octave is set as your default music player."
+                                        } else {
+                                            "Current: ${defaultPlayerResolution.statusLabel}. Set Octave as default so audio files open directly here."
+                                        },
+                                        style = MaterialTheme.typography.caption,
+                                        color = ext.subtleText
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            DefaultPlayerHelper.launchSetDefaultFlow(
+                                                context = context,
+                                                resolution = defaultPlayerResolution,
+                                                launchIntent = { intent -> defaultPlayerLauncher.launch(intent) },
+                                                onMessage = { msg -> viewModel.showMessage(msg) }
+                                            )
+                                        },
+                                        shape = setupButtonShape,
+                                        border = BorderStroke(0.8.dp, if (isDefaultPlayer) MaterialTheme.colors.primary else ext.subtleBorder),
+                                        contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                            .cadencePressScale(enabled = !reduceMotion)
+                                            .testTag("setup_default_player_btn")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isDefaultPlayer) Icons.Default.Check else AppIcons.MusicNote,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        SingleLineButtonLabel(
+                                            if (isDefaultPlayer) "DEFAULT MUSIC PLAYER ACTIVE" else "SET AS DEFAULT MUSIC PLAYER"
+                                        )
+                                    }
+                                }
+                                Divider(color = ext.dividerColor)
                             }
+                        }
 
                         3 -> {
                             item(key = "setup_home_layout_page") {

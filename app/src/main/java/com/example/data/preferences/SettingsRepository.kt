@@ -216,6 +216,7 @@ data class AppSettingsSnapshot(
     val autoFetchTagsForNewTracks: Boolean = false,
     val autoFetchLyricsForNewTracks: Boolean = false,
     val hasDismissedHomeTagTip: Boolean = false,
+    val hasDismissedDefaultPlayerTip: Boolean = false,
     val hasDismissedDuplicatesHint: Boolean = false,
     val hasDismissedLowStorageDedupHint: Boolean = false,
     val hasDismissedMissingTagsHint: Boolean = false,

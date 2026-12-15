@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,7 +79,11 @@ import androidx.compose.material.pullrefresh.pullRefresh
 import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import com.example.ui.icons.AppIcons
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -117,6 +124,8 @@ import com.example.core.model.RatingSystemMode
 import com.example.core.model.SearchFabAction
 import com.example.core.model.SmartField
 import com.example.core.model.SmartViewCategory
+import com.example.core.util.DefaultPlayerHelper
+import com.example.core.util.DefaultPlayerPlan
 import com.example.core.util.TextNormalizer
 import com.example.data.db.AlbumSummary
 import com.example.data.db.ArtistSummary
@@ -126,6 +135,7 @@ import com.example.data.db.PlaylistCoverTuple
 import com.example.data.db.PlaylistWithCount
 import com.example.data.db.TrackEntity
 import com.example.data.db.YearSummary
+import com.example.data.db.isDemoTrack
 import com.example.ui.viewmodel.BookmarkSearchResult
 import com.example.ui.components.ArtistAvatar
 import com.example.ui.components.ArtistRowItem
@@ -237,6 +247,7 @@ fun HomeScreen(
 
     val ext = LocalCadenceTheme.current
     val homeContext = LocalContext.current
+    val homeLifecycleOwner = LocalLifecycleOwner.current
     val gesturePrefs = LocalGesturePrefs.current
     val textPrefs = LocalDisplayTextPrefs.current
     val ratingMode = LocalRatingSystemMode.current
@@ -244,6 +255,28 @@ fun HomeScreen(
     val hPad = if (isCompact) CadenceSpacing.md else CadenceSpacing.lg
     val scope = rememberCoroutineScope()
     val homeListState = rememberLazyListState()
+
+    var defaultPlayerRefreshTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(homeLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                defaultPlayerRefreshTick++
+            }
+        }
+        homeLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { homeLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val sampleDefaultAudioUri = remember(allTracks) {
+        allTracks.firstOrNull { !it.isDemoTrack() }?.contentUri?.let { Uri.parse(it) }
+    }
+    val defaultPlayerResolution = remember(homeContext, sampleDefaultAudioUri, defaultPlayerRefreshTick) {
+        DefaultPlayerHelper.inspectDefaultMusicPlayer(homeContext, sampleDefaultAudioUri)
+    }
+    val defaultPlayerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        defaultPlayerRefreshTick++
+    }
 
     val continueTracks = shelves.continueTracks
     val recentPlayed = shelves.recentPlayed
@@ -585,72 +618,97 @@ fun HomeScreen(
                     Divider(color = ext.dividerColor, thickness = 0.6.dp)
                 }
             }
-            if (totalTrackCount > 0 && !settings.developerDemoModeEnabled) {
-                item(key = "home_contextual_library_hint") {
-                    val smartViewResultsMap by viewModel.smartViewResults.collectAsStateWithLifecycle()
-                    val freeStorageBytes = rememberAvailableStorageBytes()
-                    val isLowStorage = freeStorageBytes in 1L until (2L * 1024L * 1024L * 1024L)
-                    val dupCount = smartViewResultsMap[SmartViewCategory.DUPLICATES].orEmpty().size
-                    val missingTagsCount = smartViewResultsMap[SmartViewCategory.MISSING_METADATA].orEmpty().size
-                    val missingLyricsCount = smartViewResultsMap[SmartViewCategory.MISSING_LYRICS].orEmpty().size
+            item(key = "home_top_hints") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (totalTrackCount > 0 && !settings.developerDemoModeEnabled) {
+                        val smartViewResultsMap by viewModel.smartViewResults.collectAsStateWithLifecycle()
+                        val freeStorageBytes = rememberAvailableStorageBytes()
+                        val isLowStorage = freeStorageBytes in 1L until (2L * 1024L * 1024L * 1024L)
+                        val dupCount = smartViewResultsMap[SmartViewCategory.DUPLICATES].orEmpty().size
+                        val missingTagsCount = smartViewResultsMap[SmartViewCategory.MISSING_METADATA].orEmpty().size
+                        val missingLyricsCount = smartViewResultsMap[SmartViewCategory.MISSING_LYRICS].orEmpty().size
 
-                    when {
-                        isLowStorage && dupCount >= 2 && !settings.hasDismissedLowStorageDedupHint -> {
+                        when {
+                            isLowStorage && dupCount >= 2 && !settings.hasDismissedLowStorageDedupHint -> {
+                                CadenceContextualHintBanner(
+                                    title = "Low Storage • $dupCount Duplicate Tracks",
+                                    message = "Reclaim storage by removing lower-quality duplicate copies in Deduplicator.",
+                                    icon = AppIcons.ContentCopy,
+                                    actionLabel = "DEDUPLICATOR",
+                                    onAction = onOpenDeduplicator,
+                                    onDismiss = {
+                                        viewModel.updateSettings { it.copy(hasDismissedLowStorageDedupHint = true) }
+                                    },
+                                    horizontalPadding = hPad,
+                                    bannerTag = "home_low_storage_dedup_hint_banner",
+                                    actionTag = "home_low_storage_dedup_hint_action_btn",
+                                    dismissTag = "home_low_storage_dedup_hint_dismiss_btn"
+                                )
+                            }
+                            !settings.hasDismissedHomeTagTip && dupCount >= 4 && dupCount >= missingTagsCount -> {
+                                CadenceContextualHintBanner(
+                                    title = "$dupCount Duplicate Tracks Found",
+                                    message = "Compare bitrates and keep the best copy of each song with Deduplicator.",
+                                    icon = AppIcons.ContentCopy,
+                                    actionLabel = "DEDUPLICATOR",
+                                    onAction = onOpenDeduplicator,
+                                    onDismiss = { viewModel.dismissHomeTagTip() },
+                                    horizontalPadding = hPad,
+                                    bannerTag = "home_library_hint_banner",
+                                    actionTag = "home_library_hint_action_btn",
+                                    dismissTag = "home_library_hint_dismiss_btn"
+                                )
+                            }
+                            !settings.hasDismissedHomeTagTip && missingTagsCount >= 5 -> {
+                                CadenceContextualHintBanner(
+                                    title = "$missingTagsCount Tracks Need Tag Cleanup",
+                                    message = "Use Auto Tag Fixer to fill missing artists, albums, and cover art.",
+                                    icon = AppIcons.AutoFixHigh,
+                                    actionLabel = "TAG FIXER",
+                                    onAction = onOpenTagFixer,
+                                    onDismiss = { viewModel.dismissHomeTagTip() },
+                                    horizontalPadding = hPad,
+                                    bannerTag = "home_library_hint_banner",
+                                    actionTag = "home_library_hint_action_btn",
+                                    dismissTag = "home_library_hint_dismiss_btn"
+                                )
+                            }
+                            !settings.hasDismissedHomeTagTip && missingLyricsCount >= 8 -> {
+                                CadenceContextualHintBanner(
+                                    title = "$missingLyricsCount Songs Missing Lyrics",
+                                    message = "Fetch synced LRC & plain lyrics automatically with Auto Lyric Fetcher.",
+                                    icon = AppIcons.Lyrics,
+                                    actionLabel = "LYRIC FETCHER",
+                                    onAction = onOpenLyricFetcher,
+                                    onDismiss = { viewModel.dismissHomeTagTip() },
+                                    horizontalPadding = hPad,
+                                    bannerTag = "home_library_hint_banner",
+                                    actionTag = "home_library_hint_action_btn",
+                                    dismissTag = "home_library_hint_dismiss_btn"
+                                )
+                            }
+                        }
+                        if (!settings.hasDismissedDefaultPlayerTip &&
+                            defaultPlayerResolution.plan !is DefaultPlayerPlan.AlreadyDefault
+                        ) {
                             CadenceContextualHintBanner(
-                                title = "Low Storage • $dupCount Duplicate Tracks",
-                                message = "Reclaim storage by removing lower-quality duplicate copies in Deduplicator.",
-                                icon = AppIcons.ContentCopy,
-                                actionLabel = "DEDUPLICATOR",
-                                onAction = onOpenDeduplicator,
-                                onDismiss = {
-                                    viewModel.updateSettings { it.copy(hasDismissedLowStorageDedupHint = true) }
+                                title = "Set Octave as Default Player",
+                                message = "Open audio files directly in Octave from file managers and folders.",
+                                icon = AppIcons.MusicNote,
+                                actionLabel = "SET DEFAULT",
+                                onAction = {
+                                    DefaultPlayerHelper.launchSetDefaultFlow(
+                                        context = homeContext,
+                                        resolution = defaultPlayerResolution,
+                                        launchIntent = { intent -> defaultPlayerLauncher.launch(intent) },
+                                        onMessage = { msg -> viewModel.showMessage(msg) }
+                                    )
                                 },
+                                onDismiss = { viewModel.dismissDefaultPlayerTip() },
                                 horizontalPadding = hPad,
-                                bannerTag = "home_low_storage_dedup_hint_banner",
-                                actionTag = "home_low_storage_dedup_hint_action_btn",
-                                dismissTag = "home_low_storage_dedup_hint_dismiss_btn"
-                            )
-                        }
-                        !settings.hasDismissedHomeTagTip && dupCount >= 4 && dupCount >= missingTagsCount -> {
-                            CadenceContextualHintBanner(
-                                title = "$dupCount Duplicate Tracks Found",
-                                message = "Compare bitrates and keep the best copy of each song with Deduplicator.",
-                                icon = AppIcons.ContentCopy,
-                                actionLabel = "DEDUPLICATOR",
-                                onAction = onOpenDeduplicator,
-                                onDismiss = { viewModel.dismissHomeTagTip() },
-                                horizontalPadding = hPad,
-                                bannerTag = "home_library_hint_banner",
-                                actionTag = "home_library_hint_action_btn",
-                                dismissTag = "home_library_hint_dismiss_btn"
-                            )
-                        }
-                        !settings.hasDismissedHomeTagTip && missingTagsCount >= 5 -> {
-                            CadenceContextualHintBanner(
-                                title = "$missingTagsCount Tracks Need Tag Cleanup",
-                                message = "Use Auto Tag Fixer to fill missing artists, albums, and cover art.",
-                                icon = AppIcons.AutoFixHigh,
-                                actionLabel = "TAG FIXER",
-                                onAction = onOpenTagFixer,
-                                onDismiss = { viewModel.dismissHomeTagTip() },
-                                horizontalPadding = hPad,
-                                bannerTag = "home_library_hint_banner",
-                                actionTag = "home_library_hint_action_btn",
-                                dismissTag = "home_library_hint_dismiss_btn"
-                            )
-                        }
-                        !settings.hasDismissedHomeTagTip && missingLyricsCount >= 8 -> {
-                            CadenceContextualHintBanner(
-                                title = "$missingLyricsCount Songs Missing Lyrics",
-                                message = "Fetch synced LRC & plain lyrics automatically with Auto Lyric Fetcher.",
-                                icon = AppIcons.Lyrics,
-                                actionLabel = "LYRIC FETCHER",
-                                onAction = onOpenLyricFetcher,
-                                onDismiss = { viewModel.dismissHomeTagTip() },
-                                horizontalPadding = hPad,
-                                bannerTag = "home_library_hint_banner",
-                                actionTag = "home_library_hint_action_btn",
-                                dismissTag = "home_library_hint_dismiss_btn"
+                                bannerTag = "home_default_player_hint_banner",
+                                actionTag = "home_default_player_hint_action_btn",
+                                dismissTag = "home_default_player_hint_dismiss_btn"
                             )
                         }
                     }

@@ -3154,48 +3154,12 @@ fun SettingsScreen(
                                         subtitle = defaultSubtitle,
                                         icon = AppIcons.MusicNote,
                                         onClick = {
-                                            when (val plan = defaultPlayerResolution.plan) {
-                                                DefaultPlayerPlan.AlreadyDefault -> {
-                                                    viewModel.showMessage("Octave is already your default music player.")
-                                                }
-                                                DefaultPlayerPlan.RequestMusicRole -> {
-                                                    val roleIntent = DefaultPlayerHelper.createMusicRoleIntent(context)
-                                                    if (roleIntent != null) {
-                                                        runCatching { defaultPlayerLauncher.launch(roleIntent) }
-                                                            .onFailure {
-                                                                runCatching { context.startActivity(DefaultPlayerHelper.buildDefaultAppsSettingsIntent()) }
-                                                                    .onFailure { runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) } }
-                                                            }
-                                                    } else {
-                                                        runCatching { context.startActivity(DefaultPlayerHelper.buildDefaultAppsSettingsIntent()) }
-                                                            .onFailure { runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) } }
-                                                    }
-                                                }
-                                                is DefaultPlayerPlan.ClearOtherAppDefaults -> {
-                                                    runCatching {
-                                                        defaultPlayerLauncher.launch(DefaultPlayerHelper.buildAppDetailsIntent(plan.packageName))
-                                                        viewModel.showMessage("Tap 'Open by default' -> 'Clear defaults' for ${plan.appLabel}, then tap Set as Default again.")
-                                                    }.onFailure {
-                                                        runCatching { context.startActivity(DefaultPlayerHelper.buildDefaultAppsSettingsIntent()) }
-                                                    }
-                                                }
-                                                is DefaultPlayerPlan.PromptAudioChooser -> {
-                                                    runCatching {
-                                                        defaultPlayerLauncher.launch(DefaultPlayerHelper.buildAudioViewIntent(plan.sampleAudioUri))
-                                                        viewModel.showMessage("Select Octave and tap 'Always' to set it as default.")
-                                                    }.onFailure {
-                                                        runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) }
-                                                    }
-                                                }
-                                                DefaultPlayerPlan.OpenDefaultAppsSettings -> {
-                                                    runCatching {
-                                                        defaultPlayerLauncher.launch(DefaultPlayerHelper.buildDefaultAppsSettingsIntent())
-                                                        viewModel.showMessage("Select Octave under Music app, or scan a song first to pick Always.")
-                                                    }.onFailure {
-                                                        runCatching { context.startActivity(DefaultPlayerHelper.buildAppDetailsIntent(context.packageName)) }
-                                                    }
-                                                }
-                                            }
+                                            DefaultPlayerHelper.launchSetDefaultFlow(
+                                                context = context,
+                                                resolution = defaultPlayerResolution,
+                                                launchIntent = { intent -> defaultPlayerLauncher.launch(intent) },
+                                                onMessage = { msg -> viewModel.showMessage(msg) }
+                                            )
                                         },
                                         modifier = Modifier.testTag("settings_default_music_player")
                                     )

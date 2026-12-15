@@ -109,12 +109,78 @@ object BackgroundReliabilityHelper {
         }
     }
 
+    fun buildDirectAppBatterySettingsCandidates(context: Context): List<Intent> {
+        val pkg = context.packageName
+        val pm = context.packageManager
+        val appLabel = runCatching { pm.getApplicationLabel(context.applicationInfo).toString() }
+            .getOrDefault("Octave")
+        val pkgUri = Uri.fromParts("package", pkg, null)
+        return listOf(
+            // Android 12+ AOSP / Pixel direct per-app battery usage screen
+            Intent("android.settings.APP_BATTERY_USAGE").apply {
+                data = pkgUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // MIUI / HyperOS direct app battery saver selector
+            Intent().apply {
+                setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
+                putExtra("package_name", pkg)
+                putExtra("package_label", appLabel)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // ColorOS / RealmeUI / OxygenOS battery control
+            Intent().apply {
+                setClassName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerControlActivity")
+                putExtra("pkg_name", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent().apply {
+                setClassName("com.coloros.oppoguardelf", "com.coloros.powermanager.fuelgaue.PowerControlActivity")
+                putExtra("pkg_name", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // Samsung One UI battery page
+            Intent().apply {
+                setClassName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity")
+                putExtra("package_name", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // AOSP battery optimization list pre-highlighted to Octave where supported
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                putExtra(":settings:fragment_args_key", pkg)
+                putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
+                putExtra("package_name", pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
+
+    private fun isResolvableExportedActivity(context: Context, intent: Intent): Boolean {
+        val pm = context.packageManager
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(intent, android.content.pm.PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(intent, 0)
+            }
+        }.getOrNull() ?: return false
+        return resolved.activityInfo?.exported == true
+    }
+
     fun openBatteryOptimizationSettingsSafely(context: Context): Boolean {
-        val intents = listOf(
+        for (candidate in buildDirectAppBatterySettingsCandidates(context)) {
+            if (isResolvableExportedActivity(context, candidate)) {
+                if (runCatching { context.startActivity(candidate) }.isSuccess) {
+                    return true
+                }
+            }
+        }
+        val fallbacks = listOf(
             buildBatteryOptimizationSettingsIntent(),
             buildAppDetailsSettingsIntent(context.packageName)
         )
-        for (intent in intents) {
+        for (intent in fallbacks) {
             val launched = runCatching { context.startActivity(intent) }.isSuccess
             if (launched) return true
         }

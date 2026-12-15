@@ -198,11 +198,17 @@
                 <action android:name="com.example.widget.ACTION_TOGGLE_SHUFFLE" />
                 <action android:name="com.example.widget.ACTION_CYCLE_REPEAT" />
                 <action android:name="com.example.widget.ACTION_SHUFFLE_PLAY_ALL" />
+                <action android:name="com.example.widget.ACTION_PLAY_QUEUE_INDEX" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/cadence_widget_info" />
         </receiver>
+
+        <service
+            android:name=".widget.CadenceQueueWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
 
         <receiver
             android:name=".widget.CadenceMiniWidgetProvider"

@@ -595,6 +595,15 @@ class CadenceMediaService : MediaLibraryService() {
                             pushWidgetSnapshot()
                         }
                     }
+                    CadenceWidgetUpdater.ACTION_PLAY_QUEUE_INDEX -> {
+                        val idx = intent.getIntExtra(CadenceWidgetUpdater.EXTRA_QUEUE_INDEX, -1)
+                        if (::player.isInitialized && idx in 0 until player.mediaItemCount) {
+                            player.seekToDefaultPosition(idx)
+                            player.prepare()
+                            player.play()
+                            pushWidgetSnapshot()
+                        }
+                    }
                 }
             }
         }
@@ -1032,7 +1041,8 @@ class CadenceMediaService : MediaLibraryService() {
         if (!CadenceWidgetUpdater.hasActiveWidgets(this)) return
         val effectivePlayer: Player = sessionPlayer ?: player
         val count = player.mediaItemCount
-        val start = (player.currentMediaItemIndex + 1).coerceAtLeast(0)
+        val activeIndex = player.currentMediaItemIndex
+        val start = (activeIndex + 1).coerceAtLeast(0)
         val end = minOf(count, start + 3)
         val upNext = if (start < end) {
             (start until end).map { idx ->
@@ -1040,6 +1050,26 @@ class CadenceMediaService : MediaLibraryService() {
                 val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Track ${idx + 1}"
                 val artist = item.mediaMetadata.artist?.toString().orEmpty()
                 title to artist
+            }
+        } else {
+            emptyList()
+        }
+        val fullQueueRows = if (count > 0) {
+            (0 until count).map { idx ->
+                val item = player.getMediaItemAt(idx)
+                val title = item.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: "Track ${idx + 1}"
+                val artist = item.mediaMetadata.artist?.toString().orEmpty()
+                val tid = item.mediaMetadata.extras?.getLong("trackId", -1L) ?: -1L
+                val durMs = item.mediaMetadata.extras?.getLong("durationMs", 0L) ?: 0L
+                val durLabel = if (durMs > 0L) com.example.core.util.TextNormalizer.formatDuration(durMs) else ""
+                com.example.widget.WidgetQueueRow(
+                    index = idx,
+                    trackId = tid,
+                    title = title,
+                    artist = artist,
+                    durationText = durLabel,
+                    isCurrent = idx == activeIndex
+                )
             }
         } else {
             emptyList()
@@ -1052,7 +1082,8 @@ class CadenceMediaService : MediaLibraryService() {
             contentUri = currentTrackContentUri,
             isFavorite = currentTrackIsFavorite,
             formatBadge = currentTrackFormatBadge,
-            upNextQueue = upNext
+            upNextQueue = upNext,
+            queueItems = fullQueueRows
         )
     }
 
@@ -2232,6 +2263,7 @@ internal object VolumeZeroAutoPausePolicy {
 fun TrackEntity.toMediaItem(overrideUri: Uri? = null): MediaItem {
     val extras = Bundle().apply {
         putLong("trackId", id)
+        putLong("durationMs", durationMs)
         putString("codec", codec)
         putInt("bitrateKbps", bitrateKbps)
         putBoolean("isFavorite", isFavorite)

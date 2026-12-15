@@ -1128,18 +1128,18 @@ fun ArtistCardGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!selectionActive) {
-                    IconButton(
-                        onClick = onMoreClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Artist actions",
-                            tint = ext.subtleText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("artist_card_more_${artist.artist}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Artist actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -3184,18 +3184,18 @@ fun CadenceAlbumCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!selectionActive) {
-                    IconButton(
-                        onClick = onMoreClick,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Album actions",
-                            tint = ext.subtleText,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .testTag("album_card_more_${album.album}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Album actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -7504,17 +7504,19 @@ fun TrackCardGridItem(
                             modifier = Modifier.size(13.dp)
                         )
                     }
-                    IconButton(
-                        onClick = onMoreClick,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Track actions",
-                            tint = ext.subtleText,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .testTag("track_card_more_${track.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Track actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }
@@ -7892,15 +7894,18 @@ fun PlaylistCardGridItem(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!selectionMode) {
-                    IconButton(onClick = onMoreClick, modifier = Modifier.size(30.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Playlist actions",
-                            tint = ext.subtleText,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .testTag("playlist_card_more_$displayTitle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Playlist actions",
+                        tint = ext.subtleText,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }

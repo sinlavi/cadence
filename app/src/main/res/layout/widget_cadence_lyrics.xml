@@ -4,28 +4,61 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:clipToOutline="true"
+    android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/widget_lyrics_badge"
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/widget_badge_pill"
-        android:paddingHorizontal="9dp"
-        android:paddingVertical="3dp"
-        android:text="@string/widget_lyrics_badge"
-        android:textColor="#5288C1"
-        android:textSize="10sp"
-        android:textStyle="bold" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
+
+        <ImageView
+            android:id="@+id/widget_lyrics_icon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="@string/action_lyrics"
+            android:src="@drawable/ic_widget_lyrics" />
+
+        <TextView
+            android:id="@+id/widget_lyrics_header"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:text="@string/widget_lyrics_badge"
+            android:textColor="#5288C1"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_lyrics_track"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:gravity="end"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="#94A3B8"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/widget_divider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@android:color/white" />
 
     <LinearLayout
         android:id="@+id/widget_lyrics_card"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
         android:layout_weight="1"
-        android:background="@drawable/widget_tonal_card"
         android:gravity="center"
         android:orientation="vertical"
         android:paddingHorizontal="14dp"
@@ -34,12 +67,11 @@
         <TextView
             android:id="@+id/widget_lyric_line"
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_height="wrap_content"
             android:ellipsize="end"
             android:gravity="center"
             android:lineSpacingMultiplier="1.15"
-            android:maxLines="4"
+            android:maxLines="3"
             android:text="@string/widget_lyrics_placeholder"
             android:textColor="#F8FAFC"
             android:textSize="15sp"

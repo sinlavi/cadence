@@ -2129,11 +2129,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deduplicatePlaylist(playlistId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
-            val existing = db.playlistDao().getPlaylistTracksOnce(playlistId).map { it.id }
-            val distinct = existing.distinct()
-            val removed = existing.size - distinct.size
+            val existing = db.playlistDao().getPlaylistTracksOnce(playlistId)
+            val seenIds = HashSet<Long>(existing.size)
+            val seenKeys = HashSet<String>(existing.size)
+            val keptIds = ArrayList<Long>(existing.size)
+            for (track in existing) {
+                if (!seenIds.add(track.id)) continue
+                val normKey = TextNormalizer.normalizeForSearch("${track.title}|${track.artist}")
+                if (normKey.isNotBlank() && !seenKeys.add(normKey)) continue
+                keptIds.add(track.id)
+            }
+            val removed = existing.size - keptIds.size
             if (removed > 0) {
-                db.playlistDao().replacePlaylistTracks(playlistId, distinct)
+                db.playlistDao().replacePlaylistTracks(playlistId, keptIds)
                 showMessage("Removed $removed duplicate entry(s).")
             } else {
                 showMessage("Playlist has no duplicate tracks.")
@@ -3136,6 +3144,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissHomeTagTip() {
         updateSettings { it.copy(hasDismissedHomeTagTip = true) }
+    }
+
+    fun dismissDefaultPlayerTip() {
+        updateSettings { it.copy(hasDismissedDefaultPlayerTip = true) }
     }
 
     fun moveLibraryTab(tab: LibraryTabKey, delta: Int, visibleOnly: Boolean = false) {
