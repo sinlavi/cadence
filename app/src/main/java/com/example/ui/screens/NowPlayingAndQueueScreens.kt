@@ -816,17 +816,13 @@ fun NowPlayingScreen(
                 with(blockDensity) { 20.dp.toPx() }
             }
             val coverMaxPanPx = with(blockDensity) { 280.dp.toPx() }
-            val reduceInlineMotion = ext.isLiteSpeed || ext.config.reducedMotion
+            val reduceInlineMotion = settings.themeConfig.reducedMotion
             val artworkMotionTier = com.example.ui.theme.AdaptivePerformanceMonitor.resolveMotionTier(
                 isLiteSpeed = ext.isLiteSpeed,
                 reducedMotion = settings.themeConfig.reducedMotion
             )
             val coverDecodePx = with(blockDensity) { artSize.roundToPx().coerceAtLeast(1080) }
-            val slotContainerModifier = if (fullWidthForLyrics) {
-                Modifier.fillMaxSize()
-            } else {
-                Modifier.width(maxOf(artSize, 260.dp)).fillMaxHeight()
-            }
+            val slotContainerModifier = Modifier.size(artSize)
             AnimatedContent(
                 targetState = showInlineLyrics,
                 transitionSpec = {
@@ -847,8 +843,7 @@ fun NowPlayingScreen(
             if (!showingInlineLyrics) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds(),
+                        .size(artSize),
                     contentAlignment = Alignment.Center
                 ) {
                     AnimatedContent(
@@ -1216,78 +1211,13 @@ fun NowPlayingScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .graphicsLayer {
-                            val dx = inlineDragOffset.value
-                            translationX = dx
-                            alpha = (1f - (abs(dx) / (artSizePx * 1.35f))).coerceIn(0.45f, 1f)
-                        }
-                        .pointerInput(track.id, settings.swipeArtworkToSkip, canSkipTrack, reduceInlineMotion, skipThresholdPx) {
-                            if (settings.swipeArtworkToSkip && canSkipTrack) {
-                                var dragAccum = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        dragAccum = 0f
-                                        inlineSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                            inlineDragOffset.snapTo(0f)
-                                        }
-                                    },
-                                    onHorizontalDrag = { _, delta ->
-                                        dragAccum += delta
-                                        if (!reduceInlineMotion) {
-                                            val clamped = dragAccum.coerceIn(-artSizePx * 0.6f, artSizePx * 0.6f)
-                                            inlineSwipeScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                inlineDragOffset.snapTo(clamped)
-                                            }
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        val finalDx = dragAccum
-                                        dragAccum = 0f
-                                        if (abs(finalDx) >= skipThresholdPx) {
-                                            val dir = if (finalDx < 0f) 1 else -1
-                                            lastCoverSwipeDir = dir
-                                            swipePendingSourceTrackId = track.id
-                                            swipeTriggerSerial++
-                                            if (gesturePrefs.hapticFeedback) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            }
-                                            if (dir > 0) viewModel.container.playerConnection.next()
-                                            else viewModel.container.playerConnection.previous()
-                                        }
-                                        inlineSwipeScope.launch {
-                                            if (reduceInlineMotion) {
-                                                inlineDragOffset.snapTo(0f)
-                                            } else {
-                                                inlineDragOffset.animateTo(
-                                                    0f,
-                                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragAccum = 0f
-                                        inlineSwipeScope.launch {
-                                            if (reduceInlineMotion) {
-                                                inlineDragOffset.snapTo(0f)
-                                            } else {
-                                                inlineDragOffset.animateTo(
-                                                    0f,
-                                                    spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
-                                                )
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
                         .testTag("np_inline_lyrics_overlay")
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                horizontal = if (fullWidthForLyrics) CadenceSpacing.lg else CadenceSpacing.xs
+                                horizontal = if (fullWidthForLyrics) CadenceSpacing.lg else 0.dp
                             )
                     ) {
                         var inlineLyricsMenuOpen by remember { mutableStateOf(false) }

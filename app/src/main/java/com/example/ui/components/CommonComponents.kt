@@ -443,7 +443,7 @@ fun TrackListItem(
     moreMenuContent: (@Composable () -> Unit)? = null,
     moreTestTag: String? = null,
     moreContentDescription: String = "Track actions",
-    leadingReorderHandle: (@Composable () -> Unit)? = null,
+    trailingReorderHandle: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalCadenceTheme.current
@@ -451,9 +451,7 @@ fun TrackListItem(
     val ratingMode = LocalRatingSystemMode.current
     val isCompact = LocalIsCompactWidth.current
     val vPad = ext.config.density.rowVerticalPaddingDp.dp
-    val hasReorderHandle = leadingReorderHandle != null
     val hStartPad = when {
-        hasReorderHandle -> 4.dp
         selectionMode && isCompact -> CadenceSpacing.sm
         isCompact -> CadenceSpacing.md
         else -> CadenceSpacing.lg
@@ -469,11 +467,10 @@ fun TrackListItem(
     val bgColor = when {
         isSelected -> ext.primaryContainer.copy(alpha = 0.55f)
         isPlayingCurrent -> ext.primaryContainer.copy(alpha = 0.25f)
-        else -> MaterialTheme.colors.surface
+        else -> Color.Transparent
     }
     val dividerColor = ext.dividerColor
-    val baseStartWidth = if (hasReorderHandle) hStartPad + 48.dp else hStartPad
-    val indentDp = if (selectionMode) baseStartWidth + leadingWidth + artGap + 30.dp else baseStartWidth + leadingWidth + artGap
+    val indentDp = if (selectionMode) hStartPad + leadingWidth + artGap + 30.dp else hStartPad + leadingWidth + artGap
 
     val defaultTrackSwipeEnabled = gesturePrefs.swipeTrackRowActions && !selectionMode &&
         (onSwipePlayNext != null || onSwipeAddToQueue != null || onToggleFavorite != null)
@@ -524,8 +521,8 @@ fun TrackListItem(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = maxOf(48.dp, artSize + vPad * 2))
-            .clipToBounds()
             .background(bgColor)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .drawBehind {
                 if (showDivider) {
                     val strokePx = 0.6.dp.toPx()
@@ -542,13 +539,9 @@ fun TrackListItem(
             .testTag("track_row_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (leadingReorderHandle != null) {
-            leadingReorderHandle()
-        }
         Row(
             modifier = Modifier
                 .weight(1f)
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                 .padding(top = vPad, bottom = vPad),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -757,6 +750,10 @@ fun TrackListItem(
                 maxLines = 1,
                 softWrap = false
             )
+            if (trailingReorderHandle != null) {
+                Spacer(Modifier.width(6.dp))
+                trailingReorderHandle()
+            }
             if (showMoreButton) {
                 Box {
                     IconButton(
@@ -9286,7 +9283,7 @@ fun PlayerBottomNavBar(
             BottomNavigationItem(
                 selected = activeTab == PlayerNavTab.QUEUE,
                 onClick = onOpenQueue,
-                icon = { Icon(AppIcons.QueueMusic, contentDescription = "Queue", modifier = Modifier.size(20.dp)) },
+                icon = { Icon(AppIcons.QueueMusic, contentDescription = "Queue", modifier = Modifier.size(23.dp)) },
                 label = {
                     Text(
                         text = "Queue",
@@ -9303,7 +9300,7 @@ fun PlayerBottomNavBar(
             BottomNavigationItem(
                 selected = activeTab == PlayerNavTab.LYRICS || lyricsActiveOverride,
                 onClick = onOpenLyrics,
-                icon = { Icon(AppIcons.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(20.dp)) },
+                icon = { Icon(AppIcons.Lyrics, contentDescription = "Lyrics", modifier = Modifier.size(23.dp)) },
                 label = {
                     Text(
                         text = "Lyrics",
@@ -9320,7 +9317,7 @@ fun PlayerBottomNavBar(
             BottomNavigationItem(
                 selected = activeTab == PlayerNavTab.EQ || eqActiveOverride,
                 onClick = onOpenEqualizer,
-                icon = { Icon(AppIcons.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(20.dp)) },
+                icon = { Icon(AppIcons.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(23.dp)) },
                 label = {
                     Text(
                         text = "EQ",
@@ -9337,7 +9334,7 @@ fun PlayerBottomNavBar(
             BottomNavigationItem(
                 selected = activeTab == PlayerNavTab.TAGS,
                 onClick = onOpenTagEditor,
-                icon = { Icon(AppIcons.Label, contentDescription = "Track Details & Tags", modifier = Modifier.size(20.dp)) },
+                icon = { Icon(AppIcons.Label, contentDescription = "Track Details & Tags", modifier = Modifier.size(23.dp)) },
                 label = {
                     Text(
                         text = "Tags",
@@ -9354,7 +9351,7 @@ fun PlayerBottomNavBar(
             BottomNavigationItem(
                 selected = false,
                 onClick = onShare,
-                icon = { Icon(Icons.Default.Share, contentDescription = "Share Track", modifier = Modifier.size(20.dp)) },
+                icon = { Icon(Icons.Default.Share, contentDescription = "Share Track", modifier = Modifier.size(23.dp)) },
                 label = {
                     Text(
                         text = "Share",
