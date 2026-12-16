@@ -926,7 +926,7 @@ fun NowPlayingScreen(
                 reducedMotion = settings.themeConfig.reducedMotion
             )
             val coverDecodePx = with(blockDensity) { artSize.roundToPx().coerceAtLeast(1080) }
-            val slotContainerModifier = Modifier.size(artSize)
+            val slotContainerModifier = if (fullWidthForLyrics) Modifier.fillMaxSize() else Modifier.size(artSize)
             AnimatedContent(
                 targetState = showInlineLyrics,
                 transitionSpec = {
@@ -946,11 +946,14 @@ fun NowPlayingScreen(
             ) { showingInlineLyrics ->
             if (!showingInlineLyrics) {
                 Box(
-                    modifier = Modifier
-                        .size(artSize),
+                    modifier = if (fullWidthForLyrics) Modifier.fillMaxSize() else Modifier.size(artSize),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedContent(
+                    Box(
+                        modifier = Modifier.size(artSize),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
                         targetState = track,
                         contentKey = { "${it.id}_${it.artworkUri.orEmpty()}_${it.hasEmbeddedArtwork}_${it.dateModifiedSec}" },
                         transitionSpec = {
@@ -1220,6 +1223,7 @@ fun NowPlayingScreen(
                             }
                         }
                     }
+                }
                 }
             } else {
                 BoxWithConstraints(
@@ -3558,10 +3562,9 @@ fun QueueScreen(
     var dragCurrentIdx by remember { mutableIntStateOf(-1) }
     var pendingCommitTrackIds by remember { mutableStateOf<List<Long>?>(null) }
     val indexedSourceQueue = remember(queue) { buildIndexedQueueRows(queue) }
-    val orderedQueueKeys = remember(orderedQueueRows) { orderedQueueRows.map { it.uid } }
     val queueReorderState = rememberDragReorderListState(
         listState = queueListState,
-        itemKeys = { orderedQueueKeys },
+        itemKeys = { orderedQueueRows.map { it.uid } },
         onMove = { from, to ->
             if (from in orderedQueueRows.indices && to in orderedQueueRows.indices && from != to) {
                 if (dragStartIdx < 0) dragStartIdx = from
@@ -3780,7 +3783,8 @@ fun QueueScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .cadenceHorizontalTabSwipe(
-                enabled = gesturePrefs.swipeLibraryTabs && selectedQueueIndices.isEmpty() && queueReorderState.draggingKey == null,
+                enabled = gesturePrefs.swipeLibraryTabs && selectedQueueIndices.isEmpty(),
+                canSwipe = { queueReorderState.draggingKey == null },
                 hapticEnabled = gesturePrefs.hapticFeedback,
                 onSwipeNext = { if (selectedTab == 0) selectedTab = 1 },
                 onSwipePrevious = { if (selectedTab == 1) selectedTab = 0 }
@@ -4845,7 +4849,7 @@ internal fun buildIndexedQueueRows(queue: List<com.example.data.db.QueueTrackJoi
             val q = queue[i]
             val occ = seen[q.trackId] ?: 0
             seen[q.trackId] = occ + 1
-            val uid = if (q.queueEntryId > 0L) "qe_${q.queueEntryId}" else "q_${q.trackId}_$occ"
+            val uid = "q_${q.trackId}_$occ"
             add(IndexedQueueRow(uid = uid, item = q))
         }
     }

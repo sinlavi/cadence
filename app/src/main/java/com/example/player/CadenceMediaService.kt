@@ -421,16 +421,21 @@ class CadenceMediaService : MediaLibraryService() {
                         }
                     }
                     if (latestSettings.lockScreenPlayerEnabled && ::player.isInitialized && (player.isPlaying || isAiBufferingActive())) {
-                        val km = getSystemService(KeyguardManager::class.java)
-                        if (km?.isKeyguardLocked == true) {
-                            runCatching {
-                                startActivity(
-                                    Intent(this@CadenceMediaService, LockScreenPlayerActivity::class.java).apply {
-                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                                            Intent.FLAG_ACTIVITY_NO_USER_ACTION
-                                    }
-                                )
+                        val canLaunchFromBg = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                            Settings.canDrawOverlays(this@CadenceMediaService) ||
+                            app.isAppInForeground
+                        if (canLaunchFromBg) {
+                            val km = getSystemService(KeyguardManager::class.java)
+                            if (km?.isKeyguardLocked == true) {
+                                runCatching {
+                                    startActivity(
+                                        Intent(this@CadenceMediaService, LockScreenPlayerActivity::class.java).apply {
+                                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                                Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -940,7 +945,7 @@ class CadenceMediaService : MediaLibraryService() {
 
         val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(becomingNoisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(becomingNoisyReceiver, noisyFilter, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(becomingNoisyReceiver, noisyFilter)
@@ -1027,7 +1032,7 @@ class CadenceMediaService : MediaLibraryService() {
                 addAction(Intent.ACTION_SCREEN_OFF)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(screenStateReceiver, screenFilter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(screenStateReceiver, screenFilter, Context.RECEIVER_EXPORTED)
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 registerReceiver(screenStateReceiver, screenFilter)

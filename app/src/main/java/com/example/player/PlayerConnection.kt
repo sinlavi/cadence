@@ -931,7 +931,32 @@ class PlayerConnection(
             }
             return
         }
-        val mc = controller ?: return
+        val mc = controller
+        if (mc == null) {
+            scope.launch(Dispatchers.IO) {
+                queueDbMutex.withLock {
+                    val ids = queueDao.getQueueTrackIdsOnce().toMutableList()
+                    if (fromIndex == toIndex || fromIndex !in ids.indices || toIndex !in ids.indices) {
+                        return@withLock
+                    }
+                    val moved = ids.removeAt(fromIndex)
+                    ids.add(toIndex, moved)
+                    queueDao.replaceQueue(ids)
+                    val curIdx = _uiState.value.currentMediaIndex
+                    val nextIdx = when {
+                        curIdx == fromIndex -> toIndex
+                        fromIndex < toIndex && curIdx in (fromIndex + 1)..toIndex -> curIdx - 1
+                        fromIndex > toIndex && curIdx in toIndex until fromIndex -> curIdx + 1
+                        else -> curIdx
+                    }.coerceIn(0, ids.lastIndex)
+                    _uiState.value = _uiState.value.copy(
+                        currentMediaIndex = nextIdx,
+                        queueSize = ids.size
+                    )
+                }
+            }
+            return
+        }
         if (fromIndex == toIndex || fromIndex !in 0 until mc.mediaItemCount || toIndex !in 0 until mc.mediaItemCount) return
         mc.moveMediaItem(fromIndex, toIndex)
         val updatedIds = (0 until mc.mediaItemCount).mapNotNull { i ->

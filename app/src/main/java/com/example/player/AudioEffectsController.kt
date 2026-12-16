@@ -79,7 +79,7 @@ class AudioEffectsController {
         }
         release()
 
-        val descriptors = AudioEffect.queryEffects()
+        val descriptors = runCatching { AudioEffect.queryEffects()?.toList().orEmpty() }.getOrDefault(emptyList())
         val hasEqDescriptor = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_EQUALIZER }
         val hasBassDescriptor = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_BASS_BOOST }
         val hasVirtDescriptor = descriptors.any { it.type == AudioEffect.EFFECT_TYPE_VIRTUALIZER }
@@ -263,5 +263,6 @@ class AudioEffectsController {
         bassBoost = null
         virtualizer = null
         loudnessEnhancer = null
+        _state.value = EqualizerState()
     }
 }

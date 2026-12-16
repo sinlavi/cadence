@@ -26,7 +26,8 @@ data class StoragePermissionStatus(
     val hasMediaReadPermission: Boolean,
     val hasDirectFileRead: Boolean,
     val hasDirectFileWrite: Boolean,
-    val persistedSafPermissions: List<UriPermission>
+    val persistedSafPermissions: List<UriPermission>,
+    val hasNotificationPermission: Boolean = true
 ) {
     val persistedSafReadUris: Set<String>
         get() = persistedSafPermissions.filter { it.isReadPermission }.map { it.uri.toString() }.toSet()
@@ -84,12 +85,15 @@ object StorageAccessHelper {
         val canDirectRead = hasRead && (sdk < Build.VERSION_CODES.Q || isLegacyQ)
         val canDirectWrite = (sdk < Build.VERSION_CODES.Q && hasWritePerm) || (isLegacyQ && hasQWritePerm)
 
+        val hasNotifPerm = sdk < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
         val requiredPerms = buildList {
             add(readPerm)
             if (sdk < Build.VERSION_CODES.Q || isLegacyQ) {
                 add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
             }
-            if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+            if (sdk >= Build.VERSION_CODES.TIRAMISU && !hasNotifPerm) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.distinct().toTypedArray()
@@ -100,7 +104,8 @@ object StorageAccessHelper {
             hasMediaReadPermission = hasRead,
             hasDirectFileRead = canDirectRead,
             hasDirectFileWrite = canDirectWrite,
-            persistedSafPermissions = persisted
+            persistedSafPermissions = persisted,
+            hasNotificationPermission = hasNotifPerm
         )
     }
 

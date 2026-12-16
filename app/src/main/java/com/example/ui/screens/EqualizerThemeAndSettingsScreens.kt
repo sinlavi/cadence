@@ -3699,6 +3699,16 @@ fun SettingsScreen(
                                                 ) {
                                                     SingleLineButtonLabel("GRANT AUDIO PERMISSIONS")
                                                 }
+                                            } else if (!storageStatus.hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                OutlinedButton(
+                                                    onClick = { audioPermissionLauncher.launch(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS)) },
+                                                    contentPadding = CadenceButtonDefaults.StandardContentPadding,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = CadenceButtonDefaults.MinVisualHeight)
+                                                ) {
+                                                    SingleLineButtonLabel("ALLOW PLAYBACK NOTIFICATIONS")
+                                                }
                                             }
                                         }
                                         if (scanState.isScanning) {

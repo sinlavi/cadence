@@ -2445,7 +2445,8 @@ fun TrackCollectionDetailScreen(
     var trackSortAsc by rememberSaveable(title) { mutableStateOf(true) }
     var localGridMode by rememberSaveable(title) { mutableStateOf(false) }
     val detailGridMode = if (viewModel != null) vmSettings.songsGridMode else localGridMode
-    val supportsReorder = onReorderTracks != null && tracks.size > 1 && filterQuery.isBlank() && trackSortIdx == 0 && trackSortAsc && !detailGridMode
+    val canReorderCollection = onReorderTracks != null && tracks.size > 1
+    val supportsReorder = canReorderCollection && filterQuery.isBlank() && trackSortIdx == 0 && trackSortAsc && !detailGridMode
 
     data class IndexedDetailTrack(val uid: String, val track: TrackEntity)
     fun buildIndexedRows(source: List<TrackEntity>): List<IndexedDetailTrack> {
@@ -2457,12 +2458,11 @@ fun TrackCollectionDetailScreen(
         }
     }
     var orderedRows by remember { mutableStateOf(buildIndexedRows(tracks)) }
-    val orderedRowKeys = remember(orderedRows) { orderedRows.map { it.uid } }
     var pendingCommitTrackIds by remember { mutableStateOf<List<Long>?>(null) }
     val detailListState = rememberLazyListState()
     val reorderState = rememberDragReorderListState(
         listState = detailListState,
-        itemKeys = { orderedRowKeys },
+        itemKeys = { orderedRows.map { it.uid } },
         onMove = { from, to ->
             if (from in orderedRows.indices && to in orderedRows.indices && from != to) {
                 val mutable = orderedRows.toMutableList()
@@ -2706,15 +2706,33 @@ fun TrackCollectionDetailScreen(
                             )
                         }
                     }
-                    if (supportsReorder) {
+                    if (canReorderCollection) {
+                        val reorderActive = reorderMode && supportsReorder
                         IconButton(
-                            onClick = { reorderMode = !reorderMode },
+                            onClick = {
+                                if (reorderActive) {
+                                    reorderMode = false
+                                } else {
+                                    trackSortIdx = 0
+                                    trackSortAsc = true
+                                    filterQuery = ""
+                                    showFilterBar = false
+                                    if (detailGridMode) {
+                                        if (viewModel != null) {
+                                            viewModel.updateSettings { it.copy(songsGridMode = false) }
+                                        } else {
+                                            localGridMode = false
+                                        }
+                                    }
+                                    reorderMode = true
+                                }
+                            },
                             modifier = Modifier.minimumInteractiveComponentSize().testTag("playlist_reorder_toggle")
                         ) {
                             Icon(
-                                imageVector = if (reorderMode) Icons.Default.Check else AppIcons.SwapVert,
-                                contentDescription = if (reorderMode) "Done Reordering" else "Reorder Tracks",
-                                tint = if (reorderMode) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
+                                imageVector = if (reorderActive) Icons.Default.Check else AppIcons.SwapVert,
+                                contentDescription = if (reorderActive) "Done Reordering" else "Reorder Tracks",
+                                tint = if (reorderActive) MaterialTheme.colors.primary else MaterialTheme.colors.onSurface
                             )
                         }
                     }
@@ -2757,12 +2775,28 @@ fun TrackCollectionDetailScreen(
                                     Text("Edit Smart Rules")
                                 }
                             }
-                            if (supportsReorder) {
+                            if (canReorderCollection) {
+                                val reorderActive = reorderMode && supportsReorder
                                 DropdownMenuItem(onClick = {
                                     menuOpen = false
-                                    reorderMode = !reorderMode
+                                    if (reorderActive) {
+                                        reorderMode = false
+                                    } else {
+                                        trackSortIdx = 0
+                                        trackSortAsc = true
+                                        filterQuery = ""
+                                        showFilterBar = false
+                                        if (detailGridMode) {
+                                            if (viewModel != null) {
+                                                viewModel.updateSettings { it.copy(songsGridMode = false) }
+                                            } else {
+                                                localGridMode = false
+                                            }
+                                        }
+                                        reorderMode = true
+                                    }
                                 }) {
-                                    Text(if (reorderMode) "Done Reordering" else "Reorder Tracks")
+                                    Text(if (reorderActive) "Done Reordering" else "Reorder Tracks")
                                 }
                             }
                             if (onDeduplicate != null && tracks.size > 1) {
@@ -3243,7 +3277,7 @@ fun TrackCollectionDetailScreen(
                         CadencePullRefreshBox(
                             isRefreshing = isRefreshing,
                             onRefresh = { viewModel?.pullToScanLibrary() },
-                            enabled = viewModel != null && !reorderMode && selectedIds.isEmpty() && reorderState.draggingKey == null,
+                            enabled = viewModel != null && !reorderMode && selectedIds.isEmpty(),
                             indicatorTag = "detail_pull_refresh",
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         ) {

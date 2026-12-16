@@ -192,6 +192,7 @@ fun Modifier.cadenceSliderDoubleTapReset(
 @Composable
 fun Modifier.cadenceHorizontalTabSwipe(
     enabled: Boolean = true,
+    canSwipe: () -> Boolean = { true },
     hapticEnabled: Boolean = true,
     thresholdDp: Dp = 64.dp,
     onSwipeNext: () -> Unit,
@@ -201,24 +202,42 @@ fun Modifier.cadenceHorizontalTabSwipe(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val thresholdPx = with(density) { thresholdDp.toPx() }
+    val curCanSwipe by rememberUpdatedState(canSwipe)
     val curNext by rememberUpdatedState(onSwipeNext)
     val curPrev by rememberUpdatedState(onSwipePrevious)
     var dragAccumX by remember { mutableFloatStateOf(0f) }
+    var swipeActive by remember { mutableStateOf(false) }
     return this.pointerInput(enabled, hapticEnabled, thresholdPx) {
         detectHorizontalDragGestures(
-            onDragStart = { dragAccumX = 0f },
-            onHorizontalDrag = { _, delta -> dragAccumX += delta },
-            onDragEnd = {
-                if (dragAccumX <= -thresholdPx) {
-                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    curNext()
-                } else if (dragAccumX >= thresholdPx) {
-                    if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    curPrev()
-                }
+            onDragStart = {
+                swipeActive = curCanSwipe()
                 dragAccumX = 0f
             },
-            onDragCancel = { dragAccumX = 0f }
+            onHorizontalDrag = { _, delta ->
+                if (swipeActive && curCanSwipe()) {
+                    dragAccumX += delta
+                } else {
+                    swipeActive = false
+                    dragAccumX = 0f
+                }
+            },
+            onDragEnd = {
+                if (swipeActive && curCanSwipe()) {
+                    if (dragAccumX <= -thresholdPx) {
+                        if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        curNext()
+                    } else if (dragAccumX >= thresholdPx) {
+                        if (hapticEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        curPrev()
+                    }
+                }
+                swipeActive = false
+                dragAccumX = 0f
+            },
+            onDragCancel = {
+                swipeActive = false
+                dragAccumX = 0f
+            }
         )
     }
 }

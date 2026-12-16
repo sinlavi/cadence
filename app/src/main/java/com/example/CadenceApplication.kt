@@ -217,7 +217,7 @@ class CadenceApplication : Application(), ImageLoaderFactory {
         }
         val powerSaveFilter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(powerSaveReceiver, powerSaveFilter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(powerSaveReceiver, powerSaveFilter, Context.RECEIVER_EXPORTED)
         } else {
             @Suppress("UnspecifiedRegisterReceiverFlag")
             registerReceiver(powerSaveReceiver, powerSaveFilter)

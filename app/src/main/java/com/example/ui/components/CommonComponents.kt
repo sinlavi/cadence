@@ -222,6 +222,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -7042,7 +7043,7 @@ fun rememberDragReorderListState(
     LaunchedEffect(reorderState.draggingKey) {
         val activeKey = reorderState.draggingKey ?: return@LaunchedEffect
         while (isActive && reorderState.draggingKey == activeKey) {
-            androidx.compose.runtime.withFrameNanos {
+            val scrollAmount = androidx.compose.runtime.withFrameNanos {
                 val layoutInfo = listState.layoutInfo
                 val info = layoutInfo.visibleItemsInfo.firstOrNull { it.key == activeKey }
                 if (info != null) {
@@ -7052,23 +7053,25 @@ fun rememberDragReorderListState(
                     val bottomEdge = topEdge + info.size
                     val topZone = startOffset + edgeThresholdPx
                     val bottomZone = endOffset - edgeThresholdPx
-                    val deltaScroll = when {
-                        topEdge < topZone -> {
+                    when {
+                        topEdge < topZone && listState.canScrollBackward -> {
                             val ratio = ((topZone - topEdge) / edgeThresholdPx).coerceIn(0f, 1f)
                             -(minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * ratio)
                         }
-                        bottomEdge > bottomZone -> {
+                        bottomEdge > bottomZone && listState.canScrollForward -> {
                             val ratio = ((bottomEdge - bottomZone) / edgeThresholdPx).coerceIn(0f, 1f)
                             minScrollStepPx + (maxScrollStepPx - minScrollStepPx) * ratio
                         }
                         else -> 0f
                     }
-                    if (deltaScroll != 0f) {
-                        val consumed = listState.dispatchRawDelta(deltaScroll)
-                        if (consumed != 0f) {
-                            reorderState.onDragBy(consumed)
-                        }
-                    }
+                } else {
+                    0f
+                }
+            }
+            if (scrollAmount != 0f && reorderState.draggingKey == activeKey) {
+                val consumed = listState.scrollBy(scrollAmount)
+                if (consumed != 0f && reorderState.draggingKey == activeKey) {
+                    reorderState.onDragBy(consumed)
                 }
             }
         }
@@ -7115,6 +7118,7 @@ fun DragReorderHandle(
     Box(
         modifier = modifier
             .size(48.dp)
+            .semantics(mergeDescendants = true) {}
             .onGloballyPositioned { handleCoords = it }
             .pointerInput(itemKey, reorderState) {
                 fun resolveRootY(localPos: Offset): Float? {

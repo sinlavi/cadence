@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val contentView: View? = findViewById(android.R.id.content)
             if (contentView != null) {
-                frameMetricsHandler.postDelayed({ isStartupReady = true }, 1200L)
+                frameMetricsHandler.postDelayed({ isStartupReady = true }, 400L)
                 contentView.viewTreeObserver.addOnPreDrawListener(
                     object : ViewTreeObserver.OnPreDrawListener {
                         override fun onPreDraw(): Boolean {
@@ -96,6 +96,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        frameMetricsHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -7,11 +7,15 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileDescriptor
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -19,6 +23,40 @@ import java.nio.ByteOrder
 import kotlin.coroutines.coroutineContext
 
 object AudioSnippetTrimmer {
+
+    private inline fun withSeekableOutputFd(
+        context: Context,
+        destUri: Uri,
+        block: (FileDescriptor) -> Long
+    ): Long {
+        val directPfd = runCatching { context.contentResolver.openFileDescriptor(destUri, "rw") }.getOrNull()
+        if (directPfd != null) {
+            return directPfd.use { descriptor -> block(descriptor.fileDescriptor) }
+        }
+        val tempFile = File.createTempFile("cadence_mux_", ".tmp", context.cacheDir)
+        try {
+            val result = ParcelFileDescriptor.open(
+                tempFile,
+                ParcelFileDescriptor.MODE_CREATE or
+                    ParcelFileDescriptor.MODE_TRUNCATE or
+                    ParcelFileDescriptor.MODE_READ_WRITE
+            ).use { tempPfd ->
+                block(tempPfd.fileDescriptor)
+            }
+            val outStream = runCatching { context.contentResolver.openOutputStream(destUri, "wt") }.getOrNull()
+                ?: context.contentResolver.openOutputStream(destUri, "w")
+                ?: error("Unable to open destination output stream")
+            outStream.use { out ->
+                FileInputStream(tempFile).use { input ->
+                    input.copyTo(out, bufferSize = 64 * 1024)
+                }
+                out.flush()
+            }
+            return result
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
 
     /**
      * Parses ID3v2 header size at the start of an MP3 stream (10 bytes: "ID3", ver(2), flags(1), synchsafe size(4)).
@@ -84,13 +122,10 @@ object AudioSnippetTrimmer {
                 val endUs = endMs * 1000L
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 
-                val pfd = context.contentResolver.openFileDescriptor(destUri, "rw")
-                    ?: error("Unable to open destination output file")
-
-                pfd.use { descriptor ->
+                withSeekableOutputFd(context, destUri) { fd ->
                     if (mime == MediaFormat.MIMETYPE_AUDIO_MPEG) {
-                        // Direct MPEG audio frame copy works reliably across Android 7-15 without MediaMuxer MP3 restrictions.
-                        FileOutputStream(descriptor.fileDescriptor).use { fos ->
+                        // Direct MPEG audio frame copy works reliably across Android 7-16 without MediaMuxer MP3 restrictions.
+                        FileOutputStream(fd).use { fos ->
                             val buf = ByteBuffer.allocate(256 * 1024)
                             val chunk = ByteArray(256 * 1024)
                             var totalBytes = 0L
@@ -113,7 +148,7 @@ object AudioSnippetTrimmer {
                             totalBytes
                         }
                     } else {
-                        val muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                        val muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                         var started = false
                         var totalBytes = 0L
                         try {
@@ -367,10 +402,8 @@ object AudioSnippetTrimmer {
         onProgress: (Int, Int) -> Unit,
         checkActive: () -> Unit
     ): Long {
-        val pfd = context.contentResolver.openFileDescriptor(destUri, "rw")
-            ?: error("Unable to open destination file")
-        pfd.use { descriptor ->
-            val muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        return withSeekableOutputFd(context, destUri) { fd ->
+            val muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             var started = false
             var totalBytes = 0L
             try {
@@ -431,7 +464,7 @@ object AudioSnippetTrimmer {
                     onProgress(idx + 1, metas.size)
                 }
                 require(totalBytes > 0L) { "No audio frames written" }
-                return totalBytes
+                totalBytes
             } finally {
                 if (started) runCatching { muxer.stop() }
                 runCatching { muxer.release() }
@@ -460,12 +493,9 @@ object AudioSnippetTrimmer {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 64 * 1024)
         }
 
-        val pfd = context.contentResolver.openFileDescriptor(destUri, "rw")
-            ?: error("Unable to open destination file")
-
-        pfd.use { descriptor ->
+        return withSeekableOutputFd(context, destUri) { fd ->
             val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            val muxer = MediaMuxer(descriptor.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val muxer = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             var encoderStarted = false
             var muxerStarted = false
             var muxerTrack = -1
@@ -549,7 +579,7 @@ object AudioSnippetTrimmer {
                 }
                 drainEncoder(true)
                 require(totalBytes > 0L) { "Encoded merged audio was empty" }
-                return totalBytes
+                totalBytes
             } finally {
                 if (encoderStarted) runCatching { encoder.stop() }
                 runCatching { encoder.release() }
